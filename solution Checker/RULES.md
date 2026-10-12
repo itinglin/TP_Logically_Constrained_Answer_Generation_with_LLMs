@@ -14,6 +14,7 @@ The RULES are:
 
 4. Shelf capacity
     -The number of books stored on a shelf must not exceed its capacity.
+    -Each shelf has exactly one capacity, and it must be an integer (xsd:integer).
 
 5. Every shelf has exactly one topic
     -Each shelf must have exactly one shelfTopic relationship.  

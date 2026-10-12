@@ -1,0 +1,46 @@
+"""Feedback verbalizer: check result (from checker.py) -> feedback text for the next LLM round.
+
+Modes (the variable we compare in the evaluation):
+    raw       the unchanged pySHACL report; parse/compare problems are listed above it,
+              because SHACL does not produce them
+    detailed  one numbered line per violation, naming the book / shelf / values
+
+Both modes use the same header and footer, so only the violation description differs.
+"""
+
+HEADER = "Your solution is not valid yet."
+FOOTER = "Fix all problems and return the complete corrected Turtle graph."
+
+
+def describe(v):
+    """One sentence for one violation.
+
+    SPARQL messages (Rules 3, 4) already name the book/shelf and values via shacl.ttl.
+    Core-constraint messages (minCount, datatype, ...) cannot, so the focus node and the
+    current values are added here.
+    """
+    text = v["message"]
+    if v["focus"] and v["focus"] not in text:
+        text = f"{v['focus']}: {text}"
+    if v["values"]:
+        text += f" (found: {', '.join(v['values'])})"
+    return f"[{v['rule']}] {text}"
+
+
+def verbalize(result, mode="detailed", max_items=20):
+    if result["conforms"]:
+        return "Your solution satisfies all rules."
+
+    if mode == "raw":
+        lines = [v["message"] for v in result["violations"] if v["source"] != "shacl"]
+        body = "\n".join(lines + [result["raw_report"].strip()]).strip()
+        return f"{HEADER}\n{body}\n{FOOTER}"
+
+    if mode == "detailed":
+        sentences = list(dict.fromkeys(describe(v) for v in result["violations"]))  # unique, keep order
+        lines = [f"{i}. {s}" for i, s in enumerate(sentences[:max_items], 1)]
+        if len(sentences) > max_items:
+            lines.append(f"... and {len(sentences) - max_items} more problems of the same kind.")
+        return "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, FOOTER])
+
+    raise ValueError(f"Unknown mode: {mode!r} (use 'raw' or 'detailed')")
