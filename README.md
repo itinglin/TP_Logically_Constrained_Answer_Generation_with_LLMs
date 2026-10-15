@@ -16,7 +16,7 @@ This project investigates the use of OWL ontologies and SHACL constraints to val
 Install the required dependencies:
 
 ```bash
-pip install rdflib pyshacl openai
+pip install rdflib pyshacl openai pytest
 ```
 
 ## Solution Validator

@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT))
 
 from checker import check, shacl_check  # noqa: E402
 from problems import PROBLEMS, is_solvable  # noqa: E402
-from verbalizer import verbalize  # noqa: E402
+from loop_pipeline.verbalizer import verbalize  # noqa: E402
 
 P1 = PROBLEMS["problem1"]
 VALID_P1 = """@prefix : <http://example.org/bookshelf#> .

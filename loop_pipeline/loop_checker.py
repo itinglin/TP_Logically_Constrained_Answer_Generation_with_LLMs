@@ -1,0 +1,204 @@
+"""Solution checker for the max pipeline: LLM response -> Turtle -> compare with the problem -> SHACL validation.
+
+Same checks as checker.py, but the problem, ontology and SHACL shapes come from the run config
+(configs/*.toml, read with answer_generation.load_config).
+
+    from max_checker import check
+    result = check(response_text, problem, shacl_file, ontology_file)
+
+result = {
+    "conforms":   True / False,
+    "unsolvable": True if the model answered only "UNSOLVABLE",
+    "violations": [{"source": "parse" | "compare" | "shacl", "rule": ..., "focus": ..., "message": ..., "values": [...]}],
+    "raw_report": pySHACL report text ("" if SHACL did not run),
+}
+
+Command line (checks the given file, or the latest saved answer of the config's model):
+    python max_pipeline/max_checker.py [answer_file] [config.toml]
+"""
+
+import re
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from pyshacl import validate
+from rdflib import XSD, Graph, Literal, Namespace, RDF, URIRef
+
+from answer_generation import DEFAULT_CONFIG, load_config, parse_problem
+
+EX = Namespace("http://example.org/bookshelf#")
+SH = Namespace("http://www.w3.org/ns/shacl#")
+
+# Prepended when a model forgets the @prefix lines (later declarations in the answer still win).
+DEFAULT_PREFIXES = (
+    "@prefix : <http://example.org/bookshelf#> .\n"
+    "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
+    "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+    "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+)
+
+# Rule numbers as in pipeline_input/rules.txt
+RULE_BY_PATH = {EX.bookTopic: "Rule 1", EX.storedOn: "Rule 2", EX.capacity: "Rule 4", EX.shelfTopic: "Rule 5"}
+RULE_BY_SHAPE = {EX.BookTopicShelfShape: "Rule 3", EX.ShelfCapacityShape: "Rule 4"}
+
+
+@lru_cache
+def load_graph(path):
+    """Parse a Turtle file once (SHACL shapes / ontology are reused in every round)."""
+    return Graph().parse(path, format="turtle")
+
+
+# ---------------------------------------------------------------- helpers
+
+def short(term):
+    """:S5 -> 'S5', "3" (string literal) -> '"3"', 3 (integer) -> '3'."""
+    if isinstance(term, Literal) and term.datatype in (None, XSD.string):
+        return f'"{term}"'
+    return str(term).replace(str(EX), "")
+
+
+def violation(source, rule, focus, message, values=()):
+    return {"source": source, "rule": rule, "focus": focus, "message": message, "values": list(values)}
+
+
+def extract_turtle(text):
+    """Remove Markdown fences if the model includes them (same as in problem2.py)."""
+    match = re.search(r"```(?:turtle|ttl)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
+    return match.group(1).strip() if match else text.strip()
+
+
+def is_unsolvable_answer(text):
+    return re.fullmatch(r"\W*UNSOLVABLE\W*", text.strip(), flags=re.IGNORECASE) is not None
+
+
+def parse_turtle(turtle):
+    """Parse Turtle; if that fails, retry once with the default @prefix lines added."""
+    try:
+        return Graph().parse(data=turtle, format="turtle")
+    except Exception:
+        return Graph().parse(data=DEFAULT_PREFIXES + turtle, format="turtle")
+
+
+# ---------------------------------------------------------------- checks
+
+def compare_with_problem(graph, problem):
+    """Compare the LLM graph with the given problem (SHACL cannot know what was given).
+
+    Finds: missing books/shelves, invented books/shelves, changed topics or capacities.
+    """
+    if not any(str(s).startswith(str(EX)) for s in graph.subjects()):
+        return [violation("compare", "Given facts", None,
+                          f"No resource uses the namespace {EX}. Use exactly this namespace.")]
+
+    found = []
+    books, shelves = problem["books"], problem["shelves"]
+
+    missing_books = [b for b in books if (EX[b], None, None) not in graph]
+    if missing_books:
+        found.append(violation("compare", "Given facts", None,
+                               f"Books from the problem are missing: {', '.join(missing_books)}. "
+                               f"Include every book with exactly these IDs."))
+
+    for book, topic in books.items():
+        given = {EX[topic]}
+        actual = set(graph.objects(EX[book], EX.bookTopic))
+        if actual and actual != given:
+            found.append(violation("compare", "Given facts", book,
+                                   f"Book {book} has topic {topic} in the problem, but you wrote "
+                                   f"{', '.join(sorted(map(short, actual)))}. Do not change given facts."))
+
+    for shelf, (topic, capacity) in shelves.items():
+        topics = set(graph.objects(EX[shelf], EX.shelfTopic))
+        capacities = set(graph.objects(EX[shelf], EX.capacity))
+        if (EX[shelf], None, None) not in graph:
+            found.append(violation("compare", "Given facts", shelf,
+                                   f"Shelf {shelf} from the problem is missing. Include every shelf "
+                                   f"with its topic ({topic}) and capacity ({capacity})."))
+            continue
+        if topics and topics != {EX[topic]}:
+            found.append(violation("compare", "Given facts", shelf,
+                                   f"Shelf {shelf} has topic {topic} in the problem, but you wrote "
+                                   f"{', '.join(sorted(map(short, topics)))}. Do not change given facts."))
+        # compare the lexical value; a wrong datatype ("3") is reported by SHACL
+        if capacities and {str(c) for c in capacities} != {str(capacity)}:
+            found.append(violation("compare", "Given facts", shelf,
+                                   f"Shelf {shelf} has capacity {capacity} in the problem, but you wrote "
+                                   f"{', '.join(sorted(map(short, capacities)))}. Do not change given facts."))
+
+    used_books = set(graph.subjects(RDF.type, EX.Book)) | set(graph.subjects(EX.storedOn, None))
+    used_shelves = set(graph.subjects(RDF.type, EX.Shelf)) | set(graph.objects(None, EX.storedOn))
+    unknown_books = sorted(short(t) for t in used_books - {EX[b] for b in books})
+    unknown_shelves = sorted(short(t) for t in used_shelves - {EX[s] for s in shelves})
+    if unknown_books:
+        found.append(violation("compare", "Given facts", None,
+                               f"These are not books of this problem: {', '.join(unknown_books)}. "
+                               f"Do not invent or rename books."))
+    if unknown_shelves:
+        found.append(violation("compare", "Given facts", None,
+                               f"These are not shelves of this problem: {', '.join(unknown_shelves)}. "
+                               f"Available shelves: {', '.join(shelves)}."))
+    return found
+
+
+def shacl_check(graph, shacl_file, ontology_file):
+    """Validate with the team's SHACL shapes. Returns (violations, report_text)."""
+    conforms, report, report_text = validate(
+        graph, shacl_graph=load_graph(shacl_file), ont_graph=load_graph(ontology_file), inference="rdfs")
+    found = []
+    for result in report.subjects(RDF.type, SH.ValidationResult):
+        focus = report.value(result, SH.focusNode)
+        path = report.value(result, SH.resultPath)
+        shape = report.value(result, SH.sourceShape)
+        rule = RULE_BY_PATH.get(path) or RULE_BY_SHAPE.get(shape) or short(shape)
+        message = str(report.value(result, SH.resultMessage) or "").replace(str(EX), "")
+        values = sorted(short(v) for v in graph.objects(focus, path)) if isinstance(path, URIRef) else []
+        found.append(violation("shacl", rule, short(focus), message, values))
+    found.sort(key=lambda v: (v["rule"], v["focus"] or ""))
+    return found, report_text
+
+
+def check(response_text, problem, shacl_file, ontology_file):
+    """Full check of one LLM answer for one problem (see module docstring for the result)."""
+    result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": ""}
+
+    if is_unsolvable_answer(response_text):
+        result["unsolvable"] = True
+        return result
+
+    try:
+        graph = parse_turtle(extract_turtle(response_text))
+    except Exception as exc:
+        error = " ".join(str(exc).split())[:300]
+        result["violations"].append(violation("parse", "Turtle syntax", None,
+                                              f"Your answer is not valid Turtle: {error}"))
+        return result
+
+    shacl_violations, result["raw_report"] = shacl_check(graph, shacl_file, ontology_file)
+    result["violations"] = compare_with_problem(graph, problem) + shacl_violations
+    result["conforms"] = not result["violations"]
+    return result
+
+
+def print_result(res, answer_name):
+    """Print the check result directly (no verbalizer)."""
+    print(f"Checked {answer_name}")
+    if res["unsolvable"]:
+        print("The model answered UNSOLVABLE.")
+    elif res["conforms"]:
+        print("valid solution")
+    else:
+        print(f"invalid solution ({len(res['violations'])} violation(s)):")
+        for v in res["violations"]:
+            focus = f" {v['focus']}:" if v["focus"] else ""
+            print(f"  [{v['rule']}]{focus} {v['message']}")
+
+
+if __name__ == "__main__":
+    cfg = load_config(sys.argv[2] if len(sys.argv) > 2 else DEFAULT_CONFIG)
+    inp = cfg["input"]
+    answer_file = (Path(sys.argv[1]) if len(sys.argv) > 1
+                   else cfg["output"]["dir"] / f"{cfg['llm']['model']}_raw.txt")
+    problem = parse_problem(inp["problem_file"].read_text(encoding="utf-8"))
+    res = check(answer_file.read_text(encoding="utf-8"), problem, inp["shacl_file"], inp["ontology_file"])
+    print_result(res, answer_file.name)
