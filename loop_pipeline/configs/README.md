@@ -65,6 +65,7 @@ All paths are relative to `loop_pipeline/` (absolute paths also work).
 | `[run]` | `answer_file` | `""` = generate round 1 with the LLM; a path = use this saved answer as round 1 |
 | | `check` | `true` = check each answer; `false` = only generate (scenario 1) |
 | | `max_rounds` | `1` = no feedback; `> 1` = feedback loop until valid or this many rounds. A saved `answer_file` counts as round 1 |
+| | `precheck` | `true` = stop before the LLM call if `is_solvable()` finds the problem certainly unsolvable (capacity, large/rare books, series; topics are not checked); `false` = always send the problem, e.g. to test whether the model answers `UNSOLVABLE` itself (Rule 8) |
 | `[llm]` | `model` | Model name on the MAKI server, e.g. `qwen3.5-122b`, `llama-3.3-70b`, `gemma4-26b` |
 | | `temperature` | Sampling temperature |
 | | `base_url` | API endpoint; the key is read from the environment variable `MAKI_API_KEY` |
@@ -79,6 +80,7 @@ The config is validated before anything runs. These stop with an error:
 - `check = false` together with an `answer_file` (nothing would happen)
 - `check = false` together with `max_rounds > 1` (the loop needs the check)
 - `max_rounds < 1`
+- a `precheck` other than `true` or `false`
 - an `answer_file` that does not exist
 - a feedback `mode` other than `"raw"` or `"detailed"`
 
@@ -110,13 +112,13 @@ Every round appends one line to `[output] log_file` (default `loop_pipeline/stat
 | `config` … `max_rounds` | Settings of the run |
 | `round`, `timestamp` | Round number and when it finished |
 | `answer_source` | `"llm"` or `"file"` (saved answer in scenarios 4 and 5) |
-| `conforms`, `unsolvable` | Check result |
-| `n_violations`, `by_rule`, `by_source` | Number of violations, split by rule (`Rule 1`–`Rule 5`, `Given facts`, `Turtle syntax`) and by source (`parse`, `compare`, `shacl`) |
+| `conforms`, `unsolvable` | Check result; `unsolvable` = the reply starts with `UNSOLVABLE` (Rule 8), which ends the run without feedback |
+| `n_violations`, `by_rule`, `by_source` | Number of violations, split by rule (`Rule 1`–`Rule 7`, `Rule 9` (topic hierarchy), `Given facts`, `Turtle syntax`) and by source (`parse`, `compare`, `shacl`) |
 | `fixed`, `persisting`, `new` | Compared with the previous round, by (rule, book/shelf): violations that disappeared, stayed, or appeared. `null` in round 1 |
 | `prompt_tokens`, `completion_tokens`, `seconds`, `finish_reason` | LLM call: tokens, response time, stop reason (`"length"` = answer was cut off). `null` for a saved answer |
 | `final` | `true` on the last round of a run, so `final == true` gives one line per run |
 
-Check fields are `null` when `check = false` (scenario 1). A run that stops because the problem is unsolvable writes no line.
+Check fields are `null` when `check = false` (scenario 1). A run stopped by the pre-check (`precheck = true`) writes no line.
 
 Load the log for analysis:
 

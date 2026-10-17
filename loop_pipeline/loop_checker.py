@@ -8,7 +8,7 @@ Same checks as checker.py, but the problem, ontology and SHACL shapes come from 
 
 result = {
     "conforms":   True / False,
-    "unsolvable": True if the model answered only "UNSOLVABLE",
+    "unsolvable": True if the model's reply starts with "UNSOLVABLE" (Rule 8),
     "violations": [{"source": "parse" | "compare" | "shacl", "rule": ..., "focus": ..., "message": ..., "values": [...]}],
     "raw_report": pySHACL report text ("" if SHACL did not run),
 }
@@ -25,7 +25,7 @@ from pathlib import Path
 from pyshacl import validate
 from rdflib import XSD, Graph, Literal, Namespace, RDF, URIRef
 
-from answer_generation import DEFAULT_CONFIG, load_config, parse_problem
+from answer_generation import DEFAULT_CONFIG, load_config, load_problem
 
 EX = Namespace("http://example.org/bookshelf#")
 SH = Namespace("http://www.w3.org/ns/shacl#")
@@ -39,8 +39,11 @@ DEFAULT_PREFIXES = (
 )
 
 # Rule numbers as in pipeline_input/rules.txt
-RULE_BY_PATH = {EX.bookTopic: "Rule 1", EX.storedOn: "Rule 2", EX.capacity: "Rule 4", EX.shelfTopic: "Rule 5"}
-RULE_BY_SHAPE = {EX.BookTopicShelfShape: "Rule 3", EX.ShelfCapacityShape: "Rule 4"}
+RULE_BY_PATH = {EX.bookTopic: "Rule 1", EX.storedOn: "Rule 2", EX.capacity: "Rule 4",
+                EX.bookSize: "Rule 5", EX.shelfSize: "Rule 5", EX.isRare: "Rule 6", EX.collection: "Rule 6",
+                EX.series: "Rule 7", EX.ParentTopic: "Rule 9"}
+RULE_BY_SHAPE = {EX.TopicCompatibilityShape: "Rule 3", EX.ShelfCapacityShape: "Rule 4", EX.BookSizeShape: "Rule 5",
+                 EX.RareBookShape: "Rule 6", EX.SeriesShape: "Rule 7", EX.SeriesShelfShape: "Rule 7"}
 
 
 @lru_cache
@@ -69,7 +72,8 @@ def extract_turtle(text):
 
 
 def is_unsolvable_answer(text):
-    return re.fullmatch(r"\W*UNSOLVABLE\W*", text.strip(), flags=re.IGNORECASE) is not None
+    """Rule 8: the reply starts with the word UNSOLVABLE (Markdown like ** or ``` before it is ignored)."""
+    return re.match(r"\W*UNSOLVABLE\b", text.strip(), flags=re.IGNORECASE) is not None
 
 
 def parse_turtle(turtle):
@@ -82,10 +86,98 @@ def parse_turtle(turtle):
 
 # ---------------------------------------------------------------- checks
 
+def given_value(value):
+    """Lexical form of a given problem value, comparable with str() of a graph term.
+
+    Lexical comparison, so a wrong datatype ("3", "true") is left to SHACL.
+    """
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, int):
+        return str(value)
+    return str(EX[value])
+
+
+def compare_facts(item, kind, attributes, graph, facts):
+    """Compare the given attributes of one book or shelf with the graph.
+
+    facts: {key: (property, default)}. A missing required value (default None and required in
+    SHACL: topic, capacity) is left to SHACL. An attribute that is not given may only be absent
+    or its default (e.g. size Normal), so the model cannot make a shelf :Oversized or :Special.
+    """
+    found = []
+    for key, (prop, default) in facts.items():
+        actual = set(graph.objects(EX[item], prop))
+        written = ", ".join(sorted(map(short, actual)))
+        if key in attributes:
+            value = attributes[key]
+            expected = given_value(value)
+            value = str(value).lower() if isinstance(value, bool) else value  # as written in the problem
+            if actual and {str(a) for a in actual} != {expected}:
+                found.append(violation("compare", "Given facts", item,
+                                       f"{kind} {item} has {key} {value} in the problem, but you wrote "
+                                       f"{written}. Do not change given facts."))
+            elif not actual and key not in REQUIRED_KEYS:
+                found.append(violation("compare", "Given facts", item,
+                                       f"{kind} {item} has {key} {value} in the problem, but your answer "
+                                       f"leaves it out. Include every given fact."))
+        elif {str(a) for a in actual} - ({str(default)} if default is not None else set()):
+            found.append(violation("compare", "Given facts", item,
+                                   f"{kind} {item} has no {key} in the problem, but you wrote "
+                                   f"{written}. Do not add facts that are not given."))
+    return found
+
+
+# problem attribute -> (property, value that is assumed when the attribute is not given)
+BOOK_FACTS = {"topic": (EX.bookTopic, None), "size": (EX.bookSize, EX.Normal),
+              "rare": (EX.isRare, Literal(False)), "series": (EX.series, None)}
+SHELF_FACTS = {"capacity": (EX.capacity, None), "size": (EX.shelfSize, EX.Normal),
+               "collection": (EX.collection, EX.General)}
+REQUIRED_KEYS = ("topic", "capacity")  # missing values are reported by SHACL (Rules 1 and 4)
+
+
+def ancestors(topic, topics):
+    """All ancestors of a topic in the Rule 9 hierarchy (:ParentTopic is transitive)."""
+    found, todo = set(), list(topics.get(topic, []))
+    while todo:
+        parent = todo.pop()
+        if parent not in found:
+            found.add(parent)
+            todo += topics.get(parent, [])
+    return found
+
+
+def compare_topics(graph, topics):
+    """Compare the :ParentTopic links of the graph with the topic hierarchy of Rule 9.
+
+    Every parent link of Rule 9 must be in the graph. A link to an ancestor further up is also
+    accepted (it follows from transitivity); any other link is invented.
+    """
+    found = []
+    written = {}
+    for child, parent in graph.subject_objects(EX.ParentTopic):
+        written.setdefault(short(child), set()).add(short(parent))
+
+    for topic, parents in topics.items():
+        missing = [p for p in parents if p not in written.get(topic, set())]
+        if missing:
+            found.append(violation("compare", "Rule 9", topic,
+                                   f"Topic {topic} has the parent topic {', '.join(missing)} in Rule 9, but your "
+                                   f"answer leaves it out. Include every :ParentTopic link of Rule 9."))
+
+    for topic, parents in sorted(written.items()):
+        invented = sorted(parents - ancestors(topic, topics))
+        if invented:
+            found.append(violation("compare", "Rule 9", topic,
+                                   f"Topic {topic} does not have the parent topic {', '.join(invented)} in Rule 9. "
+                                   f"Do not add or change :ParentTopic links."))
+    return found
+
+
 def compare_with_problem(graph, problem):
     """Compare the LLM graph with the given problem (SHACL cannot know what was given).
 
-    Finds: missing books/shelves, invented books/shelves, changed topics or capacities.
+    Finds: missing books/shelves, invented books/shelves, changed, left out or added attributes.
     """
     if not any(str(s).startswith(str(EX)) for s in graph.subjects()):
         return [violation("compare", "Given facts", None,
@@ -100,31 +192,21 @@ def compare_with_problem(graph, problem):
                                f"Books from the problem are missing: {', '.join(missing_books)}. "
                                f"Include every book with exactly these IDs."))
 
-    for book, topic in books.items():
-        given = {EX[topic]}
-        actual = set(graph.objects(EX[book], EX.bookTopic))
-        if actual and actual != given:
-            found.append(violation("compare", "Given facts", book,
-                                   f"Book {book} has topic {topic} in the problem, but you wrote "
-                                   f"{', '.join(sorted(map(short, actual)))}. Do not change given facts."))
+    for book, attributes in books.items():
+        if book not in missing_books:
+            found += compare_facts(book, "Book", attributes, graph, BOOK_FACTS)
 
-    for shelf, (topic, capacity) in shelves.items():
-        topics = set(graph.objects(EX[shelf], EX.shelfTopic))
-        capacities = set(graph.objects(EX[shelf], EX.capacity))
+    for shelf, attributes in shelves.items():
         if (EX[shelf], None, None) not in graph:
+            given = ", ".join(f"{k} {v}" for k, v in attributes.items())
             found.append(violation("compare", "Given facts", shelf,
                                    f"Shelf {shelf} from the problem is missing. Include every shelf "
-                                   f"with its topic ({topic}) and capacity ({capacity})."))
+                                   f"with its given facts ({given})."))
             continue
-        if topics and topics != {EX[topic]}:
-            found.append(violation("compare", "Given facts", shelf,
-                                   f"Shelf {shelf} has topic {topic} in the problem, but you wrote "
-                                   f"{', '.join(sorted(map(short, topics)))}. Do not change given facts."))
-        # compare the lexical value; a wrong datatype ("3") is reported by SHACL
-        if capacities and {str(c) for c in capacities} != {str(capacity)}:
-            found.append(violation("compare", "Given facts", shelf,
-                                   f"Shelf {shelf} has capacity {capacity} in the problem, but you wrote "
-                                   f"{', '.join(sorted(map(short, capacities)))}. Do not change given facts."))
+        found += compare_facts(shelf, "Shelf", attributes, graph, SHELF_FACTS)
+
+    if "topics" in problem:
+        found += compare_topics(graph, problem["topics"])
 
     used_books = set(graph.subjects(RDF.type, EX.Book)) | set(graph.subjects(EX.storedOn, None))
     used_shelves = set(graph.subjects(RDF.type, EX.Shelf)) | set(graph.objects(None, EX.storedOn))
@@ -199,6 +281,6 @@ if __name__ == "__main__":
     inp = cfg["input"]
     answer_file = (Path(sys.argv[1]) if len(sys.argv) > 1
                    else cfg["output"]["dir"] / f"{cfg['llm']['model']}_raw.txt")
-    problem = parse_problem(inp["problem_file"].read_text(encoding="utf-8"))
+    problem = load_problem(inp)
     res = check(answer_file.read_text(encoding="utf-8"), problem, inp["shacl_file"], inp["ontology_file"])
     print_result(res, answer_file.name)

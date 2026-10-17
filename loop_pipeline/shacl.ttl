@@ -2,11 +2,17 @@
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-:BookShape
+# SHACL shapes for pipeline_input/rules.txt, using the vocabulary of pipeline_input/Ontology.ttl.
+# pySHACL runs with RDFS inference only, so the transitive :ParentTopic is followed
+# with the SPARQL property path :ParentTopic* instead of OWL reasoning.
+
+
+# ---------------------------------------------------------------- Rule 1: every book has exactly one topic
+
+:BookTopicShape
     a sh:NodeShape ;
     sh:targetClass :Book ;
 
-    # Rule 1: Every book has exactly one topic
     sh:property [
         sh:path :bookTopic ;
         sh:minCount 1 ;
@@ -22,10 +28,16 @@
     sh:property [
         sh:path :bookTopic ;
         sh:class :Topic ;
-        sh:message "The book's topic is not valid." ;
-    ] ;
+        sh:message "The book's topic must be a :Topic." ;
+    ] .
 
-    # Rule 2: Every book is stored on exactly one shelf
+
+# ---------------------------------------------------------------- Rule 2: every book is stored exactly once on a shelf
+
+:BookShelfShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
     sh:property [
         sh:path :storedOn ;
         sh:minCount 1 ;
@@ -41,41 +53,53 @@
     sh:property [
         sh:path :storedOn ;
         sh:class :Shelf ;
-        sh:message "A book must be stored on a Shelf." ;
+        sh:message "A book must be stored on a :Shelf." ;
     ] .
 
 
-#Rule 3: Topic consistency
-# The SELECT returns ?shelf ?bookTopic ?shelfTopic so the message can name them.
-:BookTopicShelfShape
+# ---------------------------------------------------------------- Rule 3: a shelf contains books of compatible topics
+# Two topics are compatible if they are the same, one is an ancestor of the other,
+# or they share an ancestor: i.e. both reach a common topic via :ParentTopic*.
+# Books in a series are exempt (Rule 7 keeps them on series-only shelves).
+# One result per incompatible pair of books; the pair is ordered so it is reported once.
+
+:TopicCompatibilityShape
     a sh:NodeShape ;
-    sh:targetClass :Book ;
+    sh:targetClass :Shelf ;
 
     sh:sparql [
         a sh:SPARQLConstraint ;
 
         sh:message
-            "The book topic must match the topic of its shelf: book {$this} has topic {?bookTopic}, but shelf {?shelf} has topic {?shelfTopic}." ;
+            "Books on the same shelf must have compatible topics: shelf {$this} holds book {?book1} ({?topic1}) and book {?book2} ({?topic2}), but these topics are not the same and share no ancestor topic." ;
 
         sh:select """
-            SELECT $this ?shelf ?bookTopic ?shelfTopic
+            SELECT $this ?book1 ?topic1 ?book2 ?topic2
             WHERE {
-                $this :bookTopic ?bookTopic .
-                $this :storedOn ?shelf .
-                ?shelf :shelfTopic ?shelfTopic .
-
-                FILTER (?bookTopic != ?shelfTopic)
+                ?book1 :storedOn $this ;
+                       :bookTopic ?topic1 .
+                ?book2 :storedOn $this ;
+                       :bookTopic ?topic2 .
+                FILTER (STR(?book1) < STR(?book2))
+                FILTER NOT EXISTS { ?book1 :series ?anySeries1 . }
+                FILTER NOT EXISTS { ?book2 :series ?anySeries2 . }
+                FILTER NOT EXISTS {
+                    ?topic1 :ParentTopic* ?commonTopic .
+                    ?topic2 :ParentTopic* ?commonTopic .
+                }
             }
         """ ;
     ] .
 
-#Rule 4: shelf capacity
-# The SELECT returns ?bookCount ?capacity so the message can name them.
+
+# ---------------------------------------------------------------- Rule 4: shelf capacity
+# Every shelf has exactly one non-negative integer capacity (required property);
+# otherwise the count check below is skipped.
+
 :ShelfCapacityShape
     a sh:NodeShape ;
     sh:targetClass :Shelf ;
 
-    # every shelf has exactly one integer capacity (otherwise the count check below is skipped)
     sh:property [
         sh:path :capacity ;
         sh:minCount 1 ;
@@ -91,7 +115,8 @@
     sh:property [
         sh:path :capacity ;
         sh:datatype xsd:integer ;
-        sh:message "The shelf's capacity must be an integer, not a string." ;
+        sh:minInclusive 0 ;
+        sh:message "The shelf's capacity must be a non-negative integer (e.g. 3, not \"3\" or -1)." ;
     ] ;
 
     sh:sparql [
@@ -116,25 +141,166 @@
         """ ;
     ] .
 
-# Rule 5: Every shelf has exactly one topic
-:ShelfShape
+
+# ---------------------------------------------------------------- Rule 5: large books on oversized shelves
+# A book without :bookSize counts as :Normal; a shelf without :shelfSize is not :Oversized.
+
+:BookSizeShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :bookSize ;
+        sh:maxCount 1 ;
+        sh:in ( :Normal :Large ) ;
+        sh:message "A book's size must be either :Normal or :Large, and a book has at most one size." ;
+    ] ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Large books must be stored on an oversized shelf: book {$this} is :Large, but shelf {?shelf} is not :Oversized." ;
+
+        sh:select """
+            SELECT $this ?shelf
+            WHERE {
+                $this :bookSize :Large ;
+                      :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :shelfSize :Oversized . }
+            }
+        """ ;
+    ] .
+
+:ShelfSizeShape
     a sh:NodeShape ;
     sh:targetClass :Shelf ;
 
     sh:property [
-        sh:path :shelfTopic ;
-        sh:minCount 1 ;
-        sh:message "Every shelf must have a topic." ;
-    ] ;
-
-    sh:property [
-        sh:path :shelfTopic ;
+        sh:path :shelfSize ;
         sh:maxCount 1 ;
-        sh:message "A shelf cannot have more than one topic." ;
-    ] ;
+        sh:in ( :Normal :Oversized ) ;
+        sh:message "A shelf's size must be either :Normal or :Oversized, and a shelf has at most one size." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 6: rare books in the special collection
+# A book without :isRare has no restriction; a shelf without :collection is not :Special.
+
+:RareBookShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
 
     sh:property [
-        sh:path :shelfTopic ;
+        sh:path :isRare ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:message "A book's :isRare value must be a single boolean (true or false)." ;
+    ] ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Rare books must be stored on a shelf of the special collection: book {$this} is rare, but shelf {?shelf} is not :Special." ;
+
+        sh:select """
+            SELECT $this ?shelf
+            WHERE {
+                $this :isRare true ;
+                      :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :collection :Special . }
+            }
+        """ ;
+    ] .
+
+:ShelfCollectionShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:property [
+        sh:path :collection ;
+        sh:maxCount 1 ;
+        sh:in ( :General :Special ) ;
+        sh:message "A shelf's collection must be either :General or :Special, and a shelf has at most one collection." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 7: books of a series are shelved together
+
+:BookSeriesShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :series ;
+        sh:maxCount 1 ;
+        sh:class :Series ;
+        sh:message "A book belongs to at most one series, which must be a :Series." ;
+    ] .
+
+# All books of a series are stored on the same shelf.
+# The SELECT returns ?shelves so the message can name them.
+:SeriesShape
+    a sh:NodeShape ;
+    sh:targetClass :Series ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "All books of a series must be stored on the same shelf: series {$this} is spread over the shelves {?shelves}." ;
+
+        sh:select """
+            SELECT $this ?shelves
+            WHERE {
+                {
+                    SELECT $this (GROUP_CONCAT(DISTINCT STR(?shelf); SEPARATOR=", ") AS ?shelves)
+                                 (COUNT(DISTINCT ?shelf) AS ?shelfCount)
+                    WHERE {
+                        ?book :series $this ;
+                              :storedOn ?shelf .
+                    }
+                    GROUP BY $this
+                }
+                FILTER (?shelfCount > 1)
+            }
+        """ ;
+    ] .
+
+# A shelf holding a series can only hold books of a series (several series are allowed).
+# One result per book without a series on such a shelf.
+:SeriesShelfShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "A shelf holding a series can only hold books of a series: shelf {$this} holds book {?seriesBook} of series {?series}, so it cannot also hold book {?book}, which belongs to no series." ;
+
+        sh:select """
+            SELECT $this ?book (SAMPLE(?sb) AS ?seriesBook) (SAMPLE(?s) AS ?series)
+            WHERE {
+                ?book :storedOn $this .
+                FILTER NOT EXISTS { ?book :series ?anySeries . }
+                ?sb :storedOn $this ;
+                    :series ?s .
+            }
+            GROUP BY $this ?book
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Topic hierarchy
+
+:TopicShape
+    a sh:NodeShape ;
+    sh:targetClass :Topic ;
+
+    sh:property [
+        sh:path :ParentTopic ;
         sh:class :Topic ;
-        sh:message "The shelf's topic is not valid." ;
+        sh:message "A parent topic must be a :Topic." ;
     ] .

@@ -20,14 +20,27 @@ from loop_pipeline.verbalizer import verbalize
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
 DEFAULT_CONFIG = BASE_DIR / "configs" / "full_loop.toml"
 
-BOOK_LINE = re.compile(r"-\s*(B\d+)\s*:\s*(\w+)")
-SHELF_LINE = re.compile(r"-\s*(S\d+)\s*:\s*(\w+)\s*,\s*capacity\s+(\d+)", flags=re.IGNORECASE)
+# "- B1: topic Biology, size Normal, rare false" / "- S1: capacity 4, size Oversized, collection Special"
+ITEM_LINE = re.compile(r"-\s*([BS]\d+)\s*:\s*(.+)")
+ATTRIBUTE = re.compile(r"(\w+)\s+(\w+)")
+# Rule 9 in rules.txt: "### 9. Topics and their parent topics", then "- Genetics: parent Biology"
+TOPIC_HEADING = re.compile(r"#+\s*(\d+\.)?\s*Topics and their parent topics", flags=re.IGNORECASE)
+TOPIC_LINE = re.compile(r"-\s*(\w+)\s*(?::\s*parents?\s+(\w+(?:\s*,\s*\w+)*))?", flags=re.IGNORECASE)
+# allowed attributes per section; "topic" and "capacity" are required
+BOOK_KEYS = ("topic", "size", "rare", "series")
+SHELF_KEYS = ("capacity", "size", "collection")
 
 OUTPUT_FORMAT = """Return a complete RDF graph in Turtle syntax.
-Use the namespace http://example.org/bookshelf#.
-Use :bookTopic for book topics, :shelfTopic for shelf
-topics, :storedOn for assignments, and :capacity for capacity.
-Do not explain your answer; return only Turtle RDF."""
+Use the namespace http://example.org/bookshelf# with the prefix ":", and only the classes and properties of the ontology.
+Include every book and every shelf of the problem with exactly the IDs and values given:
+- books: a :Book with :bookTopic, and :bookSize, :isRare and :series where given;
+- shelves: a :Shelf with :capacity, and :shelfSize and :collection where given;
+- topics: every topic as a :Topic, with its :ParentTopic from Rule 9;
+- series: every series as a :Series.
+Do not add properties that the problem does not give.
+Assign every book to a shelf with :storedOn.
+Do not explain your answer; return only Turtle RDF.
+If there is no valid solution (Rule 8), start your reply with the word UNSOLVABLE instead and give the reason why."""
 
 
 # ---------------------------------------------------------------- config
@@ -44,6 +57,8 @@ def load_config(path):
     run = cfg["run"]
     run["answer_file"] = BASE_DIR / run["answer_file"] if run["answer_file"] else None
 
+    if not isinstance(run["precheck"], bool):
+        raise ValueError(f"{path}: precheck must be true or false")
     if run["max_rounds"] < 1:
         raise ValueError(f"{path}: max_rounds must be at least 1")
     if not run["check"] and (run["answer_file"] or run["max_rounds"] > 1):
@@ -58,10 +73,10 @@ def load_config(path):
 # ---------------------------------------------------------------- inputs
 
 def parse_problem(text):
-    """Parse problem.txt into the same dict format as problems.py.
+    """Parse problem.txt into dicts of the given attributes (attributes not given are left out).
 
-    books   : {book_id: topic}
-    shelves : {shelf_id: (topic, capacity)}
+    books   : {book_id: {"topic": str, "size": str, "rare": bool, "series": str}}
+    shelves : {shelf_id: {"capacity": int, "size": str, "collection": str}}
     """
     problem = {"books": {}, "shelves": {}}
     section = None
@@ -72,27 +87,102 @@ def parse_problem(text):
         if line.lower().rstrip(":") in ("books", "shelves"):
             section = line.lower().rstrip(":")
             continue
-        match = (BOOK_LINE if section == "books" else SHELF_LINE).fullmatch(line) if section else None
-        if not match:
+        match = ITEM_LINE.fullmatch(line) if section else None
+        if not match or match.group(1)[0] != section[0].upper():
             raise ValueError(f"Cannot parse line in the problem file: {line!r}")
-        if section == "books":
-            book, topic = match.groups()
-            problem["books"][book] = topic
-        else:
-            shelf, topic, capacity = match.groups()
-            problem["shelves"][shelf] = (topic, int(capacity))
+        item, attribute_text = match.groups()
+        keys = BOOK_KEYS if section == "books" else SHELF_KEYS
+
+        attributes = {}
+        for part in attribute_text.split(","):
+            attribute = ATTRIBUTE.fullmatch(part.strip())
+            if not attribute or attribute.group(1).lower() not in keys:
+                raise ValueError(f"Cannot parse {part.strip()!r} in line {line!r} (allowed: {', '.join(keys)})")
+            key, value = attribute.group(1).lower(), attribute.group(2)
+            if key == "rare":
+                if value.lower() not in ("true", "false"):
+                    raise ValueError(f"rare must be true or false in line {line!r}")
+                value = value.lower() == "true"
+            elif key == "capacity":
+                value = int(value)
+            attributes[key] = value
+
+        if keys[0] not in attributes:
+            raise ValueError(f"Missing {keys[0]} in line {line!r}")
+        problem[section][item] = attributes
+    return problem
+
+
+def parse_topics(rules_text):
+    """Parse the topic list of Rule 9 in rules.txt ("- Genetics: parent Biology").
+
+    topics : {topic: [parent topics]}  (empty list for a top-level topic)
+    """
+    topics = {}
+    in_section = False
+    for line in rules_text.splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            in_section = TOPIC_HEADING.match(line) is not None
+            continue
+        if not in_section or not line:
+            continue
+        match = TOPIC_LINE.fullmatch(line)
+        if not match:
+            raise ValueError(f"Cannot parse topic line in the rules file: {line!r}")
+        topic, parents = match.groups()
+        topics[topic] = [p.strip() for p in parents.split(",")] if parents else []
+
+    if not topics:
+        raise ValueError("The rules file has no topic list (heading '### 9. Topics and their parent topics')")
+    unknown = sorted({p for parents in topics.values() for p in parents} - topics.keys())
+    if unknown:
+        raise ValueError(f"Parent topics missing from the topic list in the rules file: {', '.join(unknown)}")
+    return topics
+
+
+def load_problem(inp):
+    """Problem of a run config: books and shelves from problem_file, topics from Rule 9 in rules_file."""
+    problem = parse_problem(inp["problem_file"].read_text(encoding="utf-8"))
+    problem["topics"] = parse_topics(inp["rules_file"].read_text(encoding="utf-8"))
+    unknown = sorted({b["topic"] for b in problem["books"].values()} - problem["topics"].keys())
+    if unknown:
+        raise ValueError(f"Book topics not listed in Rule 9 of the rules file: {', '.join(unknown)}")
     return problem
 
 
 def is_solvable(problem):
-    """True if every topic has enough shelf capacity for its books (copied from problems.py).
+    """False if the problem is certainly unsolvable (necessary conditions only).
 
-    Only valid for rules 1-5 (fixed shelf topics + capacity). New rules need a real solver.
+    Checks capacity in total, for large books (Rule 5), rare books (Rule 6) and per series (Rule 7).
+    Topic compatibility (Rule 3) is not checked, so True does not guarantee a solution.
     """
-    for topic in set(problem["books"].values()):
-        books = sum(1 for t in problem["books"].values() if t == topic)
-        capacity = sum(cap for t, cap in problem["shelves"].values() if t == topic)
-        if books > capacity:
+    books, shelves = problem["books"].values(), problem["shelves"].values()
+
+    def capacity(shelf_ok):
+        return sum(s["capacity"] for s in shelves if shelf_ok(s))
+
+    def oversized(s): return s.get("size") == "Oversized"
+    def special(s): return s.get("collection") == "Special"
+    def large(b): return b.get("size") == "Large"
+    def rare(b): return b.get("rare", False)
+
+    if len(books) > capacity(lambda s: True):
+        return False
+    if sum(map(large, books)) > capacity(oversized):
+        return False
+    if sum(map(rare, books)) > capacity(special):
+        return False
+    if sum(large(b) and rare(b) for b in books) > capacity(lambda s: oversized(s) and special(s)):
+        return False
+
+    # every series needs one shelf that fits all its books and their size / collection needs
+    for series in {b["series"] for b in books if "series" in b}:
+        members = [b for b in books if b.get("series") == series]
+        if not any(s["capacity"] >= len(members)
+                   and (oversized(s) or not any(map(large, members)))
+                   and (special(s) or not any(map(rare, members)))
+                   for s in shelves):
             return False
     return True
 
@@ -163,11 +253,10 @@ def main(config_path=DEFAULT_CONFIG):
     ontology = inp["ontology_file"].read_text(encoding="utf-8")
     rules = inp["rules_file"].read_text(encoding="utf-8")
 
-    PROBLEMS = {inp["problem_file"].stem: parse_problem(problem_text)}
-    problem = PROBLEMS[inp["problem_file"].stem]
+    problem = load_problem(inp)
 
-    if not is_solvable(problem):
-        print("unsolvable")
+    if run["precheck"] and not is_solvable(problem):
+        print("unsolvable (pre-check): the problem is not sent to the LLM")
         return "unsolvable"
 
     # imported here, not at the top: max_checker imports from this file
@@ -231,7 +320,9 @@ def main(config_path=DEFAULT_CONFIG):
             print()
             print_result(result, output_file.name)
 
-        final = result is None or result["conforms"] or round_no == max_rounds
+        # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
+        unsolvable = result is not None and result["unsolvable"]
+        final = result is None or result["conforms"] or unsolvable or round_no == max_rounds
         append_log(log_file, {
             **run_info,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -242,22 +333,20 @@ def main(config_path=DEFAULT_CONFIG):
             **llm_stats,
             "final": final,
         })
+        if unsolvable:
+            print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")
         if final:
             break
 
         previous_keys = violation_keys(result)
-        if result["unsolvable"]:
-            feedback = ("The problem is solvable. "
-                        "Assign every book and return the complete Turtle graph.")
-        else:
-            feedback = verbalize(result, cfg["feedback"]["mode"])
+        feedback = verbalize(result, cfg["feedback"]["mode"])
         print(f"\nFeedback for round {round_no + 1}:\n{feedback}")
         messages += [
             {"role": "assistant", "content": output},
             {"role": "user", "content": feedback},
         ]
 
-    if result and not result["conforms"]:
+    if result and not result["conforms"] and not result["unsolvable"]:
         print(f"\nNo valid solution after {max_rounds} round(s).")
     print(f"\nStatistics appended to {log_file}")
     return output
