@@ -188,8 +188,10 @@ def build_system_prompt(rules, ontology):
 
 # ---------------------------------------------------------------- statistics
 
-CHECK_FIELDS = ("conforms", "unsolvable", "n_violations", "by_rule", "by_source", "fixed", "persisting", "new")
-LLM_FIELDS = ("prompt_tokens", "completion_tokens", "seconds", "finish_reason")
+CHECK_FIELDS = ("conforms", "syntax_valid", "unsolvable", "n_violations", "by_rule", "by_source",
+                "fixed", "persisting", "new", "fixed_violations", "new_violations")
+LLM_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens", "seconds", "finish_reason")
+FINAL_FIELDS = ("total_rounds", "unsolvable_identified", "unsolved")
 
 
 def violation_keys(result):
@@ -197,9 +199,16 @@ def violation_keys(result):
     return {(v["rule"], v["focus"]) for v in result["violations"]}
 
 
+def key_names(keys):
+    """{("Rule 4", "S1"), ("Given facts", None)} -> ["Given facts @ -", "Rule 4 @ S1"]."""
+    return sorted(f"{rule} @ {focus or '-'}" for rule, focus in keys)
+
+
 def round_stats(result, previous_keys):
     """Check statistics of one round; fixed/persisting/new compare with the previous round.
 
+    syntax_valid      1 if the answer is valid Turtle (or UNSOLVABLE), 0 if it could not be parsed
+    fixed_violations  violations of the previous round that are gone (new_violations: the reverse)
     All fields are None if the answer was not checked (check = false).
     """
     stats = dict.fromkeys(CHECK_FIELDS)
@@ -208,6 +217,7 @@ def round_stats(result, previous_keys):
     keys = violation_keys(result)
     stats.update(
         conforms=result["conforms"],
+        syntax_valid=int(not any(v["source"] == "parse" for v in result["violations"])),
         unsolvable=result["unsolvable"],
         n_violations=len(result["violations"]),
         by_rule=dict(Counter(v["rule"] for v in result["violations"])),
@@ -216,7 +226,9 @@ def round_stats(result, previous_keys):
     if previous_keys is not None:
         stats.update(fixed=len(previous_keys - keys),
                      persisting=len(previous_keys & keys),
-                     new=len(keys - previous_keys))
+                     new=len(keys - previous_keys),
+                     fixed_violations=key_names(previous_keys - keys),
+                     new_violations=key_names(keys - previous_keys))
     return stats
 
 
@@ -236,6 +248,24 @@ def outcome(result, expected_solvable):
     if result["conforms"]:
         return "checker_mismatch" if expected_solvable is False else "solved"
     return "failed"
+
+
+def final_stats(run_outcome, expected_solvable, round_no, final):
+    """Per-problem statistics, logged on the final round only (None on the other rounds).
+
+    total_rounds           rounds the loop ran before stopping
+    unsolvable_identified  unsolvable problems only: 1 if the model answered UNSOLVABLE, else 0
+    unsolved               solvable problems only: 1 if the model did not find a valid solution, else 0
+    """
+    stats = dict.fromkeys(FINAL_FIELDS)
+    if not final:
+        return stats
+    stats["total_rounds"] = round_no
+    if run_outcome is not None and expected_solvable is False:
+        stats["unsolvable_identified"] = int(run_outcome == "unsolvable_correct")
+    if run_outcome is not None and expected_solvable is True:
+        stats["unsolved"] = int(run_outcome != "solved")
+    return stats
 
 
 def append_log(log_file, record):
@@ -297,7 +327,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             llm_stats.update(
                 prompt_tokens=usage.prompt_tokens if usage else None,
                 completion_tokens=usage.completion_tokens if usage else None,
-                seconds=round(time.perf_counter() - start, 2),
+                total_tokens=usage.total_tokens if usage else None,
+                seconds=round(time.perf_counter() - start, 2),   # LLM response time
                 finish_reason=response.choices[0].finish_reason,
             )
 
@@ -327,6 +358,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             **llm_stats,
             "final": final,
             "outcome": run_outcome,
+            **final_stats(run_outcome, expected_solvable, round_no, final),
         })
         if unsolvable:
             print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")

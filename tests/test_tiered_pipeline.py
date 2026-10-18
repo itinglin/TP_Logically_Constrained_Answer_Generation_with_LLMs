@@ -16,7 +16,12 @@ for path in (ROOT, ROOT / "loop_pipeline"):
 
 from Problem_instance_generator import generate_instances as gen  # noqa: E402
 from Problem_instance_generator.solver import check_assignment, passes_precheck, solve  # noqa: E402
-from loop_pipeline.answer_generation import build_system_prompt, parse_problem, parse_topics, problem_from_text  # noqa: E402
+import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from loop_pipeline.answer_generation import (DEFAULT_CONFIG, build_system_prompt, final_stats, load_config,  # noqa: E402
+                                             parse_problem, parse_topics, problem_from_text, round_stats,
+                                             run_loop, violation_keys)
 from loop_pipeline.instances import instance_to_problem_text, solution_to_turtle  # noqa: E402
 from loop_pipeline.loop_checker import check  # noqa: E402
 
@@ -179,3 +184,65 @@ def test_easy_instances_have_only_topic_and_capacity():
 def test_system_prompt_contains_tier_rules():
     prompt = build_system_prompt(RULES["Easy"], ONTOLOGY.read_text(encoding="utf-8"))
     assert "### 4. Shelf capacity" in prompt and "### 5." not in prompt and "UNSOLVABLE" in prompt
+
+
+# ---------------------------------------------------------------- evaluation statistics
+
+def fake_result(*violations, unsolvable=False):
+    return {"conforms": not violations and not unsolvable, "unsolvable": unsolvable, "raw_report": "",
+            "violations": [{"source": src, "rule": rule, "focus": focus, "message": "", "values": []}
+                           for src, rule, focus in violations]}
+
+
+def test_round_stats_fixed_new_and_syntax():
+    previous = fake_result(("shacl", "Rule 4", "S1"), ("compare", "Given facts", None))
+    current = fake_result(("shacl", "Rule 4", "S1"), ("shacl", "Rule 3", "B2"))
+    stats = round_stats(current, violation_keys(previous))
+    assert stats["syntax_valid"] == 1 and stats["n_violations"] == 2
+    assert (stats["fixed"], stats["persisting"], stats["new"]) == (1, 1, 1)
+    assert stats["fixed_violations"] == ["Given facts @ -"] and stats["new_violations"] == ["Rule 3 @ B2"]
+
+    first = round_stats(fake_result(("parse", "Turtle syntax", None)), None)
+    assert first["syntax_valid"] == 0 and first["fixed_violations"] is None
+    assert round_stats(fake_result(unsolvable=True), None)["syntax_valid"] == 1
+    assert all(v is None for v in round_stats(None, None).values())
+
+
+@pytest.mark.parametrize("run_outcome, solvable, identified, unsolved", [
+    ("solved", True, None, 0),
+    ("failed", True, None, 1),
+    ("unsolvable_wrong", True, None, 1),
+    ("unsolvable_correct", False, 1, None),
+    ("failed", False, 0, None),
+])
+def test_final_stats(run_outcome, solvable, identified, unsolved):
+    assert final_stats(run_outcome, solvable, 2, True) == {
+        "total_rounds": 2, "unsolvable_identified": identified, "unsolved": unsolved}
+    assert all(v is None for v in final_stats(None, solvable, 1, False).values())
+
+
+def test_run_loop_logs_evaluation_statistics(tmp_path):
+    """Fake LLM: invalid Turtle, then the solver's solution -> two log lines with all statistics."""
+    instance = next(i for i in instances("Easy", 20) if i["solvable"])
+    text, problem = problem_of(instance)
+    answers = iter(["this is not turtle :(", solution_to_turtle(problem, instance["solution"])])
+
+    def create(**kwargs):
+        message = SimpleNamespace(content=next(answers))
+        usage = SimpleNamespace(prompt_tokens=100, completion_tokens=50, total_tokens=150)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=usage)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    cfg = load_config(DEFAULT_CONFIG)
+    cfg["run"].update(answer_file=None, check=True, max_rounds=3)
+    cfg["output"].update(dir=tmp_path, log_file=tmp_path / "stats.jsonl")
+    summary = run_loop(cfg, text, problem, RULES["Easy"], ONTOLOGY.read_text(encoding="utf-8"),
+                       {"expected_solvable": True}, client=client)
+
+    assert summary["outcome"] == "solved" and summary["rounds"] == 2
+    r1, r2 = [json.loads(line) for line in (tmp_path / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert (r1["syntax_valid"], r1["total_rounds"], r1["unsolved"]) == (0, None, None)
+    assert (r2["syntax_valid"], r2["n_violations"], r2["new_violations"]) == (1, 0, [])
+    assert r2["fixed_violations"] == ["Turtle syntax @ -"]
+    assert (r2["total_rounds"], r2["unsolved"], r2["unsolvable_identified"]) == (2, 0, None)
+    assert r2["total_tokens"] == 150 and r2["seconds"] is not None

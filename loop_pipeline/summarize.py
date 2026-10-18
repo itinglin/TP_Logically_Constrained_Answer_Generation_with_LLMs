@@ -1,9 +1,14 @@
 """Write summary.md for one experiment folder (results/{experiment_id}/).
 
-Reads stats.jsonl (+ experiment.json if present) and writes three tables:
+Reads stats.jsonl (+ experiment.json if present) and writes four tables:
   1. outcome per model and case (with the number of rounds used)
-  2. per model: solved / solvable, correct UNSOLVABLE / unsolvable, tokens, time
-  3. number of violations per round, e.g. 33 -> 12 -> 8, and the most frequent rules
+  2. per model: solved / solvable, unsolved, correct UNSOLVABLE / unsolvable, syntactically valid rounds,
+     tokens and response time (total and per round)
+  3. number of violations per round with fixed/new counts, e.g. 33 -> 12 (-25/+4) -> 8 (-6/+2),
+     and the most frequent rules
+  4. every round: syntax, violations, which violations were fixed / new, tokens, response time
+
+Older stats.jsonl files without the newer fields (syntax_valid, fixed_violations, ...) show "-" there.
 
 Run from the repository root:
     python loop_pipeline/summarize.py loop_pipeline/results/2026-10-18_1300_first_run
@@ -32,6 +37,23 @@ def group_runs(rows):
     for (model, case_id, run_id), rounds in sorted(runs.items(), key=lambda kv: kv[0][2]):
         latest[(model, case_id)] = sorted(rounds, key=lambda r: r["round"])
     return latest
+
+
+def fmt(value, digits=1):
+    return "-" if value is None else f"{value:.{digits}f}" if isinstance(value, float) else str(value)
+
+
+def mean(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def names(items, limit=4):
+    """["Rule 4 @ S1", ...] -> "Rule 4 @ S1, ... (+2 more)"; None (not logged) -> "-"."""
+    if items is None:
+        return "-"
+    shown = ", ".join(items[:limit]) or "none"
+    return shown + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
 
 
 def table(header, rows):
@@ -80,15 +102,21 @@ def summarize(exp_dir):
         sol = [rs for c, rs in mine if solvable[c]]
         uns = [rs for c, rs in mine if not solvable[c]]
         solved = [rs for rs in sol if rs[-1]["outcome"] == "solved"]
-        avg_rounds = f"{sum(rs[-1]['round'] for rs in solved) / len(solved):.1f}" if solved else "-"
+        avg_rounds = fmt(mean([rs[-1]["round"] for rs in solved]))
         first_round = sum(1 for rs in solved if rs[-1]["round"] == 1)
-        tokens = sum((r["completion_tokens"] or 0) for _, rs in mine for r in rs)
-        seconds = sum((r["seconds"] or 0) for _, rs in mine for r in rs)
-        rows.append([m, f"{len(solved)}/{len(sol)}", first_round, avg_rounds,
+        all_rounds = [r for _, rs in mine for r in rs]
+        syntax = [r["syntax_valid"] for r in all_rounds if r.get("syntax_valid") is not None]
+        tokens = sum((r["completion_tokens"] or 0) for r in all_rounds)
+        seconds = sum((r["seconds"] or 0) for r in all_rounds)
+        rows.append([m, f"{len(solved)}/{len(sol)}", len(sol) - len(solved), first_round, avg_rounds,
                      f"{sum(rs[-1]['outcome'] == 'unsolvable_correct' for rs in uns)}/{len(uns)}",
-                     sum(rs[-1]["outcome"] == "unsolvable_wrong" for rs in sol), tokens, round(seconds)])
-    header = ["model", "solved", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
-              "gave up on solvable", "completion tokens", "seconds"]
+                     sum(rs[-1]["outcome"] == "unsolvable_wrong" for rs in sol),
+                     f"{sum(syntax)}/{len(syntax)}" if syntax else "-",
+                     tokens, fmt(mean([r.get("total_tokens") for r in all_rounds]), 0),
+                     round(seconds), fmt(mean([r["seconds"] for r in all_rounds]))])
+    header = ["model", "solved", "unsolved", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
+              "gave up on solvable", "syntax valid rounds", "completion tokens", "avg tokens/round",
+              "seconds", "avg response s/round"]
     out += ["## 2. Per model", "", table(header, rows), ""]
 
     # 3. violations per round and most frequent rules
@@ -98,12 +126,32 @@ def summarize(exp_dir):
             rounds = runs.get((m, c))
             if not rounds:
                 continue
-            trend = " -> ".join("UNSOLVABLE" if r["unsolvable"] else str(r["n_violations"]) for r in rounds)
+            steps = []
+            for r in rounds:
+                step = "UNSOLVABLE" if r["unsolvable"] else str(r["n_violations"])
+                if r["fixed"] is not None:
+                    step += f" (-{r['fixed']}/+{r['new']})"
+                steps.append(step)
+            trend = " -> ".join(steps)
             rules = Counter()
             for r in rounds:
                 rules.update(r["by_rule"] or {})
             rows.append([m, c, trend, ", ".join(f"{k} x{v}" for k, v in rules.most_common(3)) or "-"])
-    out += ["## 3. Violations per round", "", table(["model", "case", "violations per round", "top rules (all rounds)"], rows), ""]
+    out += ["## 3. Violations per round (-fixed/+new compared with the previous round)", "",
+            table(["model", "case", "violations per round", "top rules (all rounds)"], rows), ""]
+
+    # 4. every round
+    rows = []
+    for m in models:
+        for c in cases:
+            for r in runs.get((m, c), []):
+                rows.append([m, c, r["round"], fmt(r.get("syntax_valid")),
+                             "UNSOLVABLE" if r["unsolvable"] else fmt(r["n_violations"]),
+                             names(r.get("fixed_violations")), names(r.get("new_violations")),
+                             fmt(r["prompt_tokens"]), fmt(r["completion_tokens"]), fmt(r["seconds"])])
+    header = ["model", "case", "round", "syntax valid", "violations", "fixed", "new",
+              "prompt tokens", "completion tokens", "response s"]
+    out += ["## 4. Per round", "", table(header, rows), ""]
     return "\n".join(out)
 
 

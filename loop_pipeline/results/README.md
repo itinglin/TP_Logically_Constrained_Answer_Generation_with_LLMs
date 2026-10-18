@@ -9,9 +9,20 @@ Folder name: `{YYYY-MM-DD_HHMM}_{tag}`. A new experiment never overwrites an old
 | `stats.jsonl` | One JSON line per round (all models); every line has `experiment_id` |
 | `answers/` | Model answers, `{case_id}_{model}_round{n}.txt` |
 | `problems/` | Problem text sent to the models, `{case_id}.txt` |
-| `summary.md` | Result tables (outcome per case, per model, violations per round) |
+| `summary.md` | Result tables (outcome per case, per model, violations per round, every round) |
 
 Rebuild a summary: `python loop_pipeline/summarize.py loop_pipeline/results/<folder>`
+
+### Statistics in `stats.jsonl`
+
+Every round: `round`, `syntax_valid` (1 = valid Turtle or UNSOLVABLE), `conforms`, `n_violations`, `by_rule`,
+`by_source`, `fixed` / `persisting` / `new` (counts) and `fixed_violations` / `new_violations` (which ones,
+e.g. `"Rule 4 @ S1"`, compared with the previous round; all violations: parse, compare and SHACL),
+`prompt_tokens`, `completion_tokens`, `total_tokens`, `seconds` (LLM response time), `finish_reason`.
+
+Final round only (`final: true`): `outcome`, `total_rounds`, `unsolvable_identified` (unsolvable instances:
+1 = answered UNSOLVABLE) and `unsolved` (solvable instances: 1 = no valid solution). Not applicable = `null`.
+Solvability (`expected_solvable`) comes from the instance CSV.
 
 To compare experiments, load several `stats.jsonl` files and group by `experiment_id` and `model`.
 
