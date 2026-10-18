@@ -57,7 +57,7 @@ def instance_to_problem_text(instance):
 
 
 def solution_to_turtle(problem, assignment):
-    """A complete answer graph in the format the LLM is asked for (used by the mock LLM and the tests)."""
+    """A complete answer graph in the format the LLM is asked for (used by the tests)."""
     lines = [f"@prefix : <{EX}> .", ""]
     for book, attributes in problem["books"].items():
         parts = [":Book", f":bookTopic :{attributes['topic']}"]

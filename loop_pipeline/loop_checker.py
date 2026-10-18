@@ -68,7 +68,10 @@ def violation(source, rule, focus, message, values=()):
 def extract_turtle(text):
     """Remove Markdown fences if the model includes them (same as in problem2.py)."""
     match = re.search(r"```(?:turtle|ttl)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
-    return match.group(1).strip() if match else text.strip()
+    if match:
+        return match.group(1).strip()
+    # a single unmatched fence (only an opening or only a closing ```): drop the fence line
+    return re.sub(r"^[ \t]*```[A-Za-z]*[ \t]*$", "", text, flags=re.MULTILINE).strip()
 
 
 def is_unsolvable_answer(text):

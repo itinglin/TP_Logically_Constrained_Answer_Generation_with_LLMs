@@ -1,10 +1,9 @@
 """Tests for the tiered rules, solver, generator, converter and batch runner.
 
 Run from the repository root:   python -m pytest -q tests/test_tiered_pipeline.py
-(No API key needed: the batch test uses the mock LLM.)
+(No API key needed.)
 """
 import itertools
-import json
 import random
 import sys
 from pathlib import Path
@@ -180,68 +179,3 @@ def test_easy_instances_have_only_topic_and_capacity():
 def test_system_prompt_contains_tier_rules():
     prompt = build_system_prompt(RULES["Easy"], ONTOLOGY.read_text(encoding="utf-8"))
     assert "### 4. Shelf capacity" in prompt and "### 5." not in prompt and "UNSOLVABLE" in prompt
-
-
-# ---------------------------------------------------------------- end to end with the mock LLM
-
-def write_batch_config(tmp_path, data_dir, max_rounds=3):
-    lp = ROOT / "loop_pipeline"
-    cfg = f"""
-[input]
-instances_files = [{", ".join(json.dumps(str(data_dir / f"{d.lower()}.csv")) for d in gen.DIFFICULTIES)}]
-ontology_file = {json.dumps(str(ONTOLOGY))}
-shacl_file = {json.dumps(str(SHACL))}
-[input.rules_files]
-{chr(10).join(f'{d} = {json.dumps(str(INPUT / f"rules_{d.lower()}.txt"))}' for d in gen.DIFFICULTIES)}
-[run]
-difficulties = []
-case_ids = []
-limit = 0
-check = true
-max_rounds = {max_rounds}
-precheck = false
-[llm]
-model = "unused"
-temperature = 0.0
-base_url = "http://localhost"
-[feedback]
-mode = "detailed"
-[output]
-dir = {json.dumps(str(tmp_path / "runs"))}
-problem_dir = {json.dumps(str(tmp_path / "problems"))}
-log_file = {json.dumps(str(tmp_path / "stats.jsonl"))}
-"""
-    path = tmp_path / "batch.toml"
-    path.write_text(cfg, encoding="utf-8")
-    assert lp.is_dir()
-    return path
-
-
-@pytest.mark.parametrize("behaviour, expected", [
-    ("fix_on_feedback", {True: "solved", False: "unsolvable_correct"}),
-    ("perfect", {True: "solved", False: "unsolvable_correct"}),
-    ("always_unsolvable", {True: "unsolvable_wrong", False: "unsolvable_correct"}),
-])
-def test_batch_generator_to_llm_loop(tmp_path, behaviour, expected):
-    import run_batch
-    data_dir = tmp_path / "data"
-    for d in gen.DIFFICULTIES:
-        gen.save_to_csv(gen.generate_dataset(d, 4, seed=9), f"{d.lower()}.csv", data_dir)
-    config = write_batch_config(tmp_path, data_dir)
-
-    summaries = run_batch.main(config, mock=behaviour)
-    rows = {r["case_id"]: r for d in gen.DIFFICULTIES for r in gen.load_csv(data_dir / f"{d.lower()}.csv")}
-    assert len(summaries) == 12
-    for s in summaries:
-        assert s["outcome"] == expected[rows[s["case_id"]]["solvable"]]
-        if behaviour == "fix_on_feedback" and rows[s["case_id"]]["solvable"]:
-            assert s["rounds"] == 2   # wrong answer -> feedback -> corrected answer
-
-    log = [json.loads(line) for line in (tmp_path / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
-    final = [r for r in log if r["final"]]
-    assert len(final) == 12
-    for r in final:
-        assert r["expected_solvable"] == rows[r["case_id"]]["solvable"]
-        assert r["difficulty"] == rows[r["case_id"]]["difficulty"]
-        assert r["outcome"] is not None
-    assert len(list((tmp_path / "problems").glob("*.txt"))) == 12

@@ -18,8 +18,7 @@ Branch `eden/tiered-pipeline`. Compare with Max's version: `git diff Loop_v1 ede
 | `loop_pipeline/instances.py` | Converter: instance → problem text (user prompt); solution → Turtle |
 | `loop_pipeline/run_batch.py` | Batch run: CSV → problem text → LLM loop → `stats.jsonl` |
 | `loop_pipeline/configs/batch_loop.toml` | Config for `run_batch.py` (rules file per difficulty) |
-| `loop_pipeline/mock_llm.py` | Mock LLM (OpenAI interface) to test without an API key |
-| `tests/test_tiered_pipeline.py` | 26 tests: solver, SHACL vs solver, generator, converter, end-to-end with the mock |
+| `tests/test_tiered_pipeline.py` | 23 tests: solver, SHACL vs solver, generator, converter |
 
 **Modified**
 
@@ -37,7 +36,7 @@ Branch `eden/tiered-pipeline`. Compare with Max's version: `git diff Loop_v1 ede
 `loop_pipeline/loop_checker.py`, `loop_pipeline/verbalizer.py`, `loop_pipeline/notes.txt`, `loop_pipeline/stats.jsonl`,
 `loop_pipeline/pipeline_input/problem.txt`, `loop_pipeline/pipeline_input/archive/old_ontology_owl.ttl`,
 `loop_pipeline/pipeline_input/archive/old_problem_example.txt`, `loop_pipeline/qwen3.5-122b_{raw,round1,round2,round3}.txt`,
-`tests/test_checker.py` (still broken, as before), `tests/*.ttl`.
+`tests/*.ttl`.
 
 ## 1. Rules: three difficulty levels, simpler series rules
 
@@ -82,20 +81,19 @@ Rule 3 is now "same top-level topic". On Easy/Medium (no sub-topics) this means 
 - `check_assignment()` is an independent rule check. `passes_precheck()` holds the old `is_solvable()` logic.
 
 ## 5. Converter and batch run
-- `loop_pipeline/instances.py`: converts an instance to problem text in the `problem.txt` format, which is the user prompt. Also converts a solution to Turtle (used for tests and the mock).
+- `loop_pipeline/instances.py`: converts an instance to problem text in the `problem.txt` format, which is the user prompt. Also converts a solution to Turtle (used for tests).
 - `loop_pipeline/run_batch.py` + `configs/batch_loop.toml`: runs CSV → problem text → LLM loop. The rules file is chosen per difficulty.
 - `answer_generation.py`: the loop is now `run_loop()`, reused by `main()` and `run_batch.py`. Topics come from Rule 9 if present. New log fields: `case_id`, `difficulty`, `rules_file`, `expected_solvable`, `precheck`, `outcome`.
-- `loop_pipeline/mock_llm.py`: an OpenAI-compatible mock for testing without an API key.
 
-## 6. Tests: `python -m pytest -q tests/test_tiered_pipeline.py` (26 tests)
+## 6. Tests: `python -m pytest -q tests/test_tiered_pipeline.py` (23 tests)
 - The solver agrees with brute force on 1,500 random small problems.
 - SHACL + checker and the solver's rule check give the **same verdict and the same rules** on random assignments, for all levels.
 - Every solver solution passes the SHACL checker.
 - The CSV is balanced and labelled correctly, and the problem text round-trips through `parse_problem`.
-- End to end: generator → CSV → problem text → mock LLM → check → feedback → round 2 → `stats.jsonl`.
 
 ## Notes
 - Under the new rules, Max's example `problem.txt` is **unsolvable**: Series1 = Genetics + Physics.
-- `tests/test_checker.py` was already broken before this change (it imports the old `checker.py` / `problems.py`).
-- The real MAKI call was not tested here, because MAKI is not reachable from the sandbox. Run
-  `python loop_pipeline/run_batch.py --difficulty Easy --limit 1` with `MAKI_API_KEY` set.
+- `tests/test_checker.py` was removed (it imported the old `checker.py` / `problems.py`); `test_tiered_pipeline.py` checks the checker against `solver.py`.
+- MAKI runs with five models: see `loop_pipeline/results/`.
+- `loop_checker.extract_turtle()` now also removes a single unmatched ``` fence.
+- The mock LLM was removed; `run_models.py` and `summarize.py` were added (one results folder per experiment).

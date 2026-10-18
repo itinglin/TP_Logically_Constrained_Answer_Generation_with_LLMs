@@ -9,7 +9,6 @@ solver's ground truth (expected_solvable); the final round also has the outcome.
 Run from the repository root:
     python loop_pipeline/run_batch.py                                    # configs/batch_loop.toml, MAKI
     python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --limit 2
-    python loop_pipeline/run_batch.py --mock                             # no API key: mock LLM (mock_llm.py)
     python loop_pipeline/run_batch.py --difficulty Easy --limit 1
 """
 
@@ -96,7 +95,8 @@ def prepare(instance, cfg):
     return problem_text, problem, rules
 
 
-def main(config_path=DEFAULT_CONFIG, mock=None, limit=None, difficulty=None):
+def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None):
+    """Run all selected instances. extra_info: fields added to every log line (e.g. experiment_id)."""
     cfg = load_batch_config(config_path)
     run, llm = cfg["run"], cfg["llm"]
     if limit is not None:
@@ -109,14 +109,9 @@ def main(config_path=DEFAULT_CONFIG, mock=None, limit=None, difficulty=None):
         print("No instances selected.")
         return []
 
-    if mock:
-        from loop_pipeline.mock_llm import MockClient
-        client, model = MockClient(mock), f"mock-{mock}"
-        llm["model"] = model
-    else:
-        if "MAKI_API_KEY" not in os.environ:
-            raise SystemExit("Set the environment variable MAKI_API_KEY (or use --mock to test without an API).")
-        client, model = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), llm["model"]
+    if "MAKI_API_KEY" not in os.environ:
+        raise SystemExit("Set the environment variable MAKI_API_KEY.")
+    client, model = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), llm["model"]
 
     ontology = cfg["input"]["ontology_file"].read_text(encoding="utf-8")
     run_id = f"{datetime.now().isoformat(timespec='seconds')}_{Path(config_path).stem}"
@@ -151,6 +146,7 @@ def main(config_path=DEFAULT_CONFIG, mock=None, limit=None, difficulty=None):
             "precheck": run["precheck"],
             "feedback_mode": cfg["feedback"]["mode"],
             "max_rounds": run["max_rounds"],
+            **(extra_info or {}),
         }
         summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
                            file_prefix=f"{case_id}_", client=client)
@@ -175,9 +171,7 @@ def print_summary(summaries):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the LLM loop on generated instances.")
     parser.add_argument("config", nargs="?", default=DEFAULT_CONFIG)
-    parser.add_argument("--mock", nargs="?", const="fix_on_feedback", default=None,
-                        help="use the mock LLM instead of MAKI: fix_on_feedback (default), perfect, always_unsolvable")
     parser.add_argument("--limit", type=int, default=None, help="at most N instances per CSV file")
     parser.add_argument("--difficulty", choices=DIFFICULTIES, default=None, help="only this difficulty")
     args = parser.parse_args()
-    main(args.config, mock=args.mock, limit=args.limit, difficulty=args.difficulty)
+    main(args.config, limit=args.limit, difficulty=args.difficulty)

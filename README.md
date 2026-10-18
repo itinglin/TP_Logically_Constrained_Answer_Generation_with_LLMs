@@ -1,131 +1,121 @@
 # Logically Constrained Answer Generation with LLMs
 
-Can an LLM solve a small constraint problem correctly, and can it repair its answer when a formal checker tells it what is wrong?
-
-The task: assign books to library shelves so that every book is on exactly one shelf, each shelf only holds books of its own topic, and no shelf exceeds its capacity. The LLM answers with an RDF graph in Turtle syntax. The answer is validated with an OWL ontology and SHACL shapes. If it is invalid, the violations are turned into feedback text and sent back to the model, for up to `max_rounds` rounds.
-
-```
-problem.txt ─┐
-rules.txt   ─┼─► LLM ──► answer (Turtle) ──► check ──► valid? ── yes ──► done
-ontology    ─┘    ▲                           │
-                  │                           no
-                  └──── feedback text ◄── verbalize violations
-```
-
-Every round is logged to `loop_pipeline/stats.jsonl` for later analysis.
-
-## Repository structure
+An LLM assigns books to library shelves under a set of rules and answers in Turtle (RDF).
+The answer is checked with an OWL ontology and SHACL shapes. Violations are sent back to the
+model as feedback, for up to `max_rounds` rounds.
 
 ```
-.
-├── loop_pipeline/
-│   ├── answer_generation.py     # entry point: config → prompt → LLM → check → feedback loop → stats log
-│   ├── loop_checker.py          # check(answer, problem, shacl, ontology) → result dict; also runnable on its own
-│   ├── verbalizer.py            # verbalize(result, mode) → feedback text ("detailed" or "raw")
-│   ├── shacl.ttl                # SHACL shapes for rules 1–5
-│   ├── configs/                 # one TOML file per scenario + README.md with all settings
-│   ├── pipeline_input/
-│   │   ├── problem.txt          # the problem instance (books and shelves)
-│   │   ├── rules.txt            # rules in natural language (part of the system prompt)
-│   │   ├── ontology_owl.ttl     # OWL ontology (system prompt + SHACL validation)
-│   │   └── medium_instances.csv # generated problem instances, not used by the pipeline yet
-│   ├── {model}_round{n}.txt     # model answers of the last run
-│   ├── stats.jsonl              # statistics log, one line per round, appended across runs
-│   └── notes.txt                # working notes and TODOs
-├── tests/
-│   ├── test_checker.py          # pytest suite (currently broken, see Known issues)
-│   └── *.ttl                    # hand-written answers: valid baseline + one per rule violation
-├── maki_models.py               # lists the models available on the MAKI server
-└── requirements.txt
+problem + rules + ontology -> LLM -> answer (Turtle) -> check -> valid? -> done
+                               ^                          |
+                               +------ feedback <---------+ no
 ```
+
+## Structure
+
+```
+Problem_instance_generator/   instance generator (CSV) and exact solver (ground truth)
+loop_pipeline/
+  run_models.py               run several MAKI models, one results folder per experiment
+  run_batch.py                run all instances of the CSV files with one model
+  answer_generation.py        run one problem (configs/*.toml)
+  loop_checker.py             Turtle parsing + SHACL check
+  verbalizer.py               violations -> feedback text
+  summarize.py                result tables (summary.md)
+  shacl.ttl, pipeline_input/  SHACL shapes, rules (easy/medium/hard), ontology
+  configs/                    TOML configs, see configs/README.md
+  results/                    experiment results, see results/README.md
+tests/                        pytest
+```
+
+## Rules per level
+
+| Level | Rules | Rules file |
+|---|---|---|
+| Easy | 1-4, 8 | `rules_easy.txt` |
+| Medium | 1-8 | `rules_medium.txt` |
+| Hard | 1-9 | `rules_hard.txt` |
+
+Rule 8: if no valid assignment exists, the model must answer `UNSOLVABLE`.
 
 ## Setup
 
-Python 3.11 or newer is required (`tomllib`). The project was developed with 3.12.
+Python 3.11 or newer.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+.venv\Scripts\activate          # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
-
-export MAKI_API_KEY=...          # key for https://maki.uni-mannheim.de/v1
-python maki_models.py            # optional: list available models
 ```
 
-The API key is only needed for runs that call the LLM. Checking a saved answer works without it.
-
-## Usage
-
-Run from the repository root and pass a config file:
+Set the MAKI key (https://maki.uni-mannheim.de/v1) in every new terminal:
 
 ```bash
+$env:MAKI_API_KEY = "..."       # PowerShell (macOS/Linux: export MAKI_API_KEY=...)
+```
+
+## Run
+
+```bash
+# several models, chosen instances -> loop_pipeline/results/{date_time}_{tag}/
+python loop_pipeline/run_models.py --tag my_test --case-ids easy_001 easy_002 medium_001 medium_004 hard_001 hard_002
+
+# one problem with one config
 python loop_pipeline/answer_generation.py loop_pipeline/configs/full_loop.toml
+
+# tests (no API key needed)
+python -m pytest -q tests/test_tiered_pipeline.py
 ```
 
-| Config | What it does |
-|---|---|
-| `generate_only.toml` | Generate one answer, no check |
-| `generate_check.toml` | Generate and check once (one-shot baseline) |
-| `full_loop.toml` | Generate, check, feedback loop up to 3 rounds (default without argument) |
-| `check_file.toml` | Check a saved answer, no LLM call |
-| `check_file_loop.toml` | Check a saved answer, then continue the feedback loop |
+List the available models: `python maki_models.py`
 
-Model, temperature, input files, feedback mode, number of rounds and output locations are set in the config. All settings and the statistics log fields are documented in [loop_pipeline/configs/README.md](loop_pipeline/configs/README.md).
+## Parameters
 
-Check a single answer file directly:
+### `run_models.py` (command line)
 
-```bash
-python loop_pipeline/loop_checker.py loop_pipeline/qwen3.5-122b_round1.txt
-```
+| Parameter | Default | Meaning |
+|---|---|---|
+| `config` | `configs/batch_loop.toml` | Base config |
+| `--models` | 5 models in `MODELS` | MAKI model IDs |
+| `--case-ids` | all | Instances to run, e.g. `easy_002 hard_002` |
+| `--limit` | 1 (all with `--case-ids`) | Instances per difficulty |
+| `--max-rounds` | 3 | Max feedback rounds (1 = no feedback) |
+| `--tag` | `run` | Name of the results folder |
+| `--note` | `""` | Free text saved in `experiment.json` |
 
-## How the pipeline works
+### `configs/batch_loop.toml`
 
-### 1. Input and prompt
-`problem.txt` is parsed into books (`{id: topic}`) and shelves (`{id: (topic, capacity)}`). Expected format:
+| Key | Default | Meaning |
+|---|---|---|
+| `[input] instances_files` | easy/medium/hard CSV | Generated instances |
+| `[input] ontology_file`, `shacl_file` | `Ontology.ttl`, `shacl.ttl` | Ontology and SHACL shapes |
+| `[input.rules_files]` | `rules_{level}.txt` | Rules (system prompt) per difficulty |
+| `[run] difficulties` | `[]` (all) | Filter, e.g. `["Easy"]` |
+| `[run] case_ids` | `[]` (all) | Filter by instance ID |
+| `[run] limit` | 0 (all) | Instances per CSV file |
+| `[run] check` | `true` | Check the answers |
+| `[run] max_rounds` | 3 | Max feedback rounds |
+| `[run] precheck` | `false` | `true` = skip clearly unsolvable instances |
+| `[llm] model` | `qwen3.5-122b` | MAKI model ID |
+| `[llm] temperature` | 0.7 | Sampling temperature |
+| `[llm] base_url` | MAKI URL | OpenAI-compatible endpoint |
+| `[feedback] mode` | `detailed` | `detailed` or `raw` (pySHACL report) |
+| `[output] dir`, `problem_dir`, `log_file` | `runs/batch`, `stats.jsonl` | Output paths (`run_models.py` overrides them) |
 
-```
-Books:
-- B1: Biology
+`run_models.py` overrides `model`, `max_rounds`, `precheck` (always `false`), `case_ids` and the output paths.
+The single-problem configs (`full_loop.toml`, ...) use the same keys plus `problem_file`, `rules_file` and
+`answer_file`; see `configs/README.md`.
 
-Shelves:
-- S1: Biology, capacity 2
-```
+### Instance generator
 
-Before any LLM call, `is_solvable()` checks that every topic has enough shelf capacity for its books. If not, the run stops with `unsolvable`. This check only covers rules 1–5.
+`python Problem_instance_generator/generate_instances.py --cases 20 --seed 42 [--out folder]`
 
-The system prompt contains the rules, the ontology and the required output format. The user message is the problem text.
-
-### 2. Checking (`loop_checker.py`)
-1. **Extract** the Turtle from the answer (removes Markdown fences); an answer of only `UNSOLVABLE` is recognised.
-2. **Parse** with rdflib; missing `@prefix` lines are added automatically.
-3. **Compare with the problem**: missing, invented or renamed books and shelves, and changed topics or capacities. SHACL cannot detect this on its own, because it only checks that the answer is consistent with itself. In earlier experiments, models "passed" SHACL by changing a shelf capacity or a book's topic.
-4. **SHACL validation** against `shacl.ttl` and `ontology_owl.ttl`.
-
-Each violation is labelled with a rule: `Rule 1`–`Rule 5` (see `rules.txt`), `Given facts` (step 3) or `Turtle syntax` (step 2).
-
-### 3. Feedback (`verbalizer.py`)
-- `detailed`: one numbered sentence per violation, naming the book or shelf and the values.
-- `raw`: the unchanged pySHACL report, with the parse and comparison problems listed above it.
-
-The feedback is added to the conversation: the model's previous answer as an assistant message, the feedback as a new user message. Comparing the two modes is one of the planned evaluations.
-
-### 4. Statistics (`stats.jsonl`)
-One JSON line per round: run settings, check result, violations per rule and per type, violations fixed / persisting / new compared with the previous round, tokens, response time and stop reason. Load it with `pandas.read_json("loop_pipeline/stats.jsonl", lines=True)`.
-
-## Rules
-
-1. Every book has exactly one topic.
-2. Every book is stored on exactly one shelf.
-3. A shelf only contains books of its own topic.
-4. A shelf holds no more books than its capacity (exactly one integer capacity).
-5. Every shelf has exactly one topic.
-
-
-## Next steps
-
-From `loop_pipeline/notes.txt`:
-
-1. Parse the generated instances in `medium_instances.csv` into problem files.
-2. Extend the rules, ontology and SHACL shapes for the new attributes in those instances (book size, rare books, series, shelf collection and supported size).
-3. Test the loop with harder instances and weaker models.
-4. Later: generate the SHACL shapes automatically from the ontology and rules.
+| Parameter | Default | Meaning |
+|---|---|---|
+| `--cases` | 20 | Instances per difficulty (half solvable) |
+| `--seed` | 42 | Random seed |
+| `--out` | `generated_data/` | Output folder |
+| `SETTINGS` (in code) | see file | Books, shelves and slack per difficulty |
+| `P_LARGE`, `P_RARE` (in code) | 0.3, 0.3 | Probability a book is Large / rare |
+| `P_OVERSIZED`, `P_SPECIAL` (in code) | 0.5, 0.5 | Probability a shelf is Oversized / Special |
+| `P_UNSPECIFIED` (in code) | 0.2 | Probability an optional attribute is left out |
+| `P_SAME_TOPIC_SERIES` (in code) | 0.8 | Probability a series shares one top-level topic |

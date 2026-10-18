@@ -142,7 +142,6 @@ and runs the same generate → check → feedback loop as `answer_generation.py`
 
 ```bash
 python Problem_instance_generator/generate_instances.py --cases 20      # 20 per level, half solvable
-python loop_pipeline/run_batch.py --mock                                # test the wiring, no API key
 python loop_pipeline/run_batch.py --difficulty Easy --limit 2           # real MAKI run (MAKI_API_KEY)
 python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml # all instances
 ```
@@ -159,9 +158,17 @@ python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml # all in
 | | `problem_dir` | Problem text sent to the model, `{case_id}.txt` (`""` = not written) |
 | | `log_file` | Same statistics log as above, with `case_id`, `difficulty`, `expected_solvable`, `outcome` |
 
-`--mock` replaces MAKI with `mock_llm.py`, which solves the problem with the solver and answers wrongly in round 1
-(one book without a shelf), correctly after the feedback, and `UNSOLVABLE` for unsolvable instances.
-`--mock perfect` and `--mock always_unsolvable` are also available.
+## Several models: `run_models.py`
+
+`run_models.py` runs `batch_loop.toml` for a list of MAKI models (overrides: model, `max_rounds`,
+`precheck = false`, output paths). Each call is one experiment with its own folder in
+`loop_pipeline/results/` (see `results/README.md`), including a `summary.md` with the result tables.
+
+```bash
+python loop_pipeline/run_models.py --tag solv_unsolv --case-ids easy_001 easy_002 medium_001 medium_004 hard_001 hard_002
+python loop_pipeline/run_models.py --tag llama_5rounds --models llama-3.3-70b --max-rounds 5 --note "more rounds for llama"
+python loop_pipeline/summarize.py loop_pipeline/results/<folder>      # rebuild summary.md
+```
 
 ## Creating a new config
 
