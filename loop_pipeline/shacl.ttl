@@ -2,7 +2,9 @@
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-# SHACL shapes for pipeline_input/rules.txt, using the vocabulary of pipeline_input/Ontology.ttl.
+# SHACL shapes for pipeline_input/rules_{easy,medium,hard}.txt, using the vocabulary of pipeline_input/Ontology.ttl.
+# One file for all difficulty levels: the shapes for Rules 5-7 and 9 only fire when the answer
+# contains sizes, rare flags, series or :ParentTopic links, which Easy instances do not have.
 # pySHACL runs with RDFS inference only, so the transitive :ParentTopic is followed
 # with the SPARQL property path :ParentTopic* instead of OWL reasoning.
 
@@ -58,9 +60,10 @@
 
 
 # ---------------------------------------------------------------- Rule 3: a shelf contains books of compatible topics
-# Two topics are compatible if they are the same, one is an ancestor of the other,
-# or they share an ancestor: i.e. both reach a common topic via :ParentTopic*.
-# Books in a series are exempt (Rule 7 keeps them on series-only shelves).
+# Two topics are compatible if they have the same top-level topic, i.e. both reach a common
+# topic via :ParentTopic* (the same topic, one is the parent of the other, or the same parent).
+# Easy / Medium have no :ParentTopic links, so this reduces to "the same topic".
+# The rule applies to every book, including books of a series (no exception).
 # One result per incompatible pair of books; the pair is ordered so it is reported once.
 
 :TopicCompatibilityShape
@@ -71,7 +74,7 @@
         a sh:SPARQLConstraint ;
 
         sh:message
-            "Books on the same shelf must have compatible topics: shelf {$this} holds book {?book1} ({?topic1}) and book {?book2} ({?topic2}), but these topics are not the same and share no ancestor topic." ;
+            "Books on the same shelf must have compatible topics: shelf {$this} holds book {?book1} ({?topic1}) and book {?book2} ({?topic2}), but these topics do not have the same top-level topic." ;
 
         sh:select """
             SELECT $this ?book1 ?topic1 ?book2 ?topic2
@@ -81,8 +84,6 @@
                 ?book2 :storedOn $this ;
                        :bookTopic ?topic2 .
                 FILTER (STR(?book1) < STR(?book2))
-                FILTER NOT EXISTS { ?book1 :series ?anySeries1 . }
-                FILTER NOT EXISTS { ?book2 :series ?anySeries2 . }
                 FILTER NOT EXISTS {
                     ?topic1 :ParentTopic* ?commonTopic .
                     ?topic2 :ParentTopic* ?commonTopic .
@@ -268,8 +269,8 @@
         """ ;
     ] .
 
-# A shelf holding a series can only hold books of a series (several series are allowed).
-# One result per book without a series on such a shelf.
+# A shelf holding a series can only hold books of a series. Several series may share a shelf,
+# but Rule 3 (topic compatibility) still applies to them. One result per book without a series on such a shelf.
 :SeriesShelfShape
     a sh:NodeShape ;
     sh:targetClass :Shelf ;

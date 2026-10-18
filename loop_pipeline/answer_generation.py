@@ -16,6 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
 from loop_pipeline.verbalizer import verbalize
+from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
 DEFAULT_CONFIG = BASE_DIR / "configs" / "full_loop.toml"
@@ -35,8 +36,8 @@ Use the namespace http://example.org/bookshelf# with the prefix ":", and only th
 Include every book and every shelf of the problem with exactly the IDs and values given:
 - books: a :Book with :bookTopic, and :bookSize, :isRare and :series where given;
 - shelves: a :Shelf with :capacity, and :shelfSize and :collection where given;
-- topics: every topic as a :Topic, with its :ParentTopic from Rule 9;
-- series: every series as a :Series.
+- topics: every topic of the books as a :Topic; if the rules contain Rule 9, every topic of Rule 9 with its :ParentTopic links;
+- series: every series of the problem (if any) as a :Series.
 Do not add properties that the problem does not give.
 Assign every book to a shelf with :storedOn.
 Do not explain your answer; return only Turtle RDF.
@@ -114,9 +115,10 @@ def parse_problem(text):
 
 
 def parse_topics(rules_text):
-    """Parse the topic list of Rule 9 in rules.txt ("- Genetics: parent Biology").
+    """Parse the topic list of Rule 9 in the rules file ("- Genetics: parent Biology").
 
     topics : {topic: [parent topics]}  (empty list for a top-level topic)
+    Returns {} if the rules have no Rule 9 (difficulty Easy / Medium).
     """
     topics = {}
     in_section = False
@@ -133,58 +135,45 @@ def parse_topics(rules_text):
         topic, parents = match.groups()
         topics[topic] = [p.strip() for p in parents.split(",")] if parents else []
 
-    if not topics:
-        raise ValueError("The rules file has no topic list (heading '### 9. Topics and their parent topics')")
     unknown = sorted({p for parents in topics.values() for p in parents} - topics.keys())
     if unknown:
         raise ValueError(f"Parent topics missing from the topic list in the rules file: {', '.join(unknown)}")
     return topics
 
 
-def load_problem(inp):
-    """Problem of a run config: books and shelves from problem_file, topics from Rule 9 in rules_file."""
-    problem = parse_problem(inp["problem_file"].read_text(encoding="utf-8"))
-    problem["topics"] = parse_topics(inp["rules_file"].read_text(encoding="utf-8"))
-    unknown = sorted({b["topic"] for b in problem["books"].values()} - problem["topics"].keys())
-    if unknown:
-        raise ValueError(f"Book topics not listed in Rule 9 of the rules file: {', '.join(unknown)}")
+def problem_from_text(problem_text, rules_text):
+    """Problem dict from a problem text and the rules of its difficulty level.
+
+    Books and shelves come from the problem text, the topic hierarchy from Rule 9 of the rules.
+    Without Rule 9 (Easy / Medium) every topic of the books is a top-level topic.
+    """
+    problem = parse_problem(problem_text)
+    topics = parse_topics(rules_text)
+    book_topics = {b["topic"] for b in problem["books"].values()}
+    if topics:
+        unknown = sorted(book_topics - topics.keys())
+        if unknown:
+            raise ValueError(f"Book topics not listed in Rule 9 of the rules file: {', '.join(unknown)}")
+    else:
+        topics = {t: [] for t in sorted(book_topics)}
+    problem["topics"] = topics
     return problem
 
 
+def load_problem(inp):
+    """Problem of a run config: books and shelves from problem_file, topics from Rule 9 in rules_file."""
+    return problem_from_text(inp["problem_file"].read_text(encoding="utf-8"),
+                             inp["rules_file"].read_text(encoding="utf-8"))
+
+
 def is_solvable(problem):
-    """False if the problem is certainly unsolvable (necessary conditions only).
+    """False if the problem is certainly unsolvable (necessary conditions only, used by `precheck`).
 
     Checks capacity in total, for large books (Rule 5), rare books (Rule 6) and per series (Rule 7).
-    Topic compatibility (Rule 3) is not checked, so True does not guarantee a solution.
+    Topic compatibility (Rule 3) is not checked, so True does not guarantee a solution;
+    the exact answer comes from Problem_instance_generator/solver.py (logged as expected_solvable).
     """
-    books, shelves = problem["books"].values(), problem["shelves"].values()
-
-    def capacity(shelf_ok):
-        return sum(s["capacity"] for s in shelves if shelf_ok(s))
-
-    def oversized(s): return s.get("size") == "Oversized"
-    def special(s): return s.get("collection") == "Special"
-    def large(b): return b.get("size") == "Large"
-    def rare(b): return b.get("rare", False)
-
-    if len(books) > capacity(lambda s: True):
-        return False
-    if sum(map(large, books)) > capacity(oversized):
-        return False
-    if sum(map(rare, books)) > capacity(special):
-        return False
-    if sum(large(b) and rare(b) for b in books) > capacity(lambda s: oversized(s) and special(s)):
-        return False
-
-    # every series needs one shelf that fits all its books and their size / collection needs
-    for series in {b["series"] for b in books if "series" in b}:
-        members = [b for b in books if b.get("series") == series]
-        if not any(s["capacity"] >= len(members)
-                   and (oversized(s) or not any(map(large, members)))
-                   and (special(s) or not any(map(rare, members)))
-                   for s in shelves):
-            return False
-    return True
+    return passes_precheck(problem)
 
 
 def build_system_prompt(rules, ontology):
@@ -231,6 +220,24 @@ def round_stats(result, previous_keys):
     return stats
 
 
+def outcome(result, expected_solvable):
+    """Result of a whole run, compared with the solver's ground truth (logged on the final round).
+
+    solved               valid solution
+    unsolvable_correct   the model answered UNSOLVABLE and the problem is unsolvable
+    unsolvable_wrong     the model answered UNSOLVABLE, but the problem is solvable
+    failed               no valid solution and no correct UNSOLVABLE after the last round
+    checker_mismatch     the checker accepted a solution for a problem the solver calls unsolvable (a bug)
+    """
+    if result is None:
+        return None
+    if result["unsolvable"]:
+        return "unsolvable_correct" if expected_solvable is False else "unsolvable_wrong"
+    if result["conforms"]:
+        return "checker_mismatch" if expected_solvable is False else "solved"
+    return "failed"
+
+
 def append_log(log_file, record):
     """Append one round as one JSON line; the file is created on first use."""
     log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -240,59 +247,44 @@ def append_log(log_file, record):
 
 # ---------------------------------------------------------------- runtime
 
-def main(config_path=DEFAULT_CONFIG):
-    cfg = load_config(config_path)
-    inp, run, llm = cfg["input"], cfg["run"], cfg["llm"]
+def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix="", client=None):
+    """Generate -> check -> feedback loop for one problem. Used by main() and run_batch.py.
+
+    cfg          run config (load_config / run_batch.load_batch_config); uses run, llm, feedback, output
+    problem_text user message (problem.txt format); problem: the same problem as a dict (problem_from_text)
+    run_info     fields written to every log line (run_id, model, case_id, difficulty, expected_solvable, ...)
+    file_prefix  prefix of the answer files, e.g. "easy_001_" in a batch run
+    client       OpenAI-compatible client; None = create the MAKI client on the first LLM call
+    Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n}.
+    """
+    run, llm = cfg["run"], cfg["llm"]
     model, max_rounds = llm["model"], run["max_rounds"]
-    output_dir = cfg["output"]["dir"]
+    output_dir, log_file = cfg["output"]["dir"], cfg["output"]["log_file"]
     output_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Config: {Path(config_path).name}  (answer from: {run['answer_file'] or model}, "
-          f"check: {run['check']}, max rounds: {max_rounds})")
+    expected_solvable = run_info.get("expected_solvable")
 
-    problem_text = inp["problem_file"].read_text(encoding="utf-8")
-    ontology = inp["ontology_file"].read_text(encoding="utf-8")
-    rules = inp["rules_file"].read_text(encoding="utf-8")
-
-    problem = load_problem(inp)
-
-    if run["precheck"] and not is_solvable(problem):
-        print("unsolvable (pre-check): the problem is not sent to the LLM")
-        return "unsolvable"
-
-    # imported here, not at the top: max_checker imports from this file
+    # imported here, not at the top: loop_checker imports from this file
     from loop_pipeline.loop_checker import check, print_result
 
     messages = [
         {"role": "system", "content": build_system_prompt(rules, ontology)},
         {"role": "user", "content": problem_text},
     ]
-    client = None  # created on the first LLM call, so checking a saved answer needs no API key
-
-    # same for every round of this run; one log line = run_info + round statistics
-    log_file = cfg["output"]["log_file"]
-    run_info = {
-        "run_id": f"{datetime.now().isoformat(timespec='seconds')}_{Path(config_path).stem}",
-        "config": Path(config_path).name,
-        "model": model,
-        "temperature": llm["temperature"],
-        "problem_file": inp["problem_file"].name,
-        "feedback_mode": cfg["feedback"]["mode"],
-        "max_rounds": max_rounds,
-    }
     previous_keys = None
+    result = None
 
     for round_no in range(1, max_rounds + 1):
         llm_stats = dict.fromkeys(LLM_FIELDS)
-        if round_no == 1 and run["answer_file"]:
+        if round_no == 1 and run.get("answer_file"):
             answer_source = "file"
             output_file = run["answer_file"]
             output = output_file.read_text(encoding="utf-8")
             print(f"\n=== Round 1/{max_rounds}: using saved answer {output_file}")
         else:
             answer_source = "llm"
-            if client is None:
+            if client is None:  # created on the first LLM call, so checking a saved answer needs no API key
                 client = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"])
-            sending = inp["problem_file"].name if round_no == 1 else "feedback"
+            sending = run_info.get("problem_file", "problem") if round_no == 1 else "feedback"
             print(f"\n=== Round {round_no}/{max_rounds}: sending {sending} to {model}...")
             start = time.perf_counter()
             response = client.chat.completions.create(
@@ -309,12 +301,13 @@ def main(config_path=DEFAULT_CONFIG):
                 finish_reason=response.choices[0].finish_reason,
             )
 
-            # one file per round; {model}_raw.txt always holds the latest answer (default input of max_checker.py)
-            output_file = output_dir / f"{model}_round{round_no}.txt"
+            # one file per round; {prefix}{model}_raw.txt always holds the latest answer (default input of loop_checker.py)
+            output_file = output_dir / f"{file_prefix}{model}_round{round_no}.txt"
             output_file.write_text(output, encoding="utf-8")
-            (output_dir / f"{model}_raw.txt").write_text(output, encoding="utf-8")
+            (output_dir / f"{file_prefix}{model}_raw.txt").write_text(output, encoding="utf-8")
             print(f"Response saved in {output_file}")
 
+        inp = cfg["input"]
         result = check(output, problem, inp["shacl_file"], inp["ontology_file"]) if run["check"] else None
         if result:
             print()
@@ -323,6 +316,7 @@ def main(config_path=DEFAULT_CONFIG):
         # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
         unsolvable = result is not None and result["unsolvable"]
         final = result is None or result["conforms"] or unsolvable or round_no == max_rounds
+        run_outcome = outcome(result, expected_solvable) if final else None
         append_log(log_file, {
             **run_info,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -332,6 +326,7 @@ def main(config_path=DEFAULT_CONFIG):
             **round_stats(result, previous_keys),
             **llm_stats,
             "final": final,
+            "outcome": run_outcome,
         })
         if unsolvable:
             print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")
@@ -347,9 +342,45 @@ def main(config_path=DEFAULT_CONFIG):
         ]
 
     if result and not result["conforms"] and not result["unsolvable"]:
-        print(f"\nNo valid solution after {max_rounds} round(s).")
-    print(f"\nStatistics appended to {log_file}")
-    return output
+        print(f"\nNo valid solution after {round_no} round(s).")
+    if run_outcome:
+        print(f"Outcome: {run_outcome} (expected solvable: {expected_solvable})")
+    return {"result": result, "output": output, "outcome": run_outcome, "rounds": round_no}
+
+
+def main(config_path=DEFAULT_CONFIG, client=None):
+    cfg = load_config(config_path)
+    inp, run, llm = cfg["input"], cfg["run"], cfg["llm"]
+    print(f"Config: {Path(config_path).name}  (answer from: {run['answer_file'] or llm['model']}, "
+          f"check: {run['check']}, max rounds: {run['max_rounds']})")
+
+    problem_text = inp["problem_file"].read_text(encoding="utf-8")
+    ontology = inp["ontology_file"].read_text(encoding="utf-8")
+    rules = inp["rules_file"].read_text(encoding="utf-8")
+    problem = load_problem(inp)
+
+    if run["precheck"] and not is_solvable(problem):
+        print("unsolvable (pre-check): the problem is not sent to the LLM")
+        return "unsolvable"
+
+    # same for every round of this run; one log line = run_info + round statistics
+    run_info = {
+        "run_id": f"{datetime.now().isoformat(timespec='seconds')}_{Path(config_path).stem}",
+        "config": Path(config_path).name,
+        "model": llm["model"],
+        "temperature": llm["temperature"],
+        "problem_file": inp["problem_file"].name,
+        "rules_file": inp["rules_file"].name,
+        "case_id": None,
+        "difficulty": None,
+        "expected_solvable": solve(problem) is not None,   # ground truth from the exact solver
+        "precheck": run["precheck"],
+        "feedback_mode": cfg["feedback"]["mode"],
+        "max_rounds": run["max_rounds"],
+    }
+    summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info, client=client)
+    print(f"\nStatistics appended to {cfg['output']['log_file']}")
+    return summary["output"]
 
 
 if __name__ == "__main__":

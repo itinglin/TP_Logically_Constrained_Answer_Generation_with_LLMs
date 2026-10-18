@@ -117,6 +117,9 @@ Every round appends one line to `[output] log_file` (default `loop_pipeline/stat
 | `fixed`, `persisting`, `new` | Compared with the previous round, by (rule, book/shelf): violations that disappeared, stayed, or appeared. `null` in round 1 |
 | `prompt_tokens`, `completion_tokens`, `seconds`, `finish_reason` | LLM call: tokens, response time, stop reason (`"length"` = answer was cut off). `null` for a saved answer |
 | `final` | `true` on the last round of a run, so `final == true` gives one line per run |
+| `rules_file`, `case_id`, `difficulty` | Rules file of the run; generated instance and its level (`Easy`/`Medium`/`Hard`; `null` for `problem.txt` runs) |
+| `expected_solvable`, `precheck` | Ground truth from the exact solver (`Problem_instance_generator/solver.py`); `precheck` setting of the run |
+| `outcome` | Final round only: `solved`, `unsolvable_correct`, `unsolvable_wrong` (said UNSOLVABLE on a solvable problem), `failed` (no valid answer after the last round), `checker_mismatch` (should never happen) |
 
 Check fields are `null` when `check = false` (scenario 1). A run stopped by the pre-check (`precheck = true`) writes no line.
 
@@ -128,7 +131,37 @@ df = pd.read_json("loop_pipeline/stats.jsonl", lines=True)
 runs = df[df["final"]]                                   # one row per run
 runs.groupby("model")["conforms"].mean()                 # success rate per model
 runs.groupby("feedback_mode")["round"].mean()            # average rounds per feedback mode
+runs.groupby(["difficulty", "expected_solvable"])["outcome"].value_counts()   # batch runs
 ```
+
+## Batch runs: generated instances → LLM (`batch_loop.toml`)
+
+`run_batch.py` connects the instance generator to the loop. For every instance in the CSV files of the config it
+converts the instance to problem text (`instances.py`), uses the rules file of its difficulty as the system prompt,
+and runs the same generate → check → feedback loop as `answer_generation.py`.
+
+```bash
+python Problem_instance_generator/generate_instances.py --cases 20      # 20 per level, half solvable
+python loop_pipeline/run_batch.py --mock                                # test the wiring, no API key
+python loop_pipeline/run_batch.py --difficulty Easy --limit 2           # real MAKI run (MAKI_API_KEY)
+python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml # all instances
+```
+
+| Section | Key | Meaning |
+|---|---|---|
+| `[input]` | `instances_files` | CSV files written by the generator |
+| | `ontology_file`, `shacl_file` | One ontology and one SHACL file for all levels |
+| `[input.rules_files]` | `Easy`, `Medium`, `Hard` | System prompt per difficulty: `rules_easy.txt` (Rules 1–4, 8), `rules_medium.txt` (1–8), `rules_hard.txt` (1–9) |
+| `[run]` | `difficulties`, `case_ids` | Filters (`[]` = all) |
+| | `limit` | At most this many instances per CSV file (`0` = all) |
+| | `check`, `max_rounds`, `precheck` | As above; keep `precheck = false` so unsolvable instances reach the model |
+| `[output]` | `dir` | Answers as `{case_id}_{model}_round{n}.txt` |
+| | `problem_dir` | Problem text sent to the model, `{case_id}.txt` (`""` = not written) |
+| | `log_file` | Same statistics log as above, with `case_id`, `difficulty`, `expected_solvable`, `outcome` |
+
+`--mock` replaces MAKI with `mock_llm.py`, which solves the problem with the solver and answers wrongly in round 1
+(one book without a shelf), correctly after the feedback, and `UNSOLVABLE` for unsolvable instances.
+`--mock perfect` and `--mock always_unsolvable` are also available.
 
 ## Creating a new config
 
