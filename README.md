@@ -25,7 +25,7 @@ loop_pipeline/
   configs/                    TOML configs, see configs/README.md
   results/                    results of run_models.py, see results/README.md
   runs/                       local outputs of the single-problem configs (not in git)
-experiments/                  the three experiments of 2026-10-20: design, scripts, results
+experiments/                  the three experiments of 2026-10-20: design and scripts (results in loop_pipeline/results/)
 tests/                        pytest
 ```
 

@@ -13,7 +13,8 @@ Folder name: `{YYYY-MM-DD_HHMM}_{tag}`. A new experiment never overwrites an old
 
 Rebuild a summary: `python loop_pipeline/summarize.py loop_pipeline/results/<folder>`
 
-The three experiments of 2026-10-20 are in `experiments/results/` (see `experiments/README.md`).
+The three experiments of 2026-10-20 (`*_e1_*`, `*_e2_*`, `*_e3_*`) are here too; design and rerun:
+`experiments/README.md`, comparison report: `report_2026-10-20_2354.md`.
 
 ### Statistics in `stats.jsonl`
 
@@ -34,3 +35,7 @@ To compare experiments, load several `stats.jsonl` files and group by `experimen
 |---|---|---|
 | `2026-10-18_1257_first_run` | 5 models, easy_001 / medium_001 / hard_001 (all solvable), max 3 rounds | Old fence parsing: qwen3.5-122b-thinking medium_001 round 1 was wrongly marked as a syntax error |
 | `2026-10-18_1330_solv_unsolv` | 5 models, 1 solvable + 1 unsolvable instance per level, max 3 rounds | Fixed fence parsing |
+| `2026-10-18_2232_stats_sample` | Sample run with the evaluation statistics | |
+| `2026-10-20_2255_e1_strong`, `2026-10-20_2339_e1_weak_budget` | Experiment 1: small model + loop vs. big model in the same time | see `experiments/README.md` |
+| `2026-10-20_2342_e2_minimal`, `2026-10-20_2344_e2_raw`, `2026-10-20_2346_e2_detailed` | Experiment 2: feedback modes | see `experiments/README.md` |
+| `2026-10-20_2347_e3_alarm_weak`, `2026-10-20_2350_e3_alarm_strong` | Experiment 3: fake alarm | see `experiments/README.md` |

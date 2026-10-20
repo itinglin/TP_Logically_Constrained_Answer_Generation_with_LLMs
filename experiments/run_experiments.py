@@ -8,8 +8,8 @@
 Every step is one run_models.py call with its own results folder (tag below) and its own
 wall-clock cap; a step only gets the time that is still left of --total-minutes. A step that
 fails (e.g. a model is not available) is reported and the next step runs. At the end
-compare.py writes experiments/results/report_{date_time}.md.
-Results go to experiments/results/ (not loop_pipeline/results/).
+compare.py writes loop_pipeline/results/report_{date_time}.md.
+Results go to loop_pipeline/results/, like all other experiments.
 """
 
 import argparse
@@ -70,11 +70,11 @@ def main(argv=None):
     if args.dry_run:
         for step_id, tag, cap, _, step_args in steps:
             print(f"# {step_id}\npython loop_pipeline/run_models.py --tag {tag} --max-minutes {cap} "
-                  f"--results-dir experiments/results {' '.join(step_args)}\n")
+                  f"{' '.join(step_args)}\n")
         print("python experiments/compare.py")
         return
 
-    import compare   # experiments/compare.py; also points run_models at experiments/results
+    import compare   # experiments/compare.py
     from loop_pipeline import run_models
     run_models.check_api_key()   # fail once here instead of in every step
     deadline = time.time() + args.total_minutes * 60

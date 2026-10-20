@@ -5,8 +5,8 @@
     python experiments/compare.py exp2 --runs e2_minimal e2_raw e2_detailed
     python experiments/compare.py exp3 --runs e3_alarm_weak e3_alarm_strong
 
-Folders can be given as tags (latest experiments/results/*_{tag}), folder names or paths.
-Without a sub-command the report is also written to experiments/results/report_{date_time}.md.
+Folders can be given as tags (latest loop_pipeline/results/*_{tag}), folder names or paths.
+Without a sub-command the report is also written to loop_pipeline/results/report_{date_time}.md.
 """
 
 import argparse
@@ -25,8 +25,7 @@ from loop_pipeline.loop_checker import stored_on  # noqa: E402
 from loop_pipeline.run_models import find_experiment  # noqa: E402
 from loop_pipeline.summarize import group_runs, load_rows, table  # noqa: E402
 
-RESULTS_DIR = BASE_DIR / "results"
-run_models.RESULTS_DIR = RESULTS_DIR   # experiment runs and lookups use experiments/results/
+RESULTS_DIR = run_models.RESULTS_DIR   # loop_pipeline/results/, like all other experiments
 
 CORRECT = {"solved", "unsolvable_correct"}
 DEFAULT_TAGS = {"exp1": ("e1_strong", "e1_weak_budget"),

@@ -8,9 +8,9 @@ python experiments/run_experiments.py             # run everything (MAKI_API_KEY
 python experiments/compare.py                     # rebuild the report later
 ```
 
-Each step writes its own folder `experiments/results/{date_time}_{tag}/`; the comparison tables
-go to `experiments/results/report_{date_time}.md`. The runs of 2026-10-20 are already there
-(report: `results/report_2026-10-20_2354.md`).
+Each step writes its own folder `loop_pipeline/results/{date_time}_{tag}/`; the comparison tables
+go to `loop_pipeline/results/report_{date_time}.md`. The runs of 2026-10-20 are already there
+(report: `loop_pipeline/results/report_2026-10-20_2354.md`).
 
 **Problems (12):** 2 solvable + 2 unsolvable per difficulty, all pass the precheck:
 `easy_001 easy_003` / `easy_002 easy_004`, `medium_001 medium_002` / `medium_004 medium_005`,
