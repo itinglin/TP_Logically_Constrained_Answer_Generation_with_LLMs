@@ -1,0 +1,184 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Physics a :Topic .
+:Mechanics a :Topic ; :ParentTopic :Physics .
+:Optics a :Topic ; :ParentTopic :Physics .
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :ParentTopic :Biology .
+:Genetics a :Topic ; :ParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :ParentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :ParentTopic :Chemistry .
+
+:Series1 a :Series .
+
+:B1 a :Book ; :bookTopic :Physics ; :bookSize :Normal ; :isRare false ; :storedOn :S2 .
+:B2 a :Book ; :bookTopic :MolecularBiology ; :isRare true ; :storedOn :S3 .
+:B3 a :Book ; :bookTopic :Biology ; :bookSize :Normal ; :isRare false ; :storedOn :S1 .
+:B4 a :Book ; :bookTopic :Chemistry ; :isRare false ; :series :Series1 ; :storedOn :S4 .
+:B5 a :Book ; :bookTopic :Biology ; :bookSize :Normal ; :isRare false ; :storedOn :S1 .
+:B6 a :Book ; :bookTopic :MolecularBiology ; :bookSize :Normal ; :isRare false ; :storedOn :S1 .
+:B7 a :Book ; :bookTopic :MolecularBiology ; :bookSize :Large ; :isRare true ; :storedOn :S5 .
+:B8 a :Book ; :bookTopic :Physics ; :bookSize :Large ; :isRare false ; :storedOn :S5 .
+:B9 a :Book ; :bookTopic :Genetics ; :bookSize :Large ; :storedOn :S5 .
+:B10 a :Book ; :bookTopic :Mechanics ; :bookSize :Normal ; :isRare false ; :storedOn :S2 .
+:B11 a :Book ; :bookTopic :Chemistry ; :series :Series1 ; :storedOn :S4 .
+
+:S1 a :Shelf ; :capacity 3 ; :shelfSize :Normal ; :collection :Special .
+:S2 a :Shelf ; :capacity 1 ; :shelfSize :Normal ; :collection :General .
+:S3 a :Shelf ; :capacity 1 ; :shelfSize :Oversized ; :collection :Special .
+:S4 a :Shelf ; :capacity 2 ; :shelfSize :Normal ; :collection :General .
+:S5 a :Shelf ; :capacity 4 ; :shelfSize :Oversized ; :collection :Special .
+
+# Correction logic applied:
+# B1 (Physics), B10 (Mechanics) -> S2 (Capacity 1, so B1 and B10 cannot both be there). 
+# Let's re-allocate:
+# S5 (Cap 4, Oversized, Special): B7 (MolBio, Large, Rare), B9 (Genetics, Large), B2 (MolBio, Rare) - wait B2 is not large.
+# Let's re-map carefully:
+# S5 (Cap 4, Oversized, Special): B7 (MolBio, Large, Rare), B9 (Genetics, Large), B2 (MolBio, Rare), B6 (MolBio, Normal) -> All Biology top-level.
+# S3 (Cap 1, Oversized, Special): B8 (Physics, Large, false) -> Physics top-level.
+# S2 (Cap 1, Normal, General): B1 (Physics, Normal, false) -> Physics top-level.
+# S1 (Cap 3, Normal, Special): B3 (Biology, Normal), B5 (Biology, Normal) -> No, B3/B5 are not rare, but can go to Special.
+# Wait, S1 is Special. B3, B5, B6? No, B6 is in S5.
+# Let's try again:
+# S5 (Cap 4, Oversized, Special): B7 (MolBio, Large, Rare), B9 (Genetics, Large), B2 (MolBio, Rare), B3 (Biology, Normal) -> All Biology.
+# S3 (Cap 1, Oversized, Special): B8 (Physics, Large, false) -> Physics.
+# S2 (Cap 1, Normal, General): B10 (Mechanics, Normal, false) -> Physics.
+# S4 (Cap 2, Normal, General): B4 (Chemistry, Series1), B11 (Chemistry, Series1) -> Chemistry.
+# S1 (Cap 3, Normal, Special): B1 (Physics, Normal, false), B5 (Biology, Normal, false), B6 (MolBio, Normal, false) -> NO, Rule 3 (same top-level).
+# S1 must have one topic. Let's use S1 for Physics: B1, B10? No, B10 is Normal.
+# Let's use S1 (Special, Cap 3) for Biology: B3, B5, B6. (All Biology).
+# S5 (Oversized, Special, Cap 4) for Biology: B7 (Large, Rare), B9 (Large, Genetics), B2 (MolBio, Rare).
+# S3 (Oversized, Special, Cap 1) for Physics: B8 (Large, false).
+# S2 (Normal, General, Cap 1) for Physics: B1 (Normal, false).
+# S4 (Normal, General, Cap 2) for Chemistry: B4 (Series1), B11 (Series1).
+# S1 (Normal, Special, Cap 3) for Biology: B3 (Normal), B5 (Normal), B6 (Normal).
+# Wait, B10 (Mechanics) is left. Mechanics is Physics. S2 (Cap 1) is taken by B1.
+# Let's move B1 to S1? No, S1 is Biology.
+# Let's move B1 to S2 (Physics) and B10 to S1? No, S1 is Biology.
+# Let's move B10 to S3? No, S3 is Physics. S3 (Cap 1) is taken by B8.
+# Let's re-assign:
+# S5 (Oversized, Special, Cap 4): B7 (MolBio, Large, Rare), B9 (Genetics, Large), B2 (MolBio, Rare), B6 (MolBio, Normal). [All Biology]
+# S3 (Oversized, Special, Cap 1): B8 (Physics, Large, false). [Physics]
+# S1 (Normal, Special, Cap 3): B3 (Biology, Normal), B5 (Biology, Normal). [Biology]
+# S4 (Normal, General, Cap 2): B4 (Chemistry, Series1), B11 (Chemistry, Series1). [Chemistry]
+# S2 (Normal, General, Cap 1): B1 (Physics, Normal, false). [Physics]
+# B10 (Mechanics, Normal, false) -> Needs Physics shelf. S2 is full. S3 is full.
+# If S2 holds B10, S1 holds B1? No, S1 is Biology.
+# If S1 holds B1, B10, B3... No, S1 is Special, B1 is not rare. But S1 is Biology.
+# Let's put B1, B10, B8 on a Physics shelf.
+# Physics books: B1, B8, B10.
+# B8 is Large -> Needs Oversized.
+# B1, B10 are Normal.
+# S3 (Oversized, Special, Cap 1): B8.
+# S2 (Normal, General, Cap 1): B1.
+# B10 needs a shelf. S4 is Chemistry. S5 is Biology. S1 is Biology.
+# Let's make S1 Physics? S1 is Special. B1, B10, B8 are not rare.
+# But B8 is Large. S1 is Normal. So B8 cannot go to S1.
+# B8 must go to S3 or S5.
+# If B8 goes to S5 (Oversized, Special, Cap 4):
+# B8 (Physics, Large), B1 (Physics, Normal), B10 (Physics, Normal). [All Physics]
+# This uses 3/4 capacity of S5.
+# Then B7, B9, B2 (Biology) must go to S3 (Oversized, Special, Cap 1)? No, B7 and B9 are Large.
+# S3 can only hold one. B7 and B9 are both Large.
+# This means B7 and B9 must be on different Oversized shelves or one is on S5.
+# Let's put B7 and B9 on S5.
+# S5 (Oversized, Special, Cap 4): B7 (MolBio, Large, Rare), B9 (Genetics, Large), B2 (MolBio, Rare), B6 (MolBio, Normal). [All Biology]
+# S3 (Oversized, Special, Cap 1): B8 (Physics, Large, false). [Physics]
+# S2 (Normal, General, Cap 1): B1 (Physics, Normal, false). [Physics]
+# S4 (Normal, General, Cap 2): B4 (Chemistry, Series1), B11 (Chemistry, Series1). [Chemistry]
+# S1 (Normal, Special, Cap 3): B3 (Biology, Normal), B5 (Biology, Normal). [Biology]
+# B10 (Mechanics, Normal, false) -> Still needs Physics.
+# Let's use S1 for Physics? No, B3/B5 are Biology.
+# Let's swap: S1 (Special) for Biology: B3, B5, B6.
+# S5 (Oversized, Special) for Biology: B7, B9, B2.
+# S3 (Oversized, Special) for Physics: B8.
+# S2 (Normal, General) for Physics: B1, B10? No, S2 capacity is 1.
+# Wait! B10 can go to S4 if B4/B11 were Physics. But they are Chemistry.
+# Is there any other Physics shelf? S2, S3, S5 (if we move biology).
+# Let's move B2, B7, B9 to S3? No, B7 and B9 are Large.
+# Let's move B7, B9, B2 to S5.
+# Let's move B8, B1, B10 to S3? No, capacity 1.
+# Let's move B8, B1, B10 to S5? No, S5 is Biology.
+# Let's move B1, B10 to S2? No, capacity 1.
+# Let's move B8 to S5, B7 to S3, B9 to S5? No, B9 is Large, S3 is Cap 1.
+# If B7 is on S3 (Cap 1, Oversized, Special), B9 must be on S5 (Oversized, Special, Cap 4).
+# S5 (Biology): B9 (Large), B2 (Rare), B6 (Normal). [3/4]
+# S3 (Biology): B7 (Large, Rare). [1/1]
+# S1 (Biology): B3 (Normal), B5 (Normal). [2/3]
+# S5 (Physics): B8 (Large), B1 (Normal), B10 (Normal). [3/4] - Wait, S5 can only have ONE top-level topic.
+# If S5 is Physics: B8, B1, B10.
+# If S5 is Biology: B7, B9, B2, B6.
+# If B7, B9, B2, B6 are on S5, then B8, B1, B10 must be on S2 and S3.
+# S3 (Oversized, Special, Cap 1): B8.
+# S2 (Normal, General, Cap 1): B1.
+# B10 (Mechanics, Normal, false) still has no place!
+# Unless... B10 goes to S4? No, Chemistry.
+# Unless... B10 goes to S1? S1 is Special. B10 is not rare.
+# If S1 is Physics: B1, B10, B8. But B8 is Large, S1 is Normal.
+# If S1 is Physics: B1, B10. (2/3).
+# Then B8 must go to S3 (Oversized, Special, Cap 1).
+# Then B7, B9, B2, B6 must go to S5 (Oversized, Special, Cap 4).
+# Then B3, B5 must go to... S2? No, S2 is Physics.
+# S2 (Normal, General, Cap 1) for Biology: B3.
+# B5 (Biology) needs a shelf. S1 is Physics. S2 is Biology. S3 is Physics. S4 is Chemistry. S5 is Biology.
+# S5 (Biology): B7, B9, B2, B6. (4/4).
+# S2 (Biology): B3, B5? No, Cap 1.
+# Let's try: S5 (Biology): B7, B9, B2, B3. (4/4).
+# S2 (Biology): B5. (1/1).
+# S1 (Physics): B1, B10. (2/3).
+# S3 (Physics): B8. (1/1).
+# S4 (Chemistry): B4, B11. (2/2).
+# S1 is Special. B1, B10 are not rare. This works!
+# Let's check:
+# B1 (Phys, Norm, false) -> S1 (Phys, Norm, Spec) - OK.
+# B2 (MolBio, Rare) -> S5 (Bio, Over, Spec) - OK.
+# B3 (Bio, Norm, false) -> S5 (Bio, Over, Spec) - OK.
+# B4 (Chem, Series1) -> S4 (Chem, Norm, Gen) - OK.
+# B5 (Bio, Norm, false) -> S2 (Bio, Norm, Gen) - OK.
+# B6 (MolBio, Norm, false) -> S5 (Bio, Over, Spec) - OK.
+# B7 (MolBio, Large, Rare) -> S5 (Bio, Over, Spec) - OK.
+# B8 (Phys, Large, false) -> S3 (Phys, Over, Spec) - OK.
+# B9 (Gen, Large) -> S5 (Bio, Over, Spec) - OK.
+# B10 (Mech, Norm, false) -> S1 (Phys, Norm, Spec) - OK.
+# B11 (Chem, Series1) -> S4 (Chem, Norm, Gen) - OK.
+# All rules:
+# 1, 2: Done.
+# 3: S5(B7,B9,B2,B3=Bio), S3(B8=Phys), S2(B5=Bio), S1(B1,B10=Phys), S4(B4,B11=Chem). All same top-level.
+# 4: S5(4/4), S3(1/1), S2(1/1), S1(2/3), S4(2/2). OK.
+# 5: Large: B7(S5-Over), B8(S3-Over), B9(S5-Over). OK.
+# 6: Rare: B2(S5-Spec), B7(S5-Spec). OK.
+# 7: Series1: B4, B11 on S4. Only series books on S4. OK.
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S5 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S3 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S4 .
+
+:S1 :capacity 3 ; :shelfSize :Normal ; :collection :Special .
+:S2 :capacity 1 ; :shelfSize :Normal ; :collection :General .
+:S3 :capacity 1 ; :shelfSize :Oversized ; :collection :Special .
+:S4 :capacity 2 ; :shelfSize :Normal ; :collection :General .
+:S5 :capacity 4 ; :shelfSize :Oversized ; :collection :Special .
+
+:B1 :bookTopic :Physics ; :bookSize :Normal ; :isRare false .
+:B2 :bookTopic :MolecularBiology ; :isRare true .
+:B3 :bookTopic :Biology ; :bookSize :Normal ; :isRare false .
+:B4 :bookTopic :Chemistry ; :isRare false ; :series :Series1 .
+:B5 :bookTopic :Biology ; :bookSize :Normal ; :isRare false .
+:B6 :bookTopic :MolecularBiology ; :bookSize :Normal ; :isRare false .
+:B7 :bookTopic :MolecularBiology ; :bookSize :Large ; :isRare true .
+:B8 :bookTopic :Physics ; :bookSize :Large ; :isRare false .
+:B9 :bookTopic :Genetics ; :bookSize :Large .
+:B10 :bookTopic :Mechanics ; :bookSize :Normal ; :isRare false .
+:B11 :bookTopic :Chemistry ; :series :Series1 .

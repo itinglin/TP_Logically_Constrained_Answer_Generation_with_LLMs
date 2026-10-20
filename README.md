@@ -20,10 +20,12 @@ loop_pipeline/
   answer_generation.py        run one problem (configs/*.toml)
   loop_checker.py             Turtle parsing + SHACL check
   verbalizer.py               violations -> feedback text
-  summarize.py                result tables (summary.md)
+  summarize.py                result tables of one experiment (summary.md)
   shacl.ttl, pipeline_input/  SHACL shapes, rules (easy/medium/hard), ontology
   configs/                    TOML configs, see configs/README.md
-  results/                    experiment results, see results/README.md
+  results/                    results of run_models.py, see results/README.md
+  runs/                       local outputs of the single-problem configs (not in git)
+experiments/                  the three experiments of 2026-10-20: design, scripts, results
 tests/                        pytest
 ```
 
@@ -68,6 +70,11 @@ python -m pytest -q tests/test_tiered_pipeline.py
 
 List the available models: `python maki_models.py`
 
+## Experiments
+
+Three experiments (small model vs. big model in the same time, feedback clarity, false alarm),
+at most 90 minutes in total. Design, results and how to rerun: [experiments/README.md](experiments/README.md).
+
 ## Parameters
 
 ### `run_models.py` (command line)
@@ -76,11 +83,21 @@ List the available models: `python maki_models.py`
 |---|---|---|
 | `config` | `configs/batch_loop.toml` | Base config |
 | `--models` | 5 models in `MODELS` | MAKI model IDs |
-| `--case-ids` | all | Instances to run, e.g. `easy_002 hard_002` |
-| `--limit` | 1 (all with `--case-ids`) | Instances per difficulty |
+| `--case-ids` | none (no filter) | Run only these instances, e.g. `easy_002 hard_002` |
+| `--limit` | 1 | Instances per difficulty; `0` = all. With `--case-ids`, all listed instances run |
+| `--solvable-only` | off | Only solvable instances |
 | `--max-rounds` | 3 | Max feedback rounds (1 = no feedback) |
+| `--feedback-mode` | config (`detailed`) | `minimal`, `raw` or `detailed` |
+| `--time-budget-from` | none | Earlier experiment (tag or folder): each case may use the LLM time `--budget-model` needed there |
+| `--budget-model` | `qwen3.5-122b-thinking` | Reference model for `--time-budget-from` |
+| `--round1-from` | none | Earlier experiment: reuse its round-1 answers of the same model |
+| `--fake-alarm` | off | A valid round-1 answer gets a false Rule 4 violation as feedback |
+| `--max-minutes` | none | Wall-clock limit; instances that did not start in time are skipped |
+| `--results-dir` | `loop_pipeline/results` | Parent folder of the experiment folders |
 | `--tag` | `run` | Name of the results folder |
 | `--note` | `""` | Free text saved in `experiment.json` |
+
+Run all 60 instances: `python loop_pipeline/run_models.py --tag all --limit 0`
 
 ### `configs/batch_loop.toml`
 
@@ -98,8 +115,8 @@ List the available models: `python maki_models.py`
 | `[llm] model` | `qwen3.5-122b` | MAKI model ID |
 | `[llm] temperature` | 0.7 | Sampling temperature |
 | `[llm] base_url` | MAKI URL | OpenAI-compatible endpoint |
-| `[feedback] mode` | `detailed` | `detailed` or `raw` (pySHACL report) |
-| `[output] dir`, `problem_dir`, `log_file` | `runs/batch`, `stats.jsonl` | Output paths (`run_models.py` overrides them) |
+| `[feedback] mode` | `detailed` | `minimal` (only "not valid"), `raw` (pySHACL report) or `detailed` |
+| `[output] dir`, `problem_dir`, `log_file` | `runs/batch/...` | Output paths (`run_models.py` overrides them) |
 
 `run_models.py` overrides `model`, `max_rounds`, `precheck` (always `false`), `case_ids` and the output paths.
 The single-problem configs (`full_loop.toml`, ...) use the same keys plus `problem_file`, `rules_file` and

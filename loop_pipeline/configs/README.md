@@ -69,7 +69,7 @@ All paths are relative to `loop_pipeline/` (absolute paths also work).
 | `[llm]` | `model` | Model name on the MAKI server, e.g. `qwen3.5-122b`, `llama-3.3-70b`, `gemma4-26b` |
 | | `temperature` | Sampling temperature |
 | | `base_url` | API endpoint; the key is read from the environment variable `MAKI_API_KEY` |
-| `[feedback]` | `mode` | `"detailed"` = one sentence per violation; `"raw"` = unchanged pySHACL report |
+| `[feedback]` | `mode` | `"detailed"` = one sentence per violation; `"raw"` = unchanged pySHACL report; `"minimal"` = only "not valid" |
 | `[output]` | `dir` | Where answers are written |
 | | `log_file` | Statistics log (JSON Lines); one line is appended per round, see [Statistics log](#statistics-log) |
 
@@ -82,7 +82,7 @@ The config is validated before anything runs. These stop with an error:
 - `max_rounds < 1`
 - a `precheck` other than `true` or `false`
 - an `answer_file` that does not exist
-- a feedback `mode` other than `"raw"` or `"detailed"`
+- a feedback `mode` other than `"minimal"`, `"raw"` or `"detailed"`
 
 ## Output files
 
@@ -95,7 +95,7 @@ Files are overwritten by the next run. Round files from an earlier, longer run c
 
 ## Statistics log
 
-Every round appends one line to `[output] log_file` (default `loop_pipeline/stats.jsonl`). The file is created by the first run and never overwritten, so it collects all runs of all configs. Each line is one JSON object:
+Every round appends one line to `[output] log_file` (default `loop_pipeline/runs/single/stats.jsonl`; `loop_pipeline/runs/` is not in git). The file is created by the first run and never overwritten, so it collects all runs of all configs. Each line is one JSON object:
 
 ```json
 {"run_id": "2026-10-14T15:30:12_full_loop", "config": "full_loop.toml", "model": "qwen3.5-122b",
@@ -127,7 +127,7 @@ Load the log for analysis:
 
 ```python
 import pandas as pd
-df = pd.read_json("loop_pipeline/stats.jsonl", lines=True)
+df = pd.read_json("loop_pipeline/runs/single/stats.jsonl", lines=True)
 runs = df[df["final"]]                                   # one row per run
 runs.groupby("model")["conforms"].mean()                 # success rate per model
 runs.groupby("feedback_mode")["round"].mean()            # average rounds per feedback mode

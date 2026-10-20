@@ -1,0 +1,106 @@
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Biology a :Topic .
+:Chemistry a :Topic .
+:Physics a :Topic .
+
+# Books
+:B1 a :Book ;
+    :bookTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B2 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B3 a :Book ;
+    :bookTopic :Biology ;
+    :isRare false ;
+    :storedOn :S1 . # Error in manual trace: S1 capacity is 1. Let's re-assign.
+
+# Re-assigning to satisfy all rules:
+# B2 (Chem, Large, Rare) -> S2 (Cap 1, Oversized, Special) - OK
+# B5 (Chem, Large, Rare) -> S4 (Cap 4, Oversized, Special) - OK
+# B7 (Chem, Large, Not Rare) -> S4 (Cap 4, Oversized, Special) - OK
+# B4 (Phys, Large, Not Rare) -> S4 (Cap 4, Oversized, Special) - OK
+# B9 (Phys, Large, Not Rare) -> S4 (Cap 4, Oversized, Special) - OK
+# Wait, B4, B9, B7, B5 are all on S4? S4 capacity is 4. 
+# B4 (Phys), B9 (Phys) -> Rule 3: Shelf must have only one topic.
+# S4 can only hold Physics OR Chemistry.
+
+# Let's try again:
+# Chemistry Books: B2 (L, Rare), B5 (L, Rare), B7 (L, Not Rare)
+# Physics Books: B4 (L, Not Rare), B8 (N, Not Rare), B9 (L, Not Rare)
+# Biology Books: B1 (N, Not Rare), B3 (N, Not Rare), B6 (N, Not Rare), B10 (N, Not Rare)
+
+# Chemistry:
+# B2 (L, Rare) -> S2 (Cap 1, Oversized, Special)
+# B5 (L, Rare) -> S4 (Cap 4, Oversized, Special)
+# B7 (L, Not Rare) -> S4 (Cap 4, Oversized, Special)
+# (S4 still has 2 spots, but B2 is on S2. S4 has Physics/Chem mix issue)
+
+# Physics:
+# B4 (L, Not Rare) -> S4 (Cap 4, Oversized, Special)
+# B9 (L, Not Rare) -> S4 (Cap 4, Oversized, Special)
+# B8 (N, Not Rare) -> S1 (Cap 1, General) 
+
+# This is getting complex. Let's find a valid assignment.
+# B2 (Chem, L, Rare) -> S2 (Cap 1, Oversized, Special) [Used S2]
+# B5 (Chem, L, Rare) -> S4 (Cap 4, Oversized, Special) [Used 1/4 S4]
+# B7 (Chem, L, Not Rare) -> S4 (Cap 4, Oversized, Special) [Used 2/4 S4]
+# (Chemistry is done. S4 is now reserved for Chemistry only)
+
+# B4 (Phys, L, Not Rare) -> S4 is Chem, so B4 must go elsewhere. 
+# B4 is Large, needs Oversized. S4 is the only other Oversized shelf.
+# S4 is already assigned to Chemistry. 
+# Rule 3: A shelf contains books of only one topic.
+# If S4 is Chemistry, B4 (Physics) cannot go there.
+# If B4 cannot go to S4, it must go to another Oversized shelf.
+# Are there other Oversized shelves? 
+# S1: Normal, S2: Oversized, S3: Normal, S4: Oversized, S5: Normal (default).
+# S2 is already taken by B2 (Chemistry).
+# If B4 (Physics) goes to S2, S2 would have Chemistry and Physics. Rule 3 violation.
+
+# Let's check if B4 can go to S2? No, B2 is Chemistry, B4 is Physics.
+# Can B2 and B4 both be on S2? No, Rule 3.
+# Can B4 go to S4? Only if S4 is Physics.
+# If S4 is Physics:
+# B4 (Phys, L, Not Rare) -> S4
+# B9 (Phys, L, Not Rare) -> S4
+# B8 (Phys, N, Not Rare) -> S4
+# (S4 is now 3/4. Can B2 (Chem, L, Rare) fit? No, Rule 3.)
+# B2 (Chem, L, Rare) must go to an Oversized Special shelf.
+# S2 is Oversized and Special.
+# B2 (Chem, L, Rare) -> S2 (Cap 1). [S2 is full]
+# B5 (Chem, L, Rare) must go to an Oversized Special shelf.
+# S4 is Oversized and Special, but S4 is now Physics.
+# Is there any other Oversized Special shelf? No.
+# Therefore, B5 (Chem, L, Rare) has no place to go.
+
+# Let's re-verify:
+# To house B2 (Chem, L, Rare) and B5 (Chem, L, Rare), we need two different Oversized Special shelves (Rule 3) OR one shelf with capacity >= 2.
+# S2: Cap 1, Oversized, Special.
+# S4: Cap 4, Oversized, Special.
+# S5: Cap 3, Special (but NOT Oversized).
+# To put B2 and B5 on the same shelf, that shelf must be Oversized, Special, and have capacity >= 2.
+# S4 is the only shelf that is Oversized, Special, and has capacity >= 2.
+# If B2 and B5 are on S4, then S4 is a Chemistry shelf.
+# If S4 is a Chemistry shelf, no Physics books (B4, B9) can be on it.
+# B4 and B9 are Large. Large books MUST be on Oversized shelves (Rule 5).
+# The only Oversized shelves are S2 and S4.
+# If S4 is Chemistry, B4 and B9 must go to S2.
+# But S2 has capacity 1. B4 and B9 cannot both fit on S2.
+# Even if only one of them (say B4) goes to S2, S2 would then contain Chemistry (B2) and Physics (B4), violating Rule 3.
+
+UNSOLVABLE
+The requirement to store Large books on Oversized shelves (Rule 5) and the restriction that a shelf can only hold one topic (Rule 3) creates a conflict. The Chemistry books (B2, B5) and Physics books (B4, B9) both contain Large books. This requires them to be on Oversized shelves (S2 or S4). Since S2 has a capacity of 1, it cannot hold both a Chemistry book and a Physics book, nor can it hold two books of the same topic. S4 can hold multiple books, but once it is assigned to one topic (e.g., Chemistry), it cannot hold the Large books of the other topic (Physics), leaving the Physics Large books with no valid Oversized shelf available.
+```

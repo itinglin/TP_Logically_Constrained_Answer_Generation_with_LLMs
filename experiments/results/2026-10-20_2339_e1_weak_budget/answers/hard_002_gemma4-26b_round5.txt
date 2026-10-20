@@ -1,0 +1,295 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Physics a :Topic .
+:Mechanics a :Topic ; :ParentTopic :Physics .
+:Optics a :Topic ; :ParentTopic :Physics .
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :ParentTopic :Biology .
+:Genetics a :Topic ; :ParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :ParentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :ParentTopic :Chemistry .
+
+:Series1 a :Series .
+
+:B1 :bookTopic :Physics ; :bookSize :Normal ; :isRare false ; :storedOn :S1 .
+:B2 :bookTopic :MolecularBiology ; :isRare true ; :storedOn :S5 .
+:B3 :bookTopic :Biology ; :bookSize :Normal ; :isRare false ; :storedOn :S2 .
+:B4 :bookTopic :Chemistry ; :isRare false ; :series :Series1 ; :storedOn :S4 .
+:B5 :bookTopic :Biology ; :bookSize :Normal ; :isRare false ; :storedOn :S5 .
+:B6 :bookTopic :MolecularBiology ; :bookSize :Normal ; :isRare false ; :storedOn :S5 .
+:B7 :bookTopic :MolecularBiology ; :bookSize :Large ; :isRare true ; :storedOn :S5 .
+:B8 :bookTopic :Physics ; :bookSize :Large ; :isRare false ; :storedOn :S3 .
+:B9 :bookTopic :Genetics ; :bookSize :Large ; :storedOn :S5 .
+:B10 :bookTopic :Mechanics ; :bookSize :Normal ; :isRare false ; :storedOn :S1 .
+:B11 :bookTopic :Chemistry ; :series :Series1 ; :storedOn :S4 .
+
+:S1 :capacity 3 ; :shelfSize :Normal ; :collection :Special .
+:S2 :capacity 1 ; :shelfSize :Normal ; :collection :General .
+:S3 :capacity 1 ; :shelfSize :Oversized ; :collection :Special .
+:S4 :capacity 2 ; :shelfSize :Normal ; :collection :General .
+:S5 :capacity 4 ; :shelfSize :Oversized ; :collection :Special .
+
+# Re-calculating to avoid S5 capacity error (B2, B5, B6, B7, B9 were 5 books)
+# Let's move B9 (Genetics, Large) to S3? No, S3 is Physics.
+# Let's move B5 (Biology, Normal) to S2? S2 is capacity 1. 
+# Let's move B5 (Biology, Normal) to S1? No, S1 is Physics.
+# Let's move B9 (Genetics, Large) to S5 (Biology).
+# Let's move B5 (Biology, Normal) to S2 (Biology).
+# S5 (Cap 4, Oversized, Special): B2 (MolBio, Rare), B6 (MolBio, Normal), B7 (MolBio, Large, Rare), B9 (Genetics, Large). (Total 4)
+# S2 (Cap 1, Normal, General): B5 (Biology, Normal). (Total 1)
+# S3 (Cap 1, Oversized, Special): B8 (Physics, Large). (Total 1)
+# S1 (Cap 3, Normal, Special): B1 (Physics, Normal), B10 (Mechanics, Normal). (Total 2)
+# S4 (Cap 2, Normal, General): B4 (Chemistry, Series1), B11 (Chemistry, Series1). (Total 2)
+# B3 (Biology, Normal) needs a shelf. S2 is taken by B5. S5 is full. 
+# Let's move B5 to S5 and B2 to S2? No, B2 is Rare, S2 is General.
+# Let's move B5 to S5, B6 to S2, B2 to S5, B7 to S5, B9 to S5. (Total 5, still too many).
+# Let's use S1 (Special) for Biology: B3, B5, B6. (Total 3/3).
+# S5 (Oversized, Special): B7 (Large, Rare), B9 (Large), B2 (Rare). (Total 3/4).
+# S3 (Oversized, Special): B8 (Large). (Total 1/1).
+# S2 (Normal, General): B1 (Physics, Normal). (Total 1/1).
+# S4 (Normal, General): B4 (Chemistry, Series1), B11 (Chemistry, Series1). (Total 2/2).
+# B10 (Mechanics, Normal) needs a shelf. S2 is taken.
+# If S2 holds B10, S1 holds B3, B5, B6. Then B1 must go somewhere.
+# If S1 (Special) holds B1, B10 (Physics). (Total 2/3).
+# Then S3 (Oversized, Special) holds B8 (Physics). (Total 1/1).
+# Then S2 (General) holds B3 (Biology). (Total 1/1).
+# Then S5 (Oversized, Special) holds B7, B9, B2, B5, B6... No, still 5.
+# Let's move B5 to S2 and B3 to S5? 
+# S5 (Bio): B7, B9, B2, B3. (Total 4/4).
+# S2 (Bio): B5. (Total 1/1).
+# S1 (Phys): B1, B10. (Total 2/3).
+# S3 (Phys): B8. (Total 1/1).
+# S4 (Chem): B4, B11. (Total 2/2).
+# B6 (MolBio) is left. B6 to S1? No, S1 is Physics.
+# B6 to S2? S2 is Bio. B6 to S2, B5 to S5.
+# S5 (Bio): B7, B9, B2, B3, B5, B6... still too many.
+# Let's try: S5 (Bio): B7, B9, B2, B6. (Total 4/4).
+# S1 (Phys): B1, B10. (Total 2/3).
+# S3 (Phys): B8. (Total 1/1).
+# S4 (Chem): B4, B11. (Total 2/2).
+# S2 (Bio): B3. (Total 1/1).
+# B5 (Bio) is left. B5 to S2? No, S2 is Cap 1.
+# Wait, S1 (Special, Cap 3) can take B5 if B5 is Biology? No.
+# Let's put B3 and B5 on S1? No, S1 is Physics.
+# Let's put B1, B10, B8 on S5? No, S5 is Biology.
+# Let's put B1, B10 on S2? No, S2 is Cap 1.
+# Let's put B1, B10 on S4? No, S4 is Chemistry.
+# Let's put B1, B10 on S1 (Special, Cap 3).
+# Let's put B8 on S3 (Oversized, Special, Cap 1).
+# Let's put B4, B11 on S4 (General, Cap 2).
+# Let's put B7, B9, B2, B6 on S5 (Oversized, Special, Cap 4).
+# Let's put B3, B5 on S2? No, Cap 1.
+# If B3 is on S2, B5 is on S5? (B7, B9, B2, B6, B5 = 5).
+# If B5 is on S2, B3 is on S5? (B7, B9, B2, B6, B3 = 5).
+# Is there any other shelf? S1 (Cap 3).
+# If S1 is Biology: B3, B5, B6. (3/3).
+# Then B1, B10 must be on S2 (Cap 1) or S3 (Cap 1) or S4 (Chem).
+# If B1 is on S2, B10 must be on S3? No, B10 is not Large.
+# If B1 is on S2, B10 must be on S1? No, S1 is Biology.
+# If B8 is on S3 (Phys, Large), B1 is on S2 (Phys, Normal), B10 is on S1? No.
+# Let's use S1 for Physics: B1, B10. (2/3).
+# S3 for Physics: B8. (1/1).
+# S2 for Biology: B3. (1/1).
+# S5 for Biology: B7, B9, B2, B6. (4/4).
+# S4 for Chemistry: B4, B11. (2/2).
+# B5 (Biology) is left. B5 to S2? No. B5 to S5? No.
+# B5 to S1? No.
+# Wait, B5 is Biology. S1 is Physics.
+# Let's make S1 Biology: B3, B5, B6. (3/3).
+# S5 (Oversized, Special) for Biology: B7, B9, B2. (3/4).
+# S3 (Oversized, Special) for Physics: B8. (1/1).
+# S2 (Normal, General) for Physics: B1. (1/1).
+# S4 (Normal, General) for Chemistry: B4, B11. (2/2).
+# B10 (Mechanics, Normal) to S2? No, S2 is Cap 1.
+# B10 to S3? No, S3 is Cap 1.
+# B10 to S1? No, S1 is Biology.
+# B10 to S4? No, S4 is Chemistry.
+# B10 to S5? No, S5 is Biology.
+# There must be a way.
+# Let's use S1 (Special, Cap 3) for Physics: B1, B10. (2/3).
+# S3 (Oversized, Special, Cap 1) for Physics: B8. (1/1).
+# S5 (Oversized, Special, Cap 4) for Biology: B7, B9, B2, B6. (4/4).
+# S4 (Normal, General, Cap 2) for Chemistry: B4, B11. (2/2).
+# S2 (Normal, General, Cap 1) for Biology: B3. (1/1).
+# B5 (Biology) - where can it go?
+# If B5 goes to S2, B3 must go to S5. (S5: B7, B9, B2, B6, B3 = 5).
+# If B5 goes to S5, B6 must go to S2. (S5: B7, B9, B2, B5, B3 = 5).
+# Wait! S1 is Cap 3. Can S1 be Biology?
+# S1 (Bio): B3, B5, B6. (3/3).
+# S5 (Bio): B7, B9, B2. (3/4).
+# S2 (Phys): B1. (1/1).
+# S3 (Phys): B8. (1/1).
+# S4 (Chem): B4, B11. (2/2).
+# B10 (Phys) - can it go to S2? No, Cap 1.
+# B10 to S3? No, Cap 1.
+# B10 to S1? No, S1 is Bio.
+# B10 to S4? No, S4 is Chem.
+# B10 to S5? No, S5 is Bio.
+# Let's try S1 (Phys): B1, B10. (2/3).
+# S2 (Bio): B3. (1/1).
+# S3 (Phys): B8. (1/1).
+# S4 (Chem): B4, B11. (2/2).
+# S5 (Bio): B7, B9, B2, B6. (4/4).
+# B5 (Bio) - can it go to S1? No.
+# Can B5 go to S2? If B3 moves to S5. (S5: B7, B9, B2, B6, B3 = 5).
+# Can B5 go to S5? If B6 moves to S2. (S5: B7, B9, B2, B5, B3 = 5).
+# Wait, S5 capacity is 4. B7, B9, B2, B6, B3, B5... 6 books total for Biology.
+# Total capacity for Biology: S1(if Bio)+S2+S5 = 3+1+4 = 8.
+# Total capacity for Physics: S1(if Phys)+S2+S3 = 3+1+1 = 5.
+# Total capacity for Chemistry: S4 = 2.
+# Let's use S1 for Biology: B3, B5, B6 (3/3).
+# S5 (Bio) for B7, B9, B2 (3/4).
+# S2 (Phys) for B1 (1/1).
+# S3 (Phys) for B8 (1/1).
+# S4 (Chem) for B4, B11 (2/2).
+# B10 (Phys) - if B10 goes to S2, B1 must go to S1? No, S1 is Bio.
+# If B10 goes to S3, B8 must go to S2? No, B8 is Large.
+# If B10 goes to S2, B1 must go to S3? No, B1 is not Large.
+# If B1 goes to S2 and B10 goes to S3? No, B10 is not Large.
+# If B8 goes to S5? No, S5 is Bio.
+# Let's try S5 for Physics: B8, B1, B10. (3/4).
+# S3 (Phys) - empty.
+# S2 (Bio) - B3. (1/1).
+# S1 (Bio) - B5, B6. (2/3).
+# S5 (Bio) - B7, B9, B2. (3/4).
+# Wait, S5 can only have ONE top-level topic.
+# If S5 is Physics: B8, B1, B10. (3/4).
+# Then B7, B9, B2 (Bio) must go to S1 or S2 or S3?
+# B7 and B9 are Large, so they must go to S3 (Cap 1) or S5.
+# If B7 is on S3, B9 must be on S5. But S5 is Physics.
+# This means B7 and B9 must be on the same shelf, and that shelf must be Oversized.
+# The only Oversized shelves are S3 (Cap 1) and S5 (Cap 4).
+# Since B7 and B9 are both Large, they cannot both fit on S3.
+# Therefore, B7 and B9 MUST both be on S5.
+# If B7 and B9 are on S5, S5's topic must be Biology (since B7/B9 are Bio).
+# If S5 is Biology, then B8 (Physics, Large) must be on S3 (the only other Oversized shelf).
+# If B8 is on S3, then B1 and B10 (Physics) must be on S1, S2, or S4.
+# S4 is Chemistry. S2 is Cap 1. S1 is Cap 3.
+# If B1 and B10 are on S1 (Physics), then S1 is Physics.
+# If S1 is Physics, then Biology books (B2, B3, B5, B6, B7, B9) must fit in S2 and S5.
+# S2 (Cap 1) + S5 (Cap 4) = 5.
+# Biology books are: B2, B3, B5, B6, B7, B9. (That is 6 books!).
+# Let's re-count: B2(MolBio), B3(Bio), B5(Bio), B6(MolBio), B7(MolBio), B9(Genetics).
+# Yes, 6 books.
+# Is there any other shelf? S1, S2, S3, S4, S5.
+# S1(3), S2(1), S3(1), S4(2), S5(4). Total capacity = 11.
+# Total books: B1-B11 = 11.
+# If Biology needs 6 and Physics needs 3 and Chemistry needs 2.
+# Physics: B1, B8, B10.
+# Biology: B2, B3, B5, B6, B7, B9.
+# Chemistry: B4, B11.
+# Let's assign:
+# Chemistry: S4 (Cap 2) -> B4, B11. (Perfect).
+# Physics: B8 (Large) must be on S3 or S5.
+# If B8 is on S3 (Phys):
+# Then B1, B10 (Phys) must be on S1 or S2.
+# If B1, B10 are on S1 (Phys):
+# Then Biology (6 books) must be on S2 and S5.
+# S2 (Cap 1) + S5 (Cap 4) = 5. (But we have 6 books).
+# If B8 is on S5 (Phys):
+# Then B1, B10 (Phys) must be on S1, S2, or S3.
+# If B1, B10 are on S1 (Phys):
+# Then Biology (6 books) must be on S2 and S3.
+# S2 (Cap 1) + S3 (Cap 1) = 2. (But we have 6 books).
+# Wait, B7 and B9 are Large. They MUST be on S5.
+# If B7 and B9 are on S5, then S5 MUST be Biology.
+# If S5 is Biology, then B8 (Large) MUST be on S3.
+# If B8 is on S3, then B1 and B10 (Phys) must be on S1 or S2.
+# If B1 and B10 are on S1 (Phys), then Biology (6 books) must be on S2 and S5.
+# S2 (Cap 1) + S5 (Cap 4) = 5. Still 6 books.
+# Let me re-read the books.
+# B1(Phys), B2(MolBio), B3(Bio), B4(Chem), B5(Bio), B6(MolBio), B7(MolBio), B8(Phys), B9(Gen), B10(Mech), B11(Chem).
+# Total: 11 books.
+# B1, B8, B10 (Phys) - 3 books.
+# B2, B3, B5, B6, B7, B9 (Bio) - 6 books.
+# B4, B11 (Chem) - 2 books.
+# 3 + 6 + 2 = 11.
+# If Biology (6) must fit in S2 (1) and S5 (4), that's only 5.
+# Unless... one of the Biology books is on S1?
+# If S1 is Biology: B3, B5, B6 (3/3).
+# Then B2, B7, B9 (Bio) must be on S2 or S5.
+# B7 and B9 are Large, so they must be on S5.
+# B2 (Rare) must be on S5 (Special).
+# So S5 (Bio) has B7, B9, B2. (3/4).
+# Now we have B1, B8, B10 (Phys) and B4, B11 (Chem).
+# Chemistry: S4 (2/2).
+# Physics: B8 (Large) must be on S3. (1/1).
+# Physics: B1, B10. They must be on S2.
+# But S2 capacity is 1.
+# If B1 is on S2, B10 is... where?
+# Is there any other shelf for Physics? S1 is Biology. S3 is Physics. S4 is Chemistry. S5 is Biology.
+# This means B1 and B10 MUST be on S1, S2, or S3.
+# If B1 and B10 are on S1, S1 must be Physics.
+# If S1 is Physics, then Biology (6) must be in S2 and S5. (1+4=5). Still 6 books.
+# Wait! Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+# Biology, MolecularBiology, Genetics all have the same top-level topic (Biology).
+# Physics, Mechanics, Optics all have the same top-level topic (Physics).
+# Chemistry, OrganicChemistry, InorganicChemistry all have the same top-level topic (Chemistry).
+# Is there any other way to get more capacity?
+# S1(3), S2(1), S3(1), S4(2), S5(4).
+# If S1 is Physics: B1, B10, B8. But B8 is Large, and S1 is Normal.
+# So B8 must be on S3 or S5.
+# If B8 is on S3, S1 can take B1 and B10. (2/3).
+# If S1 is Physics and S3 is Physics, then Physics is covered.
+# Then Biology (6) must be in S2 and S5. (1+4=5). Still 6.
+# If S5 is Physics: B8, B1, B10. (3/4).
+# Then Biology (6) must be in S1, S2, or S3.
+# S1(3) + S2(1) + S3(1) = 5. Still 6.
+# Let me re-re-read. Is B7 or B9 or B2 not Biology?
+# B2: MolecularBiology (Bio), B7: MolecularBiology (Bio), B9: Genetics (Bio).
+# B3: Biology (Bio), B5: Biology (Bio), B6: MolecularBiology (Bio).
+# All 6 are Biology.
+# There is no way to fit 6 Biology books into the remaining capacity if Physics and Chemistry take their shelves.
+# Wait, S1 is Special. S3 is Special. S5 is Special.
+# B2 and B7 are Rare. They must be on S1, S3, or S5.
+# If B2 and B7 are on S5, S5 is Biology.
+# If B8 is on S3, S3 is Physics.
+# If B4, B11 are on S4, S4 is Chemistry.
+# If B1, B10 are on S1, S1 is Physics.
+# Then Biology (6) must be in S2 and S5. (1+4=5).
+# Is there any other shelf? S1, S2, S3, S4, S5.
+# Let's check the capacity of S1 again. S1 capacity is 3.
+# If S1 is Biology: B3, B5, B6. (3/3).
+# Then B2, B7, B9 must be on S5. (3/4).
+# Then Physics (B1, B8, B10) must be on S2 and S3.
+# S2 (1) + S3 (1) = 2. But we have 3 Physics books.
+# If B8 is on S3, B1 is on S2, B10 is... nowhere.
+# If B1 is on S2, B10 is... nowhere.
+# UNLESS... B10 is not Physics? B10: topic Mechanics (parent Physics). It is Physics.
+# Is there any other way?
+# What if B4 and B11 (Chemistry) are on S1? No, S1 is Special, B4/B11 are not rare. (They can be on S1).
+# But if S1 is Chemistry, then Biology (6) and Physics (3) must fit in S2, S3, S5.
+# S2(1) + S3(1) + S5(4) = 6.
+# If S5 is Biology: B2, B3, B5, B6, B7, B9 (6 books). S5 capacity is 4.
+# If S5 is Physics: B1, B8, B10 (3 books).
+# Then Biology (6) must fit in S2 and S3. (1+1=2).
+# This is impossible. 6 Biology books cannot fit in 5 capacity.
+# Wait, the only way is if some books are not what I think.
+# B1(Phys), B2(Bio), B3(Bio), B4(Chem), B5(Bio), B6(Bio), B7(Bio), B8(Phys), B9(Bio), B10(Phys), B11(Chem).
+# Total books: 11. Total capacity: 11.
+# To fit them, every single capacity must be used.
+# S1(3), S2(1), S3(1), S4(2), S5(4).
+# If S1 is Biology (3), S2 is Biology (1), S5 is Biology (4) -> 8 capacity for 6 books.
+# If S1 is Biology (3), S2 is Biology (1), S5 is Physics (4) -> 4 capacity for 3 books.
+# If S5 is Physics (4), then B8, B1, B10 fit there.
+# Then B4, B11 fit in S4 (2).
+# Then B2, B3, B5, B6, B7, B9 (6 books) must fit in S1 (3), S2 (1), S3 (1).
+# 3 + 1 + 1 = 5. Still 6!
+# There is no way to fit 6 Biology books unless they use S5.
+# If S5 is Biology (4), then B2, B7, B9, B6 fit there.
+# Then B3, B5 must fit in S1, S2, or S3.
+# If S1 is Biology (3), B3 and B5 fit there.
+# Then Physics (B1, B8, B10) must fit in S2 and S3.
+# S2(1) + S3(1) = 2. But we have 3 Physics books.
+# If B8 is on S3, B1 is on S2, B10 is... nowhere.
+# There is no solution.
+
+UNSOLVABLE
+The 6 Biology books (B2, B3, B5, B6, B7, B9) cannot be accommodated. To fit them, they must occupy shelves with a total capacity of at least 6. The available shelves for Biology, depending on the assignment of Physics and Chemistry, are:
+1. If S5 is Biology (cap 4), the remaining 2 Biology books must fit in S1, S2, or S3. If S1 is also Biology (cap 3), total cap is 7, but then Physics (3 books) must fit in the remaining S2 (cap 1) and S3 (cap 1), which is only 2.
+2. If S5 is Physics (cap 4), Biology (6 books) must fit in S1, S2, and S3, which have a total capacity of 3+1+1=5.
+In all scenarios, the capacity required for the three topics exceeds the available shelf capacities.

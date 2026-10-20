@@ -74,6 +74,15 @@ def extract_turtle(text):
     return re.sub(r"^[ \t]*```[A-Za-z]*[ \t]*$", "", text, flags=re.MULTILINE).strip()
 
 
+def stored_on(response_text):
+    """{book: shelf} of an answer (from :storedOn); {} if the answer is not valid Turtle."""
+    try:
+        graph = parse_turtle(extract_turtle(response_text))
+    except Exception:
+        return {}
+    return {short(book): short(shelf) for book, shelf in graph.subject_objects(EX.storedOn)}
+
+
 def is_unsolvable_answer(text):
     """Rule 8: the reply starts with the word UNSOLVABLE (Markdown like ** or ``` before it is ignored)."""
     return re.match(r"\W*UNSOLVABLE\b", text.strip(), flags=re.IGNORECASE) is not None

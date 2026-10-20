@@ -13,6 +13,8 @@ Folder name: `{YYYY-MM-DD_HHMM}_{tag}`. A new experiment never overwrites an old
 
 Rebuild a summary: `python loop_pipeline/summarize.py loop_pipeline/results/<folder>`
 
+The three experiments of 2026-10-20 are in `experiments/results/` (see `experiments/README.md`).
+
 ### Statistics in `stats.jsonl`
 
 Every round: `round`, `syntax_valid` (1 = valid Turtle or UNSOLVABLE), `conforms`, `n_violations`, `by_rule`,

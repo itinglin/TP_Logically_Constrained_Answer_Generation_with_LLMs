@@ -97,3 +97,4 @@ Rule 3 is now "same top-level topic". On Easy/Medium (no sub-topics) this means 
 - MAKI runs with five models: see `loop_pipeline/results/`.
 - `loop_checker.extract_turtle()` now also removes a single unmatched ``` fence.
 - The mock LLM was removed; `run_models.py` and `summarize.py` were added (one results folder per experiment).
+- Experiments (`experiments/`: README.md, run_experiments.py, compare.py, results/), feedback mode `minimal`, and the `run_models.py` options `--time-budget-from`, `--round1-from`, `--fake-alarm`, `--solvable-only`, `--max-minutes`.

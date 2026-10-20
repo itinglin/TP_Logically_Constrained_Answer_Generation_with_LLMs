@@ -15,7 +15,7 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
-from loop_pipeline.verbalizer import verbalize
+from loop_pipeline.verbalizer import MODES, verbalize
 from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
@@ -66,8 +66,8 @@ def load_config(path):
         raise ValueError(f"{path}: answer_file and max_rounds > 1 need check = true")
     if run["answer_file"] and not run["answer_file"].is_file():
         raise ValueError(f"{path}: answer_file not found: {run['answer_file']}")
-    if cfg["feedback"]["mode"] not in ("raw", "detailed"):
-        raise ValueError(f"{path}: feedback mode must be 'raw' or 'detailed'")
+    if cfg["feedback"]["mode"] not in MODES:
+        raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     return cfg
 
 
@@ -286,6 +286,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     file_prefix  prefix of the answer files, e.g. "easy_001_" in a batch run
     client       OpenAI-compatible client; None = create the MAKI client on the first LLM call
     Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n}.
+
+    Optional keys in cfg["run"] (set by run_models.py for the experiments):
+    time_budget_s  no new round is started once the LLM time of this run reaches this many seconds
+    fake_alarm     True = a valid round-1 answer gets a false Rule 4 violation as feedback
+                   (verbalizer.fake_alarm); a round-1 answer that is not valid ends the run
     """
     run, llm = cfg["run"], cfg["llm"]
     model, max_rounds = llm["model"], run["max_rounds"]
@@ -294,7 +299,12 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     expected_solvable = run_info.get("expected_solvable")
 
     # imported here, not at the top: loop_checker imports from this file
-    from loop_pipeline.loop_checker import check, print_result
+    from loop_pipeline.loop_checker import check, print_result, stored_on
+    from loop_pipeline.verbalizer import fake_alarm
+
+    time_budget = run.get("time_budget_s")
+    use_fake_alarm = run.get("fake_alarm", False)
+    llm_seconds = 0.0   # LLM time of this run so far (saved answers count as 0)
 
     messages = [
         {"role": "system", "content": build_system_prompt(rules, ontology)},
@@ -331,6 +341,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
                 seconds=round(time.perf_counter() - start, 2),   # LLM response time
                 finish_reason=response.choices[0].finish_reason,
             )
+            llm_seconds += llm_stats["seconds"]
 
             # one file per round; {prefix}{model}_raw.txt always holds the latest answer (default input of loop_checker.py)
             output_file = output_dir / f"{file_prefix}{model}_round{round_no}.txt"
@@ -346,7 +357,13 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
 
         # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
         unsolvable = result is not None and result["unsolvable"]
-        final = result is None or result["conforms"] or unsolvable or round_no == max_rounds
+        alarm = None
+        if use_fake_alarm and round_no == 1 and result is not None and result["conforms"]:
+            alarm = fake_alarm(stored_on(output), problem)
+        over_budget = time_budget is not None and llm_seconds >= time_budget
+        final = (result is None or (result["conforms"] and alarm is None) or unsolvable
+                 or round_no == max_rounds or over_budget
+                 or (use_fake_alarm and alarm is None))   # fake-alarm runs only continue after a valid round 1
         run_outcome = outcome(result, expected_solvable) if final else None
         append_log(log_file, {
             **run_info,
@@ -356,6 +373,10 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "answer_file": output_file.name,
             **round_stats(result, previous_keys),
             **llm_stats,
+            "llm_seconds_total": round(llm_seconds, 2),
+            "time_budget_s": time_budget,
+            "fake_alarm": {k: v for k, v in alarm.items() if k != "text"} | {"assignment": stored_on(output)}
+                          if alarm else None,
             "final": final,
             "outcome": run_outcome,
             **final_stats(run_outcome, expected_solvable, round_no, final),
@@ -366,7 +387,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             break
 
         previous_keys = violation_keys(result)
-        feedback = verbalize(result, cfg["feedback"]["mode"])
+        feedback = alarm["text"] if alarm else verbalize(result, cfg["feedback"]["mode"])
         print(f"\nFeedback for round {round_no + 1}:\n{feedback}")
         messages += [
             {"role": "assistant", "content": output},

@@ -24,6 +24,7 @@ from loop_pipeline.answer_generation import (DEFAULT_CONFIG, build_system_prompt
                                              run_loop, violation_keys)
 from loop_pipeline.instances import instance_to_problem_text, solution_to_turtle  # noqa: E402
 from loop_pipeline.loop_checker import check  # noqa: E402
+from loop_pipeline.verbalizer import fake_alarm, verbalize  # noqa: E402
 
 INPUT = ROOT / "loop_pipeline" / "pipeline_input"
 SHACL = ROOT / "loop_pipeline" / "shacl.ttl"
@@ -184,6 +185,24 @@ def test_easy_instances_have_only_topic_and_capacity():
 def test_system_prompt_contains_tier_rules():
     prompt = build_system_prompt(RULES["Easy"], ONTOLOGY.read_text(encoding="utf-8"))
     assert "### 4. Shelf capacity" in prompt and "### 5." not in prompt and "UNSOLVABLE" in prompt
+
+
+# ---------------------------------------------------------------- experiment helpers
+
+def test_minimal_feedback_names_nothing():
+    result = {"conforms": False, "raw_report": "",
+              "violations": [{"source": "shacl", "rule": "Rule 4", "focus": "S1", "message": "S1 is full", "values": []}]}
+    text = verbalize(result, "minimal")
+    assert "not valid" in text and "Rule" not in text and "S1" not in text
+
+
+def test_fake_alarm_contradicts_the_problem():
+    problem = {"books": {b: {"topic": "Biology"} for b in ("B1", "B2", "B3")},
+               "shelves": {"S1": {"capacity": 3}, "S2": {"capacity": 1}}}
+    alarm = fake_alarm({"B1": "S1", "B2": "S1", "B3": "S2"}, problem)
+    assert alarm["shelf"] == "S1" and alarm["books"] == 2
+    assert alarm["claimed_capacity"] == 1 < alarm["true_capacity"] == 3
+    assert "[Rule 4]" in alarm["text"] and "its capacity is 1" in alarm["text"]
 
 
 # ---------------------------------------------------------------- evaluation statistics

@@ -15,6 +15,7 @@ Run from the repository root:
 import argparse
 import os
 import sys
+import time
 import tomllib
 from collections import Counter
 from datetime import datetime
@@ -29,6 +30,7 @@ from openai import OpenAI  # noqa: E402
 
 from loop_pipeline.answer_generation import is_solvable, problem_from_text, run_loop  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
+from loop_pipeline.verbalizer import MODES  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "batch_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
@@ -61,19 +63,20 @@ def load_batch_config(path):
         raise ValueError(f"{path}: max_rounds > 1 needs check = true")
     if not isinstance(run["precheck"], bool):
         raise ValueError(f"{path}: precheck must be true or false")
-    if cfg["feedback"]["mode"] not in ("raw", "detailed"):
-        raise ValueError(f"{path}: feedback mode must be 'raw' or 'detailed'")
+    if cfg["feedback"]["mode"] not in MODES:
+        raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     return cfg
 
 
 def select_instances(cfg):
-    """Instances of the config, filtered by difficulties / case_ids, at most `limit` per file."""
+    """Instances of the config, filtered by difficulties / case_ids (/ solvable_only), at most `limit` per file."""
     run = cfg["run"]
     selected = []
     for file in cfg["input"]["instances_files"]:
         rows = [r for r in load_csv(file)
                 if (not run["difficulties"] or r["difficulty"] in run["difficulties"])
-                and (not run["case_ids"] or r["case_id"] in run["case_ids"])]
+                and (not run["case_ids"] or r["case_id"] in run["case_ids"])
+                and (not run.get("solvable_only") or r["solvable"])]
         for row in rows:
             row["source_file"] = file.name
         selected += rows[:run["limit"]] if run["limit"] else rows
@@ -121,12 +124,30 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
     summaries = []
     for n, instance in enumerate(instances, 1):
         case_id, difficulty = instance["case_id"], instance["difficulty"]
+        if run.get("deadline") and time.time() > run["deadline"]:
+            print("\nTime limit of this experiment reached: the remaining instances are not run.")
+            summaries += [{"case_id": i["case_id"], "difficulty": i["difficulty"], "outcome": "not_run"}
+                          for i in instances[n - 1:]]
+            break
         print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
               f"{'solvable' if instance['solvable'] else 'unsolvable'})")
         problem_text, problem, rules = prepare(instance, cfg)
         if cfg["output"]["problem_dir"]:
             cfg["output"]["problem_dir"].mkdir(parents=True, exist_ok=True)
             (cfg["output"]["problem_dir"] / f"{case_id}.txt").write_text(problem_text, encoding="utf-8")
+
+        # optional experiment settings (set by run_models.py), see the run_models.py docstring
+        if run.get("time_budgets") is not None:
+            if case_id not in run["time_budgets"]:
+                print(f"No time budget for {case_id}: skipped")
+                continue
+            run["time_budget_s"] = run["time_budgets"][case_id]
+        if run.get("round1_dir"):
+            saved = run["round1_dir"] / f"{case_id}_{model}_round1.txt"
+            if not saved.is_file():
+                print(f"No saved round-1 answer {saved.name}: skipped")
+                continue
+            run["answer_file"] = saved
 
         if run["precheck"] and not is_solvable(problem):
             print("unsolvable (pre-check): the problem is not sent to the LLM")
@@ -148,8 +169,13 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
             "max_rounds": run["max_rounds"],
             **(extra_info or {}),
         }
-        summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
-                           file_prefix=f"{case_id}_", client=client)
+        try:
+            summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
+                               file_prefix=f"{case_id}_", client=client)
+        except Exception as e:   # e.g. a timeout of the LLM server: log it and go on with the next instance
+            print(f"\nError in {case_id}: {type(e).__name__}: {e}")
+            summaries.append({"case_id": case_id, "difficulty": difficulty, "outcome": "error"})
+            continue
         summaries.append({"case_id": case_id, "difficulty": difficulty,
                           "outcome": summary["outcome"], "rounds": summary["rounds"]})
 
