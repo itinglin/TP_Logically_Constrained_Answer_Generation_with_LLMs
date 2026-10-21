@@ -41,7 +41,9 @@ Include every book and every shelf of the problem with exactly the IDs and value
 Do not add properties that the problem does not give.
 Assign every book to a shelf with :storedOn.
 Do not explain your answer; return only Turtle RDF.
-If there is no valid solution (Rule 8), start your reply with the word UNSOLVABLE instead and give the reason why."""
+If there is no valid solution (Rule 8), start your reply with the word UNSOLVABLE instead and give the reason why. If your answer is UNSOLVABLE, put the word "UNSOLVABLE" first.
+Do not repeat the ontology; return only the books, shelves, topics and series.
+"""
 
 
 # ---------------------------------------------------------------- config
