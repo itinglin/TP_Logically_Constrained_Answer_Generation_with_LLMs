@@ -6,14 +6,27 @@ for every instance of the CSV files in the config, the instance is converted to 
 generate -> check -> feedback loop. Every round is logged with case_id, difficulty and the
 solver's ground truth (expected_solvable); the final round also has the outcome.
 
+Every command-line run is one experiment with its own folder (as in run_models.py), so runs never mix:
+
+    loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
+        experiment.json   settings of this experiment (models, case_ids, max_rounds, ...)
+        stats.jsonl       one JSON line per round (all models)
+        answers/          {case_id}_{model}_round{n}.txt
+        problems/         {case_id}.txt, the problem text sent to the models
+        summary.md        result tables, written at the end (see summarize.py)
+
+The [output] paths of the config are only used when main() is called without experiment_dir.
+
 Run from the repository root:
     python loop_pipeline/run_batch.py                                    # configs/batch_loop.toml, MAKI
-    python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --limit 2
-    python loop_pipeline/run_batch.py --difficulty Easy --limit 1
+    python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --tag my_test --limit 2
+    python loop_pipeline/run_batch.py --difficulty Easy --limit 1 --note "quick check"
 """
 
 import argparse
+import json
 import os
+import re
 import sys
 import tomllib
 from collections import Counter
@@ -29,23 +42,26 @@ from openai import OpenAI  # noqa: E402
 
 from loop_pipeline.answer_generation import is_solvable, problem_from_text, run_loop  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
+from loop_pipeline.summarize import write_summary  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "batch_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
+RESULTS_DIR = BASE_DIR / "results"
 
 
 def load_batch_config(path):
     """Read a batch config. Paths in it are relative to loop_pipeline/."""
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
-    inp, run, out = cfg["input"], cfg["run"], cfg["output"]
+    # [output] is optional: command-line runs write to results/{date_time}_{tag}/ instead
+    inp, run, out = cfg["input"], cfg["run"], cfg.setdefault("output", {})
 
     inp["instances_files"] = [BASE_DIR / p for p in inp["instances_files"]]
     inp["rules_files"] = {d: BASE_DIR / p for d, p in inp["rules_files"].items()}
     for key in ("ontology_file", "shacl_file"):
         inp[key] = BASE_DIR / inp[key]
-    out["dir"] = BASE_DIR / out["dir"]
-    out["log_file"] = BASE_DIR / out["log_file"]
+    out["dir"] = BASE_DIR / out.get("dir", "runs/batch")
+    out["log_file"] = BASE_DIR / out.get("log_file", "stats.jsonl")
     out["problem_dir"] = BASE_DIR / out["problem_dir"] if out.get("problem_dir") else None
     run["answer_file"] = None   # a batch always starts with an LLM answer
 
@@ -63,7 +79,15 @@ def load_batch_config(path):
         raise ValueError(f"{path}: precheck must be true or false")
     if cfg["feedback"]["mode"] not in ("raw", "detailed"):
         raise ValueError(f"{path}: feedback mode must be 'raw' or 'detailed'")
+    models = cfg["llm"]["model"]
+    if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
+        raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')
     return cfg
+
+
+def model_list(llm):
+    """[llm] model as a list: "qwen3.5-122b" -> ["qwen3.5-122b"]; a list stays a list."""
+    return [llm["model"]] if isinstance(llm["model"], str) else list(llm["model"])
 
 
 def select_instances(cfg):
@@ -95,63 +119,79 @@ def prepare(instance, cfg):
     return problem_text, problem, rules
 
 
-def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None):
-    """Run all selected instances. extra_info: fields added to every log line (e.g. experiment_id)."""
+def load_selection(config_path, limit=None, difficulty=None):
+    """Batch config with the command-line filters applied, and the instances it selects."""
     cfg = load_batch_config(config_path)
-    run, llm = cfg["run"], cfg["llm"]
     if limit is not None:
-        run["limit"] = limit
+        cfg["run"]["limit"] = limit
     if difficulty:
-        run["difficulties"] = [difficulty]
+        cfg["run"]["difficulties"] = [difficulty]
+    return cfg, select_instances(cfg)
 
-    instances = select_instances(cfg)
+
+def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None):
+    """Run all selected instances.
+
+    extra_info      fields added to every log line (e.g. experiment_id)
+    experiment_dir  write answers, problems and stats.jsonl into this folder instead of the [output] paths
+    """
+    cfg, instances = load_selection(config_path, limit, difficulty)
+    run, llm = cfg["run"], cfg["llm"]
+    if experiment_dir:
+        cfg["output"].update(dir=experiment_dir / "answers", problem_dir=experiment_dir / "problems",
+                             log_file=experiment_dir / "stats.jsonl")
+
     if not instances:
         print("No instances selected.")
         return []
 
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY.")
-    client, model = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), llm["model"]
+    client, models = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), model_list(llm)
 
     ontology = cfg["input"]["ontology_file"].read_text(encoding="utf-8")
     run_id = f"{datetime.now().isoformat(timespec='seconds')}_{Path(config_path).stem}"
-    print(f"Config: {Path(config_path).name}  model: {model}  instances: {len(instances)}  "
+    print(f"Config: {Path(config_path).name}  models: {', '.join(models)}  instances: {len(instances)}  "
           f"max rounds: {run['max_rounds']}  feedback: {cfg['feedback']['mode']}")
 
     summaries = []
-    for n, instance in enumerate(instances, 1):
-        case_id, difficulty = instance["case_id"], instance["difficulty"]
-        print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
-              f"{'solvable' if instance['solvable'] else 'unsolvable'})")
-        problem_text, problem, rules = prepare(instance, cfg)
-        if cfg["output"]["problem_dir"]:
-            cfg["output"]["problem_dir"].mkdir(parents=True, exist_ok=True)
-            (cfg["output"]["problem_dir"] / f"{case_id}.txt").write_text(problem_text, encoding="utf-8")
+    for model in models:
+        llm["model"] = model   # run_loop reads the model from the config
+        print(f"\n\n==================================== MODEL: {model}")
+        for n, instance in enumerate(instances, 1):
+            case_id, difficulty = instance["case_id"], instance["difficulty"]
+            print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
+                  f"{'solvable' if instance['solvable'] else 'unsolvable'}) - {model}")
+            problem_text, problem, rules = prepare(instance, cfg)
+            if cfg["output"]["problem_dir"]:
+                cfg["output"]["problem_dir"].mkdir(parents=True, exist_ok=True)
+                (cfg["output"]["problem_dir"] / f"{case_id}.txt").write_text(problem_text, encoding="utf-8")
 
-        if run["precheck"] and not is_solvable(problem):
-            print("unsolvable (pre-check): the problem is not sent to the LLM")
-            summaries.append({"case_id": case_id, "difficulty": difficulty, "outcome": "precheck_skipped"})
-            continue
+            if run["precheck"] and not is_solvable(problem):
+                print("unsolvable (pre-check): the problem is not sent to the LLM")
+                summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
+                                  "outcome": "precheck_skipped"})
+                continue
 
-        run_info = {
-            "run_id": run_id,
-            "config": Path(config_path).name,
-            "model": model,
-            "temperature": llm["temperature"],
-            "problem_file": instance["source_file"],
-            "rules_file": cfg["input"]["rules_files"][difficulty].name,
-            "case_id": case_id,
-            "difficulty": difficulty,
-            "expected_solvable": instance["solvable"],
-            "precheck": run["precheck"],
-            "feedback_mode": cfg["feedback"]["mode"],
-            "max_rounds": run["max_rounds"],
-            **(extra_info or {}),
-        }
-        summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
-                           file_prefix=f"{case_id}_", client=client)
-        summaries.append({"case_id": case_id, "difficulty": difficulty,
-                          "outcome": summary["outcome"], "rounds": summary["rounds"]})
+            run_info = {
+                "run_id": run_id,
+                "config": Path(config_path).name,
+                "model": model,
+                "temperature": llm["temperature"],
+                "problem_file": instance["source_file"],
+                "rules_file": cfg["input"]["rules_files"][difficulty].name,
+                "case_id": case_id,
+                "difficulty": difficulty,
+                "expected_solvable": instance["solvable"],
+                "precheck": run["precheck"],
+                "feedback_mode": cfg["feedback"]["mode"],
+                "max_rounds": run["max_rounds"],
+                **(extra_info or {}),
+            }
+            summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
+                               file_prefix=f"{case_id}_", client=client)
+            summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
+                              "outcome": summary["outcome"], "rounds": summary["rounds"]})
 
     print_summary(summaries)
     print(f"\nStatistics appended to {cfg['output']['log_file']}")
@@ -159,13 +199,66 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
 
 
 def print_summary(summaries):
-    print("\n================ Summary (outcome per difficulty)")
-    counts = Counter((s["difficulty"], s["outcome"]) for s in summaries)
+    print("\n================ Summary (outcome per model and difficulty)")
+    counts = Counter((s["model"], s["difficulty"], s["outcome"]) for s in summaries)
     outcomes = sorted({s["outcome"] for s in summaries}, key=str)
-    print(f"{'difficulty':10} " + " ".join(f"{o:>18}" for o in outcomes))
-    for difficulty in DIFFICULTIES:
-        if any(s["difficulty"] == difficulty for s in summaries):
-            print(f"{difficulty:10} " + " ".join(f"{counts[(difficulty, o)]:>18}" for o in outcomes))
+    models = list(dict.fromkeys(s["model"] for s in summaries))
+    width = max(len(m) for m in models) + 2
+    print(f"{'model':{width}}{'difficulty':10} " + " ".join(f"{o:>18}" for o in outcomes))
+    for model in models:
+        for difficulty in DIFFICULTIES:
+            if any(s["model"] == model and s["difficulty"] == difficulty for s in summaries):
+                print(f"{model:{width}}{difficulty:10} "
+                      + " ".join(f"{counts[(model, difficulty, o)]:>18}" for o in outcomes))
+
+
+def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None):
+    """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md."""
+    cfg, instances = load_selection(config_path, limit, difficulty)
+    if not instances:   # checked before the folder is created, so no empty experiment is left behind
+        print("No instances selected.")
+        return None
+    if "MAKI_API_KEY" not in os.environ:
+        raise SystemExit("Set the environment variable MAKI_API_KEY.")
+
+    started = datetime.now()
+    experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
+    experiment_dir = RESULTS_DIR / experiment_id
+    experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
+
+    run = cfg["run"]
+    experiment = {
+        "experiment_id": experiment_id,
+        "note": note,
+        "started": started.isoformat(timespec="seconds"),
+        "finished": None,
+        "config": Path(config_path).name,
+        "models": model_list(cfg["llm"]),
+        "case_ids": sorted({i["case_id"] for i in instances}),
+        "difficulties": run["difficulties"],
+        "limit_per_file": run["limit"],
+        "max_rounds": run["max_rounds"],
+        "precheck": run["precheck"],
+        "temperature": cfg["llm"]["temperature"],
+        "feedback_mode": cfg["feedback"]["mode"],
+        "errors": {},
+    }
+    experiment_file = experiment_dir / "experiment.json"
+    experiment_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    try:
+        main(config_path, limit=limit, difficulty=difficulty,
+             extra_info={"experiment_id": experiment_id}, experiment_dir=experiment_dir)
+    except Exception as e:   # keep what was logged so far; the summary is still written below
+        experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        experiment["finished"] = datetime.now().isoformat(timespec="seconds")
+        experiment_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+        summary = write_summary(experiment_dir)
+        print("\n\n" + summary)
+        print(f"Experiment folder: {experiment_dir}")
+    return experiment_dir
 
 
 if __name__ == "__main__":
@@ -173,5 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("config", nargs="?", default=DEFAULT_CONFIG)
     parser.add_argument("--limit", type=int, default=None, help="at most N instances per CSV file")
     parser.add_argument("--difficulty", choices=DIFFICULTIES, default=None, help="only this difficulty")
+    parser.add_argument("--tag", default="batch", help="short name of the experiment, used in the folder name")
+    parser.add_argument("--note", default="", help="free text stored in experiment.json (what you are testing)")
     args = parser.parse_args()
-    main(args.config, limit=args.limit, difficulty=args.difficulty)
+    run_experiment(args.config, tag=args.tag, note=args.note, limit=args.limit, difficulty=args.difficulty)
