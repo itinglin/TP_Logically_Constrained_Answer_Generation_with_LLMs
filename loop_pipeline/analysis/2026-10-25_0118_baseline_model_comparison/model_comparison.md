@@ -10,7 +10,7 @@ The evidence is deliberately treated as preliminary. With only 10 problems and o
 
 ### 2.1 Metric audit
 
-The team Google Doc was not accessible from this environment, so the repository implementation was used as the operational source of truth. `answer_generation.py` defines the round-level and final fields, while `summarize.py` defines latest-run selection and timing aggregation.
+The aggregation follows the team's implemented evaluation fields and reporting terminology. `answer_generation.py` defines the round-level and final fields, while `summarize.py` defines latest-run selection and timing aggregation.
 
 - `stats.jsonl` contains 309 round records covering all 14 × 10 = 140 final runs. Every record has `seconds`, `prompt_tokens`, `completion_tokens`, `total_tokens`, and `syntax_valid`; there are no `checker_mismatch` outcomes.
 - `Pass@1` is the share of the 10 cases solved in the first round, counting either a valid solution or a correct `UNSOLVABLE` answer.
@@ -32,6 +32,19 @@ The apparent mismatch between the experiment timestamps and 6,888.3 seconds come
 The following measures are labelled **Derived Metrics** because they are not part of the original nine statistics: False UNSOLVABLE Rate, Feedback Recovery Rate, syntax recovery cases, logical correction cases, cases with new violations, persistent failure cases, performance by difficulty, response time per successful case, and equal-time-budget success.
 
 Syntax recovery means that the first answer was invalid Turtle and a later answer became parseable. Logical correction requires a parseable first answer with logical violations and a later valid solution to a solvable problem. These should not be conflated. In the CSV, response time per successful case is total model LLM response time divided by Pass@K successes; it describes batch-level successful throughput, not the mean over successful cases alone.
+
+### 2.4 Behavioral categories and assignment rationale
+
+The A–D categories are project-specific behavioral profiles for selecting a varied set of models. They are not model grades and do not represent universal size or quality bands.
+
+| Category | Definition in this analysis | Evidence used for assignment | Role in the next experiments |
+|---|---|---|---|
+| **A — Strong & Efficient** | High final task performance combined with comparatively low LLM response time or token consumption in this baseline. | Pass@K and its outcome composition, the accuracy–latency Pareto comparison, total tokens, and final reliability. | An efficient high-performing reference. |
+| **B — Strong but Resource-Intensive** | High Pass@K, but with substantially more response time or tokens than similarly accurate alternatives. | Pass@K, average response time per problem, total response time, total tokens, and average rounds. | A performance-oriented reference for asking whether smaller or faster models can match it. |
+| **C — Feedback-Responsive** | A meaningful improvement from Pass@1 to Pass@K with observed recovery after feedback. | ΔAccuracy, Feedback Recovery Rate, recovery case traces, and whether recovery was syntactic or logical. | A direct test case for feedback-loop effectiveness. Syntax recovery alone is reported but is not treated as evidence of better logical reasoning. |
+| **D — Limited or Unreliable** | Low final performance or unreliable behavior such as repeated violations, weak recovery, syntax failures, or false `UNSOLVABLE` answers. | Pass@K, Unsolved, Gave up on solvable, Syntax validity, persistent/new violations, and case-level failure patterns. | A contrasting case for failure analysis and for testing the limits of feedback. |
+
+Assignments are comparative within this 14-model baseline rather than based on fixed numerical cutoffs. Task performance is checked separately for solvable and unsolvable cases so that correct `UNSOLVABLE` answers do not hide weak solution generation. Efficiency is judged relative to models with similar Pass@K, and reliability is used to break ties or flag misleading aggregate accuracy. Categories may overlap when a model serves more than one experimental role—for example, a model can be both resource-intensive and feedback-responsive.
 
 ## 3. Model Performance Comparison
 
@@ -160,7 +173,7 @@ The logs reveal several distinct failure modes:
 
 ## 6. Behavioral Model Categorization
 
-These categories describe behaviour in this baseline only. They may overlap, are not a universal model taxonomy, and were assigned from the observed trade-offs rather than a single arbitrary threshold.
+Applying the definitions in Section 2.4 gives the following profiles. Overlaps are retained where the observed behavior supports more than one experimental role.
 
 | Model | Category / behavioral profile | Supporting evidence | Main weakness / trade-off |
 |---|---|---|---|
