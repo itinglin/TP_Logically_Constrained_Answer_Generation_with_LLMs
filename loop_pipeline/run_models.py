@@ -19,10 +19,10 @@ Run from the repository root (TP_tiered_pipeline), with MAKI_API_KEY set:
 """
 
 import argparse
-import json
 import os
 import re
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -64,7 +64,7 @@ def main():
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY first.")
 
-    started = datetime.now()
+    started, start = datetime.now(), time.perf_counter()
     tag = re.sub(r"[^A-Za-z0-9_-]+", "_", args.tag)
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{tag}"
     exp_dir = RESULTS_DIR / experiment_id
@@ -76,8 +76,10 @@ def main():
         "note": args.note,
         "started": started.isoformat(timespec="seconds"),
         "finished": None,
+        "seconds": None,          # wall-clock time of the whole experiment (all models)
         "config": Path(args.config).name,
         "models": args.models,
+        "model_times": {},        # per model: started, finished, seconds (total), llm_seconds
         "case_ids": args.case_ids,
         "limit_per_difficulty": args.limit,
         "max_rounds": args.max_rounds,
@@ -87,7 +89,11 @@ def main():
         "errors": {},
     }
     exp_file = exp_dir / "experiment.json"
-    exp_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+    run_batch.write_experiment(exp_file, experiment)
+
+    def model_done(model, timing):   # saved after every model, so an interrupted run keeps the finished ones
+        experiment["model_times"][model] = timing
+        run_batch.write_experiment(exp_file, experiment)
 
     def load(path, model):
         cfg = _load(path)
@@ -104,13 +110,16 @@ def main():
         run_batch.load_batch_config = lambda path, model=model: load(path, model)   # main() reads the config through this
         print(f"\n\n==================================== MODEL: {model}")
         try:
-            run_batch.main(args.config, limit=args.limit, extra_info={"experiment_id": experiment_id})
+            run_batch.main(args.config, limit=args.limit, extra_info={"experiment_id": experiment_id},
+                           on_model_done=model_done)
         except Exception as e:   # one failing model (wrong name, timeout, ...) does not stop the others
             traceback.print_exc()
             experiment["errors"][model] = f"{type(e).__name__}: {e}"
+            run_batch.write_experiment(exp_file, experiment)
 
     experiment["finished"] = datetime.now().isoformat(timespec="seconds")
-    exp_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+    experiment["seconds"] = round(time.perf_counter() - start, 1)
+    run_batch.write_experiment(exp_file, experiment)
     summary = write_summary(exp_dir)
     print("\n\n" + summary)
     print(f"Experiment folder: {exp_dir}")

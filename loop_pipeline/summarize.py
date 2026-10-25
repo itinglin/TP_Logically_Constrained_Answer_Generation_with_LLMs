@@ -3,7 +3,7 @@
 Reads stats.jsonl (+ experiment.json if present) and writes four tables:
   1. outcome per model and case (with the number of rounds used)
   2. per model: solved / solvable, unsolved, correct UNSOLVABLE / unsolvable, syntactically valid rounds,
-     tokens and response time (total and per round)
+     tokens, total pipeline time (model_times in experiment.json) and LLM response time (total and per round)
   3. number of violations per round with fixed/new counts, e.g. 33 -> 12 (-25/+4) -> 8 (-6/+2),
      and the most frequent rules
   4. every round: syntax, violations, which violations were fixed / new, tokens, response time
@@ -70,7 +70,7 @@ def summarize(exp_dir):
     out = [f"# Experiment {experiment.get('experiment_id', exp_dir.name)}", ""]
 
     if experiment:
-        keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
+        keys = ["note", "started", "finished", "seconds", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
         out += [f"- **{k}**: {experiment[k]}" for k in keys if experiment.get(k) not in (None, "", [])]
         for model, error in experiment.get("errors", {}).items():
             out.append(f"- **error** {model}: {error}")
@@ -95,7 +95,8 @@ def summarize(exp_dir):
         rows.append(row)
     out += ["## 1. Outcome per case (rN = rounds used)", "", table(header, rows), ""]
 
-    # 2. per model
+    # 2. per model; total s = wall-clock time of the whole pipeline (experiment.json), LLM s = response time only
+    model_times = experiment.get("model_times", {})
     rows = []
     for m in models:
         mine = [(c, rs) for (mm, c), rs in runs.items() if mm == m]
@@ -113,10 +114,11 @@ def summarize(exp_dir):
                      sum(rs[-1]["outcome"] == "unsolvable_wrong" for rs in sol),
                      f"{sum(syntax)}/{len(syntax)}" if syntax else "-",
                      tokens, fmt(mean([r.get("total_tokens") for r in all_rounds]), 0),
+                     fmt(model_times.get(m, {}).get("seconds"), 0),
                      round(seconds), fmt(mean([r["seconds"] for r in all_rounds]))])
     header = ["model", "solved", "unsolved", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
               "gave up on solvable", "syntax valid rounds", "completion tokens", "avg tokens/round",
-              "seconds", "avg response s/round"]
+              "total s", "LLM s", "avg response s/round"]
     out += ["## 2. Per model", "", table(header, rows), ""]
 
     # 3. violations per round and most frequent rules

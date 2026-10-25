@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sys
+import time
 import tomllib
 from collections import Counter
 from datetime import datetime
@@ -129,11 +130,14 @@ def load_selection(config_path, limit=None, difficulty=None):
     return cfg, select_instances(cfg)
 
 
-def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None):
+def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None,
+         on_model_done=None):
     """Run all selected instances.
 
     extra_info      fields added to every log line (e.g. experiment_id)
     experiment_dir  write answers, problems and stats.jsonl into this folder instead of the [output] paths
+    on_model_done   called as on_model_done(model, timing) after each model (also after an error), with
+                    timing = {"started", "finished", "seconds", "llm_seconds"}
     """
     cfg, instances = load_selection(config_path, limit, difficulty)
     run, llm = cfg["run"], cfg["llm"]
@@ -155,9 +159,9 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
           f"max rounds: {run['max_rounds']}  feedback: {cfg['feedback']['mode']}")
 
     summaries = []
-    for model in models:
-        llm["model"] = model   # run_loop reads the model from the config
-        print(f"\n\n==================================== MODEL: {model}")
+
+    def run_model(model, timing):
+        """All instances with one model; adds the LLM time of every run to timing["llm_seconds"]."""
         for n, instance in enumerate(instances, 1):
             case_id, difficulty = instance["case_id"], instance["difficulty"]
             print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
@@ -190,8 +194,27 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
             }
             summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
                                file_prefix=f"{case_id}_", client=client)
+            timing["llm_seconds"] += summary["llm_seconds"]
             summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
                               "outcome": summary["outcome"], "rounds": summary["rounds"]})
+
+    for model in models:
+        llm["model"] = model   # run_loop reads the model from the config
+        print(f"\n\n==================================== MODEL: {model}")
+        # seconds: wall-clock time of the whole pipeline for this model (LLM calls, checks, files);
+        # llm_seconds: only the LLM response time (sum of the per-round "seconds" in stats.jsonl)
+        timing = {"started": datetime.now().isoformat(timespec="seconds"), "finished": None,
+                  "seconds": None, "llm_seconds": 0.0}
+        start = time.perf_counter()
+        try:
+            run_model(model, timing)
+        finally:   # also records the time of a model that stopped with an error
+            timing.update(finished=datetime.now().isoformat(timespec="seconds"),
+                          seconds=round(time.perf_counter() - start, 1),
+                          llm_seconds=round(timing["llm_seconds"], 1))
+            print(f"\nModel {model}: {timing['seconds']} s in total, {timing['llm_seconds']} s LLM response time")
+            if on_model_done:
+                on_model_done(model, timing)
 
     print_summary(summaries)
     print(f"\nStatistics appended to {cfg['output']['log_file']}")
@@ -212,6 +235,10 @@ def print_summary(summaries):
                       + " ".join(f"{counts[(model, difficulty, o)]:>18}" for o in outcomes))
 
 
+def write_experiment(path, experiment):
+    Path(path).write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None):
     """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md."""
     cfg, instances = load_selection(config_path, limit, difficulty)
@@ -221,7 +248,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY.")
 
-    started = datetime.now()
+    started, start = datetime.now(), time.perf_counter()
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
     experiment_dir = RESULTS_DIR / experiment_id
     experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
@@ -232,8 +259,10 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "note": note,
         "started": started.isoformat(timespec="seconds"),
         "finished": None,
+        "seconds": None,          # wall-clock time of the whole experiment (all models)
         "config": Path(config_path).name,
         "models": model_list(cfg["llm"]),
+        "model_times": {},        # per model: started, finished, seconds (total), llm_seconds
         "case_ids": sorted({i["case_id"] for i in instances}),
         "difficulties": run["difficulties"],
         "limit_per_file": run["limit"],
@@ -244,17 +273,22 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "errors": {},
     }
     experiment_file = experiment_dir / "experiment.json"
-    experiment_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_experiment(experiment_file, experiment)
+
+    def model_done(model, timing):   # saved after every model, so an interrupted run keeps the finished ones
+        experiment["model_times"][model] = timing
+        write_experiment(experiment_file, experiment)
 
     try:
-        main(config_path, limit=limit, difficulty=difficulty,
-             extra_info={"experiment_id": experiment_id}, experiment_dir=experiment_dir)
+        main(config_path, limit=limit, difficulty=difficulty, extra_info={"experiment_id": experiment_id},
+             experiment_dir=experiment_dir, on_model_done=model_done)
     except Exception as e:   # keep what was logged so far; the summary is still written below
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
     finally:
         experiment["finished"] = datetime.now().isoformat(timespec="seconds")
-        experiment_file.write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
+        experiment["seconds"] = round(time.perf_counter() - start, 1)
+        write_experiment(experiment_file, experiment)
         summary = write_summary(experiment_dir)
         print("\n\n" + summary)
         print(f"Experiment folder: {experiment_dir}")

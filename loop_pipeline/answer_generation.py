@@ -287,7 +287,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     run_info     fields written to every log line (run_id, model, case_id, difficulty, expected_solvable, ...)
     file_prefix  prefix of the answer files, e.g. "easy_001_" in a batch run
     client       OpenAI-compatible client; None = create the MAKI client on the first LLM call
-    Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n}.
+    Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n,
+             "llm_seconds": LLM response time of all rounds}.
     """
     run, llm = cfg["run"], cfg["llm"]
     model, max_rounds = llm["model"], run["max_rounds"]
@@ -304,6 +305,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     ]
     previous_keys = None
     result = None
+    llm_seconds = 0.0
 
     for round_no in range(1, max_rounds + 1):
         llm_stats = dict.fromkeys(LLM_FIELDS)
@@ -333,6 +335,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
                 seconds=round(time.perf_counter() - start, 2),   # LLM response time
                 finish_reason=response.choices[0].finish_reason,
             )
+            llm_seconds += llm_stats["seconds"]
 
             # one file per round; {prefix}{model}_raw.txt always holds the latest answer (default input of loop_checker.py)
             output_file = output_dir / f"{file_prefix}{model}_round{round_no}.txt"
@@ -379,7 +382,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         print(f"\nNo valid solution after {round_no} round(s).")
     if run_outcome:
         print(f"Outcome: {run_outcome} (expected solvable: {expected_solvable})")
-    return {"result": result, "output": output, "outcome": run_outcome, "rounds": round_no}
+    return {"result": result, "output": output, "outcome": run_outcome, "rounds": round_no,
+            "llm_seconds": round(llm_seconds, 2)}
 
 
 def main(config_path=DEFAULT_CONFIG, client=None):
