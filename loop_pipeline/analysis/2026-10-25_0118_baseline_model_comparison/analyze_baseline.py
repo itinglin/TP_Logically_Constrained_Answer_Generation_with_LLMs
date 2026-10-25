@@ -461,36 +461,7 @@ def model_evidence(metric: dict) -> tuple[str, str]:
     return strength, weakness
 
 
-def time_budget_table(metrics: list[dict], runs: dict[tuple[str, str], list[dict]]) -> list[list[object]]:
-    """Observed successes achieved within representative per-problem LLM budgets."""
-    by_model = {metric["model"]: metric for metric in metrics}
-    selected = [
-        "qwen3.8-27b-thinking", "qwen3.6-36b-thinking",
-        "gemma4-26b-thinking", "qwen3.5-122b-thinking",
-    ]
-    budgets = [15.0, 45.0, 85.0, 136.0]
-    rows = []
-    for model in selected:
-        attained = []
-        for budget in budgets:
-            count = 0
-            for (run_model, _case), run in runs.items():
-                if run_model != model:
-                    continue
-                cumulative = 0.0
-                success_in_budget = False
-                for row in run:
-                    cumulative += llm_seconds(row)
-                    if row.get("final") and is_success(row) and cumulative <= budget:
-                        success_in_budget = True
-                count += int(success_in_budget)
-            attained.append(f"{count}/10")
-        metric = by_model[model]
-        rows.append([model, metric["size_label"], *attained, f'{metric["response_seconds_problem"]:.1f}'])
-    return rows
-
-
-def write_report(experiment: dict, metrics: list[dict], runs: dict, output_file: Path) -> None:
+def write_report(experiment: dict, metrics: list[dict], output_file: Path) -> None:
     frontier = pareto_frontier(metrics)
     by_model = {metric["model"]: metric for metric in metrics}
     main_rows = []
@@ -578,7 +549,7 @@ The apparent mismatch between the experiment timestamps and 6,888.3 seconds come
 
 ### 2.3 Derived Metrics
 
-The following measures are labelled **Derived Metrics** because they are not part of the original nine statistics: False UNSOLVABLE Rate, Feedback Recovery Rate, syntax recovery cases, logical correction cases, cases with new violations, persistent failure cases, performance by difficulty, response time per successful case, and equal-time-budget success.
+The following measures are labelled **Derived Metrics** because they are not part of the original nine statistics: False UNSOLVABLE Rate, Feedback Recovery Rate, syntax recovery cases, logical correction cases, cases with new violations, persistent failure cases, performance by difficulty, and response time per successful case.
 
 Syntax recovery means that the first answer was invalid Turtle and a later answer became parseable. Logical correction requires a parseable first answer with logical violations and a later valid solution to a solvable problem. These should not be conflated. In the CSV, response time per successful case is total model LLM response time divided by Pass@K successes; it describes batch-level successful throughput, not the mean over successful cases alone.
 
@@ -609,7 +580,9 @@ Four findings stand out:
 - `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
 - Pass@K alone can be misleading when most successes come from the three unsolvable cases. `gemma4-12b` solved none of the seven solvable problems, while `minicpm5-2b` solved only one; both gave six false `UNSOLVABLE` answers.
 
-### Performance by difficulty (successes / cases)
+### Pass@K by difficulty (K=5; successes / cases)
+
+This table uses each case's final outcome after **up to five rounds**, not the output of a fixed fifth round. A success is either a valid solution to a solvable problem or a correct `UNSOLVABLE` identification.
 
 {markdown_table(["Model", "Easy", "Medium", "Hard"], difficulty_rows)}
 
@@ -671,26 +644,13 @@ The following eight variants form a balanced shortlist. Together they cover stro
 
 The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient same-family alternative and would be the strongest ninth model if the next experiment can afford that ablation.
 
-## 8. Smaller vs Larger Model Comparison
+### Size as a stratification variable
 
-### 8.1 Equal-round comparison
+Model size is used here to diversify the shortlist, not to explain baseline performance. The selected set deliberately spans size labels from 2B to 122B while retaining different accuracy, latency, feedback-recovery, and failure profiles. This gives the next experiments a practical basis for testing whether smaller-labelled variants can benefit from iterative feedback under equal-round or equal-time conditions.
 
-With the same K=5 limit, the 27B-labelled `qwen3.8-27b-thinking` reached 10/10. It matched the 36B-labelled `qwen3.6-36b-thinking` and 26B-labelled `gemma4-26b-thinking`, exceeded the 122B-labelled `qwen3.5-122b-thinking` at 9/10, and used less LLM time and fewer tokens than all three. This is preliminary evidence that a smaller model can match larger alternatives when iterative logical feedback is available.
+The baseline itself does not isolate a size effect: model family, version, training, serving implementation, and size all vary together. In addition, the reported sizes come from service aliases rather than a verified deployment manifest. The shortlist therefore supports a future size-stratified research question; it does not establish that smaller models match or outperform larger ones.
 
-The pattern is not universal. `minicpm5-2b` reached 4/10, `ministral-3-14b` reached 2/10, and `gemma4-12b` reached 3/10. Model version, architecture, training, and serving implementation all vary at the same time, so parameter count alone cannot be treated as the cause of the observed differences.
-
-### 8.2 Equal-time-budget comparison (Derived Metric)
-
-The table below uses only observed cumulative `seconds` for each case. A case counts as successful if its successful final round was reached within the budget; no performance is extrapolated beyond observed rounds. The 15/45/85/136-second budgets are interpretable reference points spanning the representative models' observed average per-problem times, not proposed universal thresholds.
-
-{markdown_table(
-        ["Model", "Size", "≤15s", "≤45s", "≤85s", "≤136s", "Observed avg s/problem"],
-        time_budget_table(metrics, runs),
-    )}
-
-Under this view, `qwen3.8-27b-thinking` had already completed most or all of its successful cases at lower time budgets. The larger comparison variants did not show a consistent final-accuracy benefit in exchange for their additional time. Since each model has only one observed trajectory per problem, this remains descriptive evidence rather than a claim of statistical significance or causal effect from model size.
-
-## 9. Limitations and Next Steps
+## 8. Limitations and Next Steps
 
 - The experiment has only 10 problems and one sample per model–problem pair. A single case shifts an accuracy rate by 10 percentage points, and no variance or confidence interval can be estimated.
 - The service aliases do not record the exact checkpoint, quantisation, hardware, concurrency, or server load. Size comes from the alias; parameter counts for `maki-chat` and `qwen3.8-flash-next` are not recorded. These latency figures are not a controlled architecture benchmark.
@@ -714,13 +674,13 @@ def main() -> None:
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    experiment, metrics, runs = build_analysis(args.experiment)
+    experiment, metrics, _runs = build_analysis(args.experiment)
     write_csv(metrics, args.output_dir / "model_comparison.csv")
     if not args.no_plots:
         plot_tradeoff(metrics, args.output_dir / "passk_vs_response_time.png")
         plot_feedback(metrics, args.output_dir / "feedback_improvement.png")
         plot_feedback_outcomes(metrics, args.output_dir / "feedback_outcomes.png")
-    write_report(experiment, metrics, runs, args.output_dir / "model_comparison.md")
+    write_report(experiment, metrics, args.output_dir / "model_comparison.md")
     print(f"Wrote model comparison outputs to {args.output_dir}")
 
 
