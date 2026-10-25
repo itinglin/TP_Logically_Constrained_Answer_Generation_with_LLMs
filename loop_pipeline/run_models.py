@@ -64,7 +64,7 @@ def main():
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY first.")
 
-    started, start = datetime.now(), time.perf_counter()
+    started, start = datetime.now().astimezone(), time.perf_counter()
     tag = re.sub(r"[^A-Za-z0-9_-]+", "_", args.tag)
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{tag}"
     exp_dir = RESULTS_DIR / experiment_id
@@ -77,9 +77,10 @@ def main():
         "started": started.isoformat(timespec="seconds"),
         "finished": None,
         "seconds": None,          # wall-clock time of the whole experiment (all models)
+        "wall_seconds": None,     # explicit alias; keep seconds for older readers
         "config": Path(args.config).name,
         "models": args.models,
-        "model_times": {},        # per model: started, finished, seconds (total), llm_seconds
+        "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
         "case_ids": args.case_ids,
         "limit_per_difficulty": args.limit,
         "max_rounds": args.max_rounds,
@@ -117,8 +118,9 @@ def main():
             experiment["errors"][model] = f"{type(e).__name__}: {e}"
             run_batch.write_experiment(exp_file, experiment)
 
-    experiment["finished"] = datetime.now().isoformat(timespec="seconds")
+    experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
     experiment["seconds"] = round(time.perf_counter() - start, 1)
+    experiment["wall_seconds"] = experiment["seconds"]
     run_batch.write_experiment(exp_file, experiment)
     summary = write_summary(exp_dir)
     print("\n\n" + summary)

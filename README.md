@@ -234,21 +234,31 @@ loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
     summary.md        result tables
 ```
 
-A new experiment never overwrites an old one. `summary.md` contains four tables: outcome per model
-and case, totals per model (including total and LLM time), violations per round (with fixed/new
-counts), and every round in detail. Rebuild it with:
+A new experiment never overwrites an old one. `summary.md` contains five tables: outcome per model
+and case, totals per model (including batch and LLM time), violations per round (with fixed/new
+counts), every round in detail, and per-problem timing. Rebuild it with:
 
 ```bash
 python loop_pipeline/summarize.py loop_pipeline/results/<folder>
+```
+
+To preserve an experiment's original summary, write a derived report elsewhere:
+
+```bash
+python loop_pipeline/summarize.py loop_pipeline/results/<folder> \
+  --output loop_pipeline/analysis/<folder>/summary_timing_fixed.md
 ```
 
 ### Run time (`experiment.json`)
 
 | Field | Meaning |
 |---|---|
-| `started`, `finished`, `seconds` | Start, end and wall-clock time of the whole experiment (all models) |
+| `started`, `finished` | Timezone-aware start and end timestamps of the whole experiment |
+| `wall_seconds` | Monotonic wall-clock duration of the whole experiment (all models) |
+| `seconds` | Legacy alias of `wall_seconds` |
 | `model_times.{model}.started`, `finished` | When this model started and finished |
-| `model_times.{model}.seconds` | Wall-clock time of the whole pipeline for this model: LLM calls, checks (parse, compare, SHACL), files |
+| `model_times.{model}.batch_seconds` | Wall-clock time of the whole model batch: all problems, LLM calls, checks and files |
+| `model_times.{model}.seconds` | Legacy alias of `batch_seconds` |
 | `model_times.{model}.llm_seconds` | Only the LLM response time (sum of `seconds` in `stats.jsonl`); `seconds - llm_seconds` = pipeline overhead |
 
 `experiment.json` is rewritten after each model, so an interrupted experiment keeps the times of the
@@ -269,12 +279,14 @@ finished models. A model that stops with an error also gets its time, next to it
 | `n_violations`, `by_rule`, `by_source` | Number of violations, per rule (`Rule 1`–`Rule 9`, `Given facts`, `Turtle syntax`) and per source (`parse`, `compare`, `shacl`) |
 | `fixed`, `persisting`, `new` | Compared with the previous round, by (rule, book/shelf); `null` in round 1 |
 | `fixed_violations`, `new_violations` | Which ones, e.g. `"Rule 4 @ S1"` |
-| `prompt_tokens`, `completion_tokens`, `total_tokens`, `seconds`, `finish_reason` | LLM call; `finish_reason = "length"` means the answer was cut off |
+| `prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_seconds`, `finish_reason` | LLM call; `llm_seconds` is per-round API latency and `finish_reason = "length"` means the answer was cut off |
+| `seconds` | Legacy alias of the per-round `llm_seconds` field |
 | `final` | `true` on the last round of a run (one line per run) |
 | `outcome` | Final round only, see below |
 | `total_rounds` | Final round only: rounds used |
 | `unsolvable_identified` | Final round, unsolvable instances only: 1 = answered `UNSOLVABLE` |
 | `unsolved` | Final round, solvable instances only: 1 = no valid solution |
+| `problem_seconds` | Final round only: end-to-end problem-loop time through final validation; excludes batch preparation |
 
 | `outcome` | Meaning |
 |---|---|

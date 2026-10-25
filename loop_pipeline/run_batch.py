@@ -137,7 +137,7 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
     extra_info      fields added to every log line (e.g. experiment_id)
     experiment_dir  write answers, problems and stats.jsonl into this folder instead of the [output] paths
     on_model_done   called as on_model_done(model, timing) after each model (also after an error), with
-                    timing = {"started", "finished", "seconds", "llm_seconds"}
+                    timing = {"started", "finished", "seconds", "batch_seconds", "llm_seconds"}
     """
     cfg, instances = load_selection(config_path, limit, difficulty)
     run, llm = cfg["run"], cfg["llm"]
@@ -154,7 +154,7 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
     client, models = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), model_list(llm)
 
     ontology = cfg["input"]["ontology_file"].read_text(encoding="utf-8")
-    run_id = f"{datetime.now().isoformat(timespec='seconds')}_{Path(config_path).stem}"
+    run_id = f"{datetime.now().astimezone().isoformat(timespec='seconds')}_{Path(config_path).stem}"
     print(f"Config: {Path(config_path).name}  models: {', '.join(models)}  instances: {len(instances)}  "
           f"max rounds: {run['max_rounds']}  feedback: {cfg['feedback']['mode']}")
 
@@ -203,14 +203,16 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
         print(f"\n\n==================================== MODEL: {model}")
         # seconds: wall-clock time of the whole pipeline for this model (LLM calls, checks, files);
         # llm_seconds: only the LLM response time (sum of the per-round "seconds" in stats.jsonl)
-        timing = {"started": datetime.now().isoformat(timespec="seconds"), "finished": None,
-                  "seconds": None, "llm_seconds": 0.0}
+        timing = {"started": datetime.now().astimezone().isoformat(timespec="seconds"), "finished": None,
+                  "seconds": None, "batch_seconds": None, "llm_seconds": 0.0}
         start = time.perf_counter()
         try:
             run_model(model, timing)
         finally:   # also records the time of a model that stopped with an error
-            timing.update(finished=datetime.now().isoformat(timespec="seconds"),
-                          seconds=round(time.perf_counter() - start, 1),
+            batch_seconds = round(time.perf_counter() - start, 1)
+            timing.update(finished=datetime.now().astimezone().isoformat(timespec="seconds"),
+                          seconds=batch_seconds,       # legacy name
+                          batch_seconds=batch_seconds,
                           llm_seconds=round(timing["llm_seconds"], 1))
             print(f"\nModel {model}: {timing['seconds']} s in total, {timing['llm_seconds']} s LLM response time")
             if on_model_done:
@@ -248,7 +250,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY.")
 
-    started, start = datetime.now(), time.perf_counter()
+    started, start = datetime.now().astimezone(), time.perf_counter()
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
     experiment_dir = RESULTS_DIR / experiment_id
     experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
@@ -260,9 +262,10 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "started": started.isoformat(timespec="seconds"),
         "finished": None,
         "seconds": None,          # wall-clock time of the whole experiment (all models)
+        "wall_seconds": None,     # explicit alias; keep seconds for older readers
         "config": Path(config_path).name,
         "models": model_list(cfg["llm"]),
-        "model_times": {},        # per model: started, finished, seconds (total), llm_seconds
+        "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
         "case_ids": sorted({i["case_id"] for i in instances}),
         "difficulties": run["difficulties"],
         "limit_per_file": run["limit"],
@@ -286,8 +289,9 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
     finally:
-        experiment["finished"] = datetime.now().isoformat(timespec="seconds")
+        experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
         experiment["seconds"] = round(time.perf_counter() - start, 1)
+        experiment["wall_seconds"] = experiment["seconds"]
         write_experiment(experiment_file, experiment)
         summary = write_summary(experiment_dir)
         print("\n\n" + summary)
