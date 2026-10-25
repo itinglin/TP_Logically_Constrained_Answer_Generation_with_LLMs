@@ -30,24 +30,23 @@ DEFAULT_EXPERIMENT = LOOP_PIPELINE / "results" / "2026-10-25_0118_baseline"
 SUCCESS_OUTCOMES = {"solved", "unsolvable_correct"}
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 
-# The exact served checkpoints are not recorded in experiment.json. Size and
-# reasoning mode therefore describe the experiment aliases, not independently
-# verified architecture metadata.
+# The exact served checkpoints are not recorded in experiment.json. Size therefore
+# describes the experiment alias, not independently verified architecture metadata.
 MODEL_META = {
-    "gemma4-12b": ("Gemma", "12B (alias)", 12.0, "Non-thinking"),
-    "gemma4-26b-thinking": ("Gemma", "26B (alias)", 26.0, "Thinking"),
-    "llama-3.3-70b": ("Llama", "70B (alias)", 70.0, "Non-thinking"),
-    "maki-chat": ("MAKI", "Not recorded", None, "Non-thinking"),
-    "minicpm5-2b": ("MiniCPM", "2B (alias)", 2.0, "Non-thinking"),
-    "ministral-3-14b": ("Ministral", "14B (alias)", 14.0, "Non-thinking"),
-    "qwen3.5-122b": ("Qwen", "122B (alias)", 122.0, "Non-thinking"),
-    "qwen3.5-122b-thinking": ("Qwen", "122B (alias)", 122.0, "Thinking"),
-    "qwen3.6-36b": ("Qwen", "36B (alias)", 36.0, "Non-thinking"),
-    "qwen3.6-36b-thinking": ("Qwen", "36B (alias)", 36.0, "Thinking"),
-    "qwen3.8-27b": ("Qwen", "27B (alias)", 27.0, "Non-thinking"),
-    "qwen3.8-27b-short": ("Qwen", "27B (alias)", 27.0, "Short"),
-    "qwen3.8-27b-thinking": ("Qwen", "27B (alias)", 27.0, "Thinking"),
-    "qwen3.8-flash-next": ("Qwen", "Not recorded", None, "Non-thinking"),
+    "gemma4-12b": ("Gemma", "12B (alias)", 12.0),
+    "gemma4-26b-thinking": ("Gemma", "26B (alias)", 26.0),
+    "llama-3.3-70b": ("Llama", "70B (alias)", 70.0),
+    "maki-chat": ("MAKI", "Not recorded", None),
+    "minicpm5-2b": ("MiniCPM", "2B (alias)", 2.0),
+    "ministral-3-14b": ("Ministral", "14B (alias)", 14.0),
+    "qwen3.5-122b": ("Qwen", "122B (alias)", 122.0),
+    "qwen3.5-122b-thinking": ("Qwen", "122B (alias)", 122.0),
+    "qwen3.6-36b": ("Qwen", "36B (alias)", 36.0),
+    "qwen3.6-36b-thinking": ("Qwen", "36B (alias)", 36.0),
+    "qwen3.8-27b": ("Qwen", "27B (alias)", 27.0),
+    "qwen3.8-27b-short": ("Qwen", "27B (alias)", 27.0),
+    "qwen3.8-27b-thinking": ("Qwen", "27B (alias)", 27.0),
+    "qwen3.8-flash-next": ("Qwen", "Not recorded", None),
 }
 
 CATEGORY_PROFILES = {
@@ -68,10 +67,10 @@ CATEGORY_PROFILES = {
 }
 
 SHORTLIST = {
-    "qwen3.8-27b-thinking": ("A", "The clearest high-accuracy, low-latency reference; useful for testing whether a compact thinking configuration keeps its lead."),
+    "qwen3.8-27b-thinking": ("A", "The clearest high-accuracy, low-latency reference; useful for testing whether this compact variant keeps its lead."),
     "qwen3.6-36b-thinking": ("A", "Also reached 10/10, with a stronger first round but higher latency; provides a nearby size/version comparison."),
     "gemma4-26b-thinking": ("B / C", "Reached 10/10 and benefited substantially from feedback, but used far more time and tokens and was syntactically unstable between rounds."),
-    "qwen3.5-122b-thinking": ("B", "A large thinking-labelled reference with strong Pass@1 but one of the highest total response times."),
+    "qwen3.5-122b-thinking": ("B", "A large-model reference with strong Pass@1 but one of the highest total response times."),
     "qwen3.8-flash-next": ("C", "One of the largest ΔAccuracy gains; well suited to studying multi-round logical correction and newly introduced violations."),
     "gemma4-12b": ("C / D", "Feedback improved correct UNSOLVABLE recognition but also produced many false UNSOLVABLE answers, making it useful for studying harmful feedback outcomes."),
     "minicpm5-2b": ("D", "The smallest size label, no observed feedback gain, and frequent false UNSOLVABLE answers; a useful small-model lower-bound case."),
@@ -161,7 +160,7 @@ def summarize_model(model: str, model_runs: dict[str, list[dict]], experiment: d
     for row in all_rounds:
         rule_counts.update(row.get("by_rule") or {})
 
-    family, size_label, size_b, reasoning_mode = MODEL_META[model]
+    family, size_label, size_b = MODEL_META[model]
     response_total = sum(llm_seconds(row) for row in all_rounds)
     tokens_prompt = sum(int(row.get("prompt_tokens") or 0) for row in all_rounds)
     tokens_completion = sum(int(row.get("completion_tokens") or 0) for row in all_rounds)
@@ -178,7 +177,6 @@ def summarize_model(model: str, model_runs: dict[str, list[dict]], experiment: d
         "family": family,
         "size_label": size_label,
         "size_b": size_b,
-        "reasoning_mode": reasoning_mode,
         "n_cases": len(runs),
         "solvable_n": len(solvable),
         "unsolvable_n": len(unsolvable),
@@ -278,7 +276,7 @@ def pareto_frontier(metrics: list[dict]) -> set[str]:
 
 def write_csv(metrics: list[dict], output_file: Path) -> None:
     columns = [
-        "Model", "Family", "Size", "Size basis", "Reasoning Mode",
+        "Model", "Family", "Size", "Size basis",
         "Pass@1 (%)", "Pass@K (%)", "ΔAccuracy (pp)", "Solvable solved",
         "Unsolvable identified", "Unsolved", "Gave up on solvable",
         "total_rounds", "Avg. total_rounds", "Syntax validity (%)", "n_violations",
@@ -301,7 +299,6 @@ def write_csv(metrics: list[dict], output_file: Path) -> None:
                 "Family": metric["family"],
                 "Size": metric["size_label"],
                 "Size basis": "experiment model alias" if metric["size_b"] is not None else "not recorded",
-                "Reasoning Mode": metric["reasoning_mode"],
                 "Pass@1 (%)": f'{metric["pass1_pct"]:.1f}',
                 "Pass@K (%)": f'{metric["passk_pct"]:.1f}',
                 "ΔAccuracy (pp)": f'{metric["delta_accuracy_pp"]:.1f}',
@@ -343,16 +340,14 @@ def plot_tradeoff(metrics: list[dict], output_file: Path) -> None:
         "Gemma": "#e76f51", "Llama": "#6d597a", "MAKI": "#8d99ae",
         "MiniCPM": "#2a9d8f", "Ministral": "#f4a261", "Qwen": "#457b9d",
     }
-    markers = {"Thinking": "^", "Non-thinking": "o", "Short": "s"}
     frontier = pareto_frontier(metrics)
     fig, ax = plt.subplots(figsize=(11.5, 7.2))
     for metric in metrics:
-        size = 80 if metric["size_b"] is None else 55 + 12 * math.sqrt(metric["size_b"])
         edge = "#d00000" if metric["model"] in frontier else "white"
         linewidth = 2.3 if metric["model"] in frontier else 0.8
         ax.scatter(
-            metric["response_seconds_problem"], metric["passk_pct"], s=size,
-            marker=markers[metric["reasoning_mode"]], color=colors[metric["family"]],
+            metric["response_seconds_problem"], metric["passk_pct"], s=105,
+            marker="o", color=colors[metric["family"]],
             edgecolor=edge, linewidth=linewidth, alpha=0.9, zorder=3,
         )
         label = metric["model"]
@@ -368,8 +363,8 @@ def plot_tradeoff(metrics: list[dict], output_file: Path) -> None:
                      key=lambda metric: metric["response_seconds_problem"])
     ax.plot([m["response_seconds_problem"] for m in ordered], [m["passk_pct"] for m in ordered],
             color="#d00000", linestyle="--", linewidth=1.2, label="Pareto frontier")
-    for mode, marker in markers.items():
-        ax.scatter([], [], marker=marker, color="#777777", label=mode, s=65)
+    for family, color in colors.items():
+        ax.scatter([], [], marker="o", color=color, label=family, s=55)
     ax.set_xscale("log")
     ax.set_xlabel("Average LLM response time per problem (seconds; log scale)")
     ax.set_ylabel("Pass@K (K=5)")
@@ -501,7 +496,7 @@ def write_report(experiment: dict, metrics: list[dict], runs: dict, output_file:
     main_rows = []
     for metric in metrics:
         main_rows.append([
-            metric["model"], metric["size_label"], metric["reasoning_mode"],
+            metric["model"], metric["size_label"],
             fmt_pct(metric["pass1_pct"]), fmt_pct(metric["passk_pct"]),
             f'{metric["delta_accuracy_pp"]:+.0f} pp',
             f'{metric["solvable_solved"]}/7', f'{metric["unsolvable_identified"]}/3',
@@ -603,7 +598,7 @@ Assignments are comparative within this 14-model baseline rather than based on f
 ## 3. Model Performance Comparison
 
 {markdown_table(
-        ["Model", "Size", "Reasoning Mode", "Pass@1", "Pass@K", "ΔAccuracy", "Solvable solved", "Unsolvable identified", "Avg. total_rounds", "Avg. response time/problem", "Total tokens"],
+        ["Model", "Size", "Pass@1", "Pass@K", "ΔAccuracy", "Solvable solved", "Unsolvable identified", "Avg. total_rounds", "Avg. response time/problem", "Total tokens"],
         main_rows,
     )}
 
@@ -611,7 +606,7 @@ Four findings stand out:
 
 - `qwen3.8-27b-thinking`, `qwen3.6-36b-thinking`, and `gemma4-26b-thinking` all reached Pass@K 100%, but their average LLM times were {by_model["qwen3.8-27b-thinking"]["response_seconds_problem"]:.1f}, {by_model["qwen3.6-36b-thinking"]["response_seconds_problem"]:.1f}, and {by_model["gemma4-26b-thinking"]["response_seconds_problem"]:.1f} seconds per problem respectively.
 - `qwen3.5-122b-thinking` had a strong Pass@1 of {fmt_pct(by_model["qwen3.5-122b-thinking"]["pass1_pct"])}, but still gave one false `UNSOLVABLE` answer and averaged {by_model["qwen3.5-122b-thinking"]["response_seconds_problem"]:.1f} seconds per problem.
-- Among the non-thinking-labelled variants, `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
+- `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
 - Pass@K alone can be misleading when most successes come from the three unsolvable cases. `gemma4-12b` solved none of the seven solvable problems, while `minicpm5-2b` solved only one; both gave six false `UNSOLVABLE` answers.
 
 ### Performance by difficulty (successes / cases)
@@ -670,11 +665,11 @@ Applying the definitions in Section 2.4 gives the following profiles. Overlaps a
 
 ## 7. Stratified Model Selection Recommendation
 
-The following eight variants form a balanced shortlist. Together they cover strong and weak performance, fast and slow inference, thinking and non-thinking labels, different size labels, and distinct failure mechanisms. The shortlist should be treated as a recommendation for team agreement.
+The following eight variants form a balanced shortlist. Together they cover strong and weak performance, fast and slow inference, different service aliases and size labels, and distinct failure mechanisms. The shortlist should be treated as a recommendation for team agreement.
 
 {markdown_table(["Selected model", "Category", "Key metric evidence", "Why / future experiment"], shortlist_rows)}
 
-The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient non-thinking alternative and would be the strongest ninth model if the next experiment can afford a same-family ablation.
+The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient same-family alternative and would be the strongest ninth model if the next experiment can afford that ablation.
 
 ## 8. Smaller vs Larger Model Comparison
 
@@ -682,7 +677,7 @@ The remaining models should not be treated as permanently eliminated on the basi
 
 With the same K=5 limit, the 27B-labelled `qwen3.8-27b-thinking` reached 10/10. It matched the 36B-labelled `qwen3.6-36b-thinking` and 26B-labelled `gemma4-26b-thinking`, exceeded the 122B-labelled `qwen3.5-122b-thinking` at 9/10, and used less LLM time and fewer tokens than all three. This is preliminary evidence that a smaller model can match larger alternatives when iterative logical feedback is available.
 
-The pattern is not universal. `minicpm5-2b` reached 4/10, `ministral-3-14b` reached 2/10, and `gemma4-12b` reached 3/10. Model version, architecture, training, serving implementation, and reasoning mode all vary at the same time, so parameter count alone cannot be treated as the cause of the observed differences.
+The pattern is not universal. `minicpm5-2b` reached 4/10, `ministral-3-14b` reached 2/10, and `gemma4-12b` reached 3/10. Model version, architecture, training, and serving implementation all vary at the same time, so parameter count alone cannot be treated as the cause of the observed differences.
 
 ### 8.2 Equal-time-budget comparison (Derived Metric)
 
@@ -693,20 +688,20 @@ The table below uses only observed cumulative `seconds` for each case. A case co
         time_budget_table(metrics, runs),
     )}
 
-Under this view, `qwen3.8-27b-thinking` had already completed most or all of its successful cases at lower time budgets. The larger thinking-labelled variants did not show a consistent final-accuracy benefit in exchange for their additional time. Since each model has only one observed trajectory per problem, this remains descriptive evidence rather than a claim of statistical significance or causal effect from model size.
+Under this view, `qwen3.8-27b-thinking` had already completed most or all of its successful cases at lower time budgets. The larger comparison variants did not show a consistent final-accuracy benefit in exchange for their additional time. Since each model has only one observed trajectory per problem, this remains descriptive evidence rather than a claim of statistical significance or causal effect from model size.
 
 ## 9. Limitations and Next Steps
 
 - The experiment has only 10 problems and one sample per model–problem pair. A single case shifts an accuracy rate by 10 percentage points, and no variance or confidence interval can be estimated.
 - The service aliases do not record the exact checkpoint, quantisation, hardware, concurrency, or server load. Size comes from the alias; parameter counts for `maki-chat` and `qwen3.8-flash-next` are not recorded. These latency figures are not a controlled architecture benchmark.
-- Thinking/non-thinking status is inferred from the configuration alias, and reasoning tokens were not logged separately. Token counts across model families may also reflect tokenizer differences.
+- Reasoning mode was not logged consistently and is therefore not used as a model-characteristic column or plot encoding. Suffixes such as `-thinking` and `-short` are retained only as part of the original service alias. Token counts across model families may also reflect tokenizer differences.
 - The historical baseline lacks per-problem end-to-end `problem_seconds`. Future experiments should use the corrected pipeline and retain both LLM-only time and end-to-end time.
 - The next experiment should repeat the shortlist over multiple seeds with the same problem set, K, temperature, and feedback mode, then report both central tendency and spread. Useful follow-ups are no-feedback versus feedback, fixed-round, and fixed per-problem time-budget comparisons.
 - Reproduce the outputs with `python loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. The CSV provides machine-readable aggregates, and the script recalculates them from the raw round records with data-integrity assertions.
 
 ### Model-characteristic source note
 
-Parameter count is not used as a performance score. Because the experiment does not include a checkpoint manifest, most sizes in the tables are labels taken from the service aliases. Public family context can be checked against [Meta Llama](https://ai.meta.com/resources/models-and-libraries/llama-downloads/), [Mistral Ministral 3 14B](https://docs.mistral.ai/models/ministral-3-14b-25-12), [OpenBMB MiniCPM](https://github.com/OpenBMB/MiniCPM/), and [Google Gemma](https://ai.google.dev/gemma/docs/get_started). Those sources do not prove which exact checkpoints were deployed by the MAKI service. The repository also does not map the Qwen `3.5/3.6/3.8` aliases to independently verifiable public checkpoints, so no further claim is made about total versus active parameters.
+Parameter count is not used as a performance score. Because the experiment does not include a checkpoint manifest, most sizes in the tables are labels taken from the service aliases. Public family context can be checked against [Meta Llama](https://ai.meta.com/resources/models-and-libraries/llama-downloads/), [Mistral Ministral 3 14B](https://docs.mistral.ai/models/ministral-3-14b-25-12), [OpenBMB MiniCPM](https://github.com/OpenBMB/MiniCPM/), and [Google Gemma](https://ai.google.dev/gemma/docs/get_started). The [maKI OpenCode guide](https://maki.uni-mannheim.de/docs/en/guides/opencode/#choose-a-model) confirms reasoning behavior for selected aliases, but it does not document a consistent mode for all 14 variants in this experiment; the Reasoning Mode column was therefore omitted. These sources do not prove which exact checkpoints were deployed by the maKI service. The repository also does not map the Qwen `3.5/3.6/3.8` aliases to independently verifiable public checkpoints, so no further claim is made about total versus active parameters.
 """
     output_file.write_text(report, encoding="utf-8")
 

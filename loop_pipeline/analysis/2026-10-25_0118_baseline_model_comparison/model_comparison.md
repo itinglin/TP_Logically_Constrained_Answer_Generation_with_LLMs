@@ -48,28 +48,28 @@ Assignments are comparative within this 14-model baseline rather than based on f
 
 ## 3. Model Performance Comparison
 
-| Model | Size | Reasoning Mode | Pass@1 | Pass@K | ΔAccuracy | Solvable solved | Unsolvable identified | Avg. total_rounds | Avg. response time/problem | Total tokens |
-|---|---|---|---|---|---|---|---|---|---|---|
-| gemma4-12b | 12B (alias) | Non-thinking | 10% | 30% | +20 pp | 0/7 | 3/3 | 2.5 | 17.3s | 98,860 |
-| gemma4-26b-thinking | 26B (alias) | Thinking | 60% | 100% | +40 pp | 7/7 | 3/3 | 1.8 | 83.5s | 194,707 |
-| llama-3.3-70b | 70B (alias) | Non-thinking | 10% | 20% | +10 pp | 1/7 | 1/3 | 4.3 | 45.9s | 172,252 |
-| maki-chat | Not recorded | Non-thinking | 10% | 40% | +30 pp | 1/7 | 3/3 | 2.1 | 168.7s | 117,301 |
-| minicpm5-2b | 2B (alias) | Non-thinking | 40% | 40% | +0 pp | 1/7 | 3/3 | 1.0 | 13.3s | 64,850 |
-| ministral-3-14b | 14B (alias) | Non-thinking | 0% | 20% | +20 pp | 0/7 | 2/3 | 3.5 | 9.9s | 140,773 |
-| qwen3.5-122b | 122B (alias) | Non-thinking | 30% | 40% | +10 pp | 1/7 | 3/3 | 2.2 | 68.8s | 116,918 |
-| qwen3.5-122b-thinking | 122B (alias) | Thinking | 80% | 90% | +10 pp | 6/7 | 3/3 | 1.1 | 135.6s | 125,162 |
-| qwen3.6-36b | 36B (alias) | Non-thinking | 30% | 40% | +10 pp | 3/7 | 1/3 | 3.5 | 14.7s | 172,236 |
-| qwen3.6-36b-thinking | 36B (alias) | Thinking | 90% | 100% | +10 pp | 7/7 | 3/3 | 1.1 | 43.9s | 109,419 |
-| qwen3.8-27b | 27B (alias) | Non-thinking | 50% | 70% | +20 pp | 4/7 | 3/3 | 1.7 | 12.1s | 91,341 |
-| qwen3.8-27b-short | 27B (alias) | Short | 40% | 50% | +10 pp | 3/7 | 2/3 | 1.9 | 10.3s | 87,701 |
-| qwen3.8-27b-thinking | 27B (alias) | Thinking | 80% | 100% | +20 pp | 7/7 | 3/3 | 1.2 | 13.1s | 70,809 |
-| qwen3.8-flash-next | Not recorded | Non-thinking | 30% | 70% | +40 pp | 5/7 | 2/3 | 3.0 | 47.5s | 184,298 |
+| Model | Size | Pass@1 | Pass@K | ΔAccuracy | Solvable solved | Unsolvable identified | Avg. total_rounds | Avg. response time/problem | Total tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| gemma4-12b | 12B (alias) | 10% | 30% | +20 pp | 0/7 | 3/3 | 2.5 | 17.3s | 98,860 |
+| gemma4-26b-thinking | 26B (alias) | 60% | 100% | +40 pp | 7/7 | 3/3 | 1.8 | 83.5s | 194,707 |
+| llama-3.3-70b | 70B (alias) | 10% | 20% | +10 pp | 1/7 | 1/3 | 4.3 | 45.9s | 172,252 |
+| maki-chat | Not recorded | 10% | 40% | +30 pp | 1/7 | 3/3 | 2.1 | 168.7s | 117,301 |
+| minicpm5-2b | 2B (alias) | 40% | 40% | +0 pp | 1/7 | 3/3 | 1.0 | 13.3s | 64,850 |
+| ministral-3-14b | 14B (alias) | 0% | 20% | +20 pp | 0/7 | 2/3 | 3.5 | 9.9s | 140,773 |
+| qwen3.5-122b | 122B (alias) | 30% | 40% | +10 pp | 1/7 | 3/3 | 2.2 | 68.8s | 116,918 |
+| qwen3.5-122b-thinking | 122B (alias) | 80% | 90% | +10 pp | 6/7 | 3/3 | 1.1 | 135.6s | 125,162 |
+| qwen3.6-36b | 36B (alias) | 30% | 40% | +10 pp | 3/7 | 1/3 | 3.5 | 14.7s | 172,236 |
+| qwen3.6-36b-thinking | 36B (alias) | 90% | 100% | +10 pp | 7/7 | 3/3 | 1.1 | 43.9s | 109,419 |
+| qwen3.8-27b | 27B (alias) | 50% | 70% | +20 pp | 4/7 | 3/3 | 1.7 | 12.1s | 91,341 |
+| qwen3.8-27b-short | 27B (alias) | 40% | 50% | +10 pp | 3/7 | 2/3 | 1.9 | 10.3s | 87,701 |
+| qwen3.8-27b-thinking | 27B (alias) | 80% | 100% | +20 pp | 7/7 | 3/3 | 1.2 | 13.1s | 70,809 |
+| qwen3.8-flash-next | Not recorded | 30% | 70% | +40 pp | 5/7 | 2/3 | 3.0 | 47.5s | 184,298 |
 
 Four findings stand out:
 
 - `qwen3.8-27b-thinking`, `qwen3.6-36b-thinking`, and `gemma4-26b-thinking` all reached Pass@K 100%, but their average LLM times were 13.1, 43.9, and 83.5 seconds per problem respectively.
 - `qwen3.5-122b-thinking` had a strong Pass@1 of 80%, but still gave one false `UNSOLVABLE` answer and averaged 135.6 seconds per problem.
-- Among the non-thinking-labelled variants, `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
+- `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
 - Pass@K alone can be misleading when most successes come from the three unsolvable cases. `gemma4-12b` solved none of the seven solvable problems, while `minicpm5-2b` solved only one; both gave six false `UNSOLVABLE` answers.
 
 ### Performance by difficulty (successes / cases)
@@ -194,20 +194,20 @@ Applying the definitions in Section 2.4 gives the following profiles. Overlaps a
 
 ## 7. Stratified Model Selection Recommendation
 
-The following eight variants form a balanced shortlist. Together they cover strong and weak performance, fast and slow inference, thinking and non-thinking labels, different size labels, and distinct failure mechanisms. The shortlist should be treated as a recommendation for team agreement.
+The following eight variants form a balanced shortlist. Together they cover strong and weak performance, fast and slow inference, different service aliases and size labels, and distinct failure mechanisms. The shortlist should be treated as a recommendation for team agreement.
 
 | Selected model | Category | Key metric evidence | Why / future experiment |
 |---|---|---|---|
-| qwen3.8-27b-thinking | A | Pass@1 80%; Pass@K 100%; Δ +20 pp; 13.1s/problem; 70,809 tokens | The clearest high-accuracy, low-latency reference; useful for testing whether a compact thinking configuration keeps its lead. |
+| qwen3.8-27b-thinking | A | Pass@1 80%; Pass@K 100%; Δ +20 pp; 13.1s/problem; 70,809 tokens | The clearest high-accuracy, low-latency reference; useful for testing whether this compact variant keeps its lead. |
 | qwen3.6-36b-thinking | A | Pass@1 90%; Pass@K 100%; Δ +10 pp; 43.9s/problem; 109,419 tokens | Also reached 10/10, with a stronger first round but higher latency; provides a nearby size/version comparison. |
 | gemma4-26b-thinking | B / C | Pass@1 60%; Pass@K 100%; Δ +40 pp; 83.5s/problem; 194,707 tokens | Reached 10/10 and benefited substantially from feedback, but used far more time and tokens and was syntactically unstable between rounds. |
-| qwen3.5-122b-thinking | B | Pass@1 80%; Pass@K 90%; Δ +10 pp; 135.6s/problem; 125,162 tokens | A large thinking-labelled reference with strong Pass@1 but one of the highest total response times. |
+| qwen3.5-122b-thinking | B | Pass@1 80%; Pass@K 90%; Δ +10 pp; 135.6s/problem; 125,162 tokens | A large-model reference with strong Pass@1 but one of the highest total response times. |
 | qwen3.8-flash-next | C | Pass@1 30%; Pass@K 70%; Δ +40 pp; 47.5s/problem; 184,298 tokens | One of the largest ΔAccuracy gains; well suited to studying multi-round logical correction and newly introduced violations. |
 | gemma4-12b | C / D | Pass@1 10%; Pass@K 30%; Δ +20 pp; 17.3s/problem; 98,860 tokens | Feedback improved correct UNSOLVABLE recognition but also produced many false UNSOLVABLE answers, making it useful for studying harmful feedback outcomes. |
 | minicpm5-2b | D | Pass@1 40%; Pass@K 40%; Δ +0 pp; 13.3s/problem; 64,850 tokens | The smallest size label, no observed feedback gain, and frequent false UNSOLVABLE answers; a useful small-model lower-bound case. |
 | llama-3.3-70b | D | Pass@1 10%; Pass@K 20%; Δ +10 pp; 45.9s/problem; 172,252 tokens | Rarely gave up with UNSOLVABLE, but remained stuck on logical violations; represents a different and informative failure mode. |
 
-The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient non-thinking alternative and would be the strongest ninth model if the next experiment can afford a same-family ablation.
+The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient same-family alternative and would be the strongest ninth model if the next experiment can afford that ablation.
 
 ## 8. Smaller vs Larger Model Comparison
 
@@ -215,7 +215,7 @@ The remaining models should not be treated as permanently eliminated on the basi
 
 With the same K=5 limit, the 27B-labelled `qwen3.8-27b-thinking` reached 10/10. It matched the 36B-labelled `qwen3.6-36b-thinking` and 26B-labelled `gemma4-26b-thinking`, exceeded the 122B-labelled `qwen3.5-122b-thinking` at 9/10, and used less LLM time and fewer tokens than all three. This is preliminary evidence that a smaller model can match larger alternatives when iterative logical feedback is available.
 
-The pattern is not universal. `minicpm5-2b` reached 4/10, `ministral-3-14b` reached 2/10, and `gemma4-12b` reached 3/10. Model version, architecture, training, serving implementation, and reasoning mode all vary at the same time, so parameter count alone cannot be treated as the cause of the observed differences.
+The pattern is not universal. `minicpm5-2b` reached 4/10, `ministral-3-14b` reached 2/10, and `gemma4-12b` reached 3/10. Model version, architecture, training, and serving implementation all vary at the same time, so parameter count alone cannot be treated as the cause of the observed differences.
 
 ### 8.2 Equal-time-budget comparison (Derived Metric)
 
@@ -228,17 +228,17 @@ The table below uses only observed cumulative `seconds` for each case. A case co
 | gemma4-26b-thinking | 26B (alias) | 3/10 | 5/10 | 5/10 | 8/10 | 83.5 |
 | qwen3.5-122b-thinking | 122B (alias) | 1/10 | 2/10 | 3/10 | 5/10 | 135.6 |
 
-Under this view, `qwen3.8-27b-thinking` had already completed most or all of its successful cases at lower time budgets. The larger thinking-labelled variants did not show a consistent final-accuracy benefit in exchange for their additional time. Since each model has only one observed trajectory per problem, this remains descriptive evidence rather than a claim of statistical significance or causal effect from model size.
+Under this view, `qwen3.8-27b-thinking` had already completed most or all of its successful cases at lower time budgets. The larger comparison variants did not show a consistent final-accuracy benefit in exchange for their additional time. Since each model has only one observed trajectory per problem, this remains descriptive evidence rather than a claim of statistical significance or causal effect from model size.
 
 ## 9. Limitations and Next Steps
 
 - The experiment has only 10 problems and one sample per model–problem pair. A single case shifts an accuracy rate by 10 percentage points, and no variance or confidence interval can be estimated.
 - The service aliases do not record the exact checkpoint, quantisation, hardware, concurrency, or server load. Size comes from the alias; parameter counts for `maki-chat` and `qwen3.8-flash-next` are not recorded. These latency figures are not a controlled architecture benchmark.
-- Thinking/non-thinking status is inferred from the configuration alias, and reasoning tokens were not logged separately. Token counts across model families may also reflect tokenizer differences.
+- Reasoning mode was not logged consistently and is therefore not used as a model-characteristic column or plot encoding. Suffixes such as `-thinking` and `-short` are retained only as part of the original service alias. Token counts across model families may also reflect tokenizer differences.
 - The historical baseline lacks per-problem end-to-end `problem_seconds`. Future experiments should use the corrected pipeline and retain both LLM-only time and end-to-end time.
 - The next experiment should repeat the shortlist over multiple seeds with the same problem set, K, temperature, and feedback mode, then report both central tendency and spread. Useful follow-ups are no-feedback versus feedback, fixed-round, and fixed per-problem time-budget comparisons.
 - Reproduce the outputs with `python loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. The CSV provides machine-readable aggregates, and the script recalculates them from the raw round records with data-integrity assertions.
 
 ### Model-characteristic source note
 
-Parameter count is not used as a performance score. Because the experiment does not include a checkpoint manifest, most sizes in the tables are labels taken from the service aliases. Public family context can be checked against [Meta Llama](https://ai.meta.com/resources/models-and-libraries/llama-downloads/), [Mistral Ministral 3 14B](https://docs.mistral.ai/models/ministral-3-14b-25-12), [OpenBMB MiniCPM](https://github.com/OpenBMB/MiniCPM/), and [Google Gemma](https://ai.google.dev/gemma/docs/get_started). Those sources do not prove which exact checkpoints were deployed by the MAKI service. The repository also does not map the Qwen `3.5/3.6/3.8` aliases to independently verifiable public checkpoints, so no further claim is made about total versus active parameters.
+Parameter count is not used as a performance score. Because the experiment does not include a checkpoint manifest, most sizes in the tables are labels taken from the service aliases. Public family context can be checked against [Meta Llama](https://ai.meta.com/resources/models-and-libraries/llama-downloads/), [Mistral Ministral 3 14B](https://docs.mistral.ai/models/ministral-3-14b-25-12), [OpenBMB MiniCPM](https://github.com/OpenBMB/MiniCPM/), and [Google Gemma](https://ai.google.dev/gemma/docs/get_started). The [maKI OpenCode guide](https://maki.uni-mannheim.de/docs/en/guides/opencode/#choose-a-model) confirms reasoning behavior for selected aliases, but it does not document a consistent mode for all 14 variants in this experiment; the Reasoning Mode column was therefore omitted. These sources do not prove which exact checkpoints were deployed by the maKI service. The repository also does not map the Qwen `3.5/3.6/3.8` aliases to independently verifiable public checkpoints, so no further claim is made about total versus active parameters.
