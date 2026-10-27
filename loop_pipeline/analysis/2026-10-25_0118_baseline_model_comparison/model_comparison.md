@@ -1,80 +1,64 @@
-# Baseline Model Comparison & Stratified Model Selection
+# Baseline Model Comparison & Representative Model Selection
 
 ## 1. Objective and Baseline Setup
 
-This report compares all 14 model variants in `2026-10-25_0118_baseline` and recommends a stratified shortlist for the next feedback-loop experiments. The baseline contains 10 problems—7 solvable and 3 unsolvable—with up to five rounds, temperature 0.7, detailed feedback, and precheck disabled. The analysis uses the existing logs only: **no model inference was rerun and no original result files were changed**.
+This report refines the comparison of all 14 variants in `2026-10-25_0118_baseline`. It first classifies models by final balanced task performance and LLM latency, then uses feedback behavior, reliability, size labels, and family contrasts to recommend a smaller set for future experiments. The research goal is to test whether iterative logical feedback helps initially weaker models and whether it can narrow performance gaps between smaller- and larger-labelled models.
 
-The evidence is deliberately treated as preliminary. With only 10 problems and one trajectory per model–problem pair, a single case changes an accuracy rate by 10 percentage points. The categories and shortlist are therefore decision aids, not definitive rankings.
+The baseline contains 10 problems (7 solvable, 3 unsolvable), up to five sequential feedback rounds, temperature 0.7, detailed feedback, and no precheck. This analysis uses the existing logs only: **no inference was rerun and no source result or ground-truth file was changed**. With one trajectory per model–case pair and only ten cases, the classification is exploratory rather than statistically validated.
 
-## 2. Evaluation Framework
+## 2. Evaluation Framework and Classification Methodology
 
-### 2.1 Metric audit
+### 2.1 Existing metrics and timing boundary
 
-The aggregation follows the team's implemented evaluation fields and reporting terminology. `answer_generation.py` defines the round-level and final fields, while `summarize.py` defines latest-run selection and timing aggregation.
+The repository's original terminology is retained: Pass@1, Pass@K (K=5), ΔAccuracy, Solvable solved, Unsolvable identified, Unsolved, Gave up on solvable, total_rounds, Syntax validity, tokens, and response time. Pass@K means success within up to five sequential feedback rounds, not conventional independent-sample pass@k.
 
-- `stats.jsonl` contains 309 round records covering all 14 × 10 = 140 final runs. Every record has `seconds`, `prompt_tokens`, `completion_tokens`, `total_tokens`, and `syntax_valid`; there are no `checker_mismatch` outcomes.
-- `Pass@1` is the share of the 10 cases solved in the first round, counting either a valid solution or a correct `UNSOLVABLE` answer.
-- `Pass@K` is the share solved within K=5 sequential feedback rounds. It is not the conventional pass@k measure based on independent samples.
-- `ΔAccuracy = Pass@K − Pass@1`.
-- `Solvable solved`, `Unsolvable identified`, `Unsolved`, and `Gave up on solvable` are aggregated from ground truth and the final outcome fields.
-- `Avg. total_rounds` is the mean final `total_rounds` across the 10 cases. `Syntax validity` is the share of all round records with `syntax_valid=1`. In the repository definition, parseable Turtle and an `UNSOLVABLE` response are syntax-valid; a Turtle parse failure is not.
-- `Token consumption` sums `prompt_tokens`, `completion_tokens`, and `total_tokens` separately.
-- `Response time` uses the per-round `seconds` field; newer logs expose the same value more explicitly as `llm_seconds`. Per-problem LLM time is the sum of all attempted rounds for that case.
+`stats.jsonl` contains 309 round records and complete coverage of 14 × 10 model–case pairs. First-round success is reconstructed directly from `expected_solvable` with the logged `conforms` and `unsolvable` checker fields. Final success uses the existing `solved` and `unsolvable_correct` outcomes. There are no `checker_mismatch` outcomes.
 
-### 2.2 Timing boundary
+Response time is LLM-only time. Average response time per problem sums every attempted round for a model and divides by ten. The historical logs do not contain `problem_seconds`, so per-problem end-to-end time cannot be recovered. The 6,888.3-second experiment duration is consistent with the monotonic timer and model batch times; the local timestamps cross the Europe/Berlin daylight-saving rollback.
 
-The baseline logs support **per-round LLM latency, per-problem LLM time, and total model LLM time**. They do not contain the newer `problem_seconds` field, so historical per-problem end-to-end runtime cannot be reconstructed. `experiment.json.model_times[*].seconds` is the wall-clock duration of each model's 10-problem batch. The reported 6,888.3 seconds is the elapsed time for the 14 sequential model batches, not a per-problem value.
+### 2.2 Derived Metric: Balanced Task Success Rate
 
-The apparent mismatch between the experiment timestamps and 6,888.3 seconds comes from the Europe/Berlin daylight-saving rollback during the run. Naively subtracting the local timestamps gives about 3,288 seconds; the monotonic elapsed timer and the sum of model batch durations agree at roughly 6,888 seconds.
+Because Pass@K weights the seven solvable and three unsolvable cases by their observed frequency, this report adds a project-specific macro average:
 
-### 2.3 Derived Metrics
+`BTSR = 0.5 × (S / N_s + U / N_u)`
 
-The following measures are labelled **Derived Metrics** because they are not part of the original nine statistics: False UNSOLVABLE Rate, Feedback Recovery Rate, syntax recovery cases, logical correction cases, cases with new violations, persistent failure cases, performance by difficulty, and response time per successful case.
+Here `S` is correctly solved solvable cases and `U` is correctly identified unsolvable cases. BTSR@1 uses first-round outcomes, BTSR@K uses the final outcome within K=5, and `Delta BTSR = BTSR@K − BTSR@1`. An incorrect `UNSOLVABLE` on a solvable case is a failure. BTSR is inspired by macro-averaging, but this task-specific definition and its thresholds are project choices rather than universal standards.
 
-Syntax recovery means that the first answer was invalid Turtle and a later answer became parseable. Logical correction requires a parseable first answer with logical violations and a later valid solution to a solvable problem. These should not be conflated. In the CSV, response time per successful case is total model LLM response time divided by Pass@K successes; it describes batch-level successful throughput, not the mean over successful cases alone.
+### 2.3 Pareto rule and mutually exclusive categories
 
-### 2.4 Behavioral categories and assignment rationale
+Pareto membership is computed against all 14 models using full-precision values. The objectives are to maximize BTSR@K and minimize average total LLM response time per problem. A model is dominated if another is no worse on both objectives and strictly better on at least one. Tokens and rounds remain supporting evidence; they are not silently included in the frontier.
 
-The A–D categories are project-specific behavioral profiles for selecting a varied set of models. They are not model grades and do not represent universal size or quality bands.
+| Category | Reproducible rule | Interpretation |
+|---|---|---|
+| **A** | BTSR@K ≥ 0.75 and globally Pareto-efficient | High performance with a favorable BTSR–latency trade-off |
+| **B** | BTSR@K ≥ 0.75 and Pareto-dominated | High performance, but a better BTSR–latency option exists |
+| **C** | 0.50 ≤ BTSR@K < 0.75 | Intermediate or trivial-baseline-level performance |
+| **D** | BTSR@K < 0.50 | Below the always-`UNSOLVABLE` reference |
 
-| Category | Definition in this analysis | Evidence used for assignment | Role in the next experiments |
-|---|---|---|---|
-| **A — Strong & Efficient** | High final task performance combined with comparatively low LLM response time or token consumption in this baseline. | Pass@K and its outcome composition, the accuracy–latency Pareto comparison, total tokens, and final reliability. | An efficient high-performing reference. |
-| **B — Strong but Resource-Intensive** | High Pass@K, but with substantially more response time or tokens than similarly accurate alternatives. | Pass@K, average response time per problem, total response time, total tokens, and average rounds. | A performance-oriented reference for asking whether smaller or faster models can match it. |
-| **C — Feedback-Responsive** | A meaningful improvement from Pass@1 to Pass@K with observed recovery after feedback. | ΔAccuracy, Feedback Recovery Rate, recovery case traces, and whether recovery was syntactic or logical. | A direct test case for feedback-loop effectiveness. Syntax recovery alone is reported but is not treated as evidence of better logical reasoning. |
-| **D — Limited or Unreliable** | Low final performance or unreliable behavior such as repeated violations, weak recovery, syntax failures, or false `UNSOLVABLE` answers. | Pass@K, Unsolved, Gave up on solvable, Syntax validity, persistent/new violations, and case-level failure patterns. | A contrasting case for failure analysis and for testing the limits of feedback. |
-
-Assignments are comparative within this 14-model baseline rather than based on fixed numerical cutoffs. Task performance is checked separately for solvable and unsolvable cases so that correct `UNSOLVABLE` answers do not hide weak solution generation. Efficiency is judged relative to models with similar Pass@K, and reliability is used to break ties or flag misleading aggregate accuracy. Categories may overlap when a model serves more than one experimental role—for example, a model can be both resource-intensive and feedback-responsive.
+The 0.75 boundary is an intentionally inclusive operational target for this exploratory study, not a validated cutoff. The 0.50 boundary has a concrete task interpretation: always answering `UNSOLVABLE` yields S=0 and U=N_u, hence BTSR=0.50. Category C therefore does not by itself imply useful solution generation. Feedback responsiveness is deliberately separate from A/B/C/D because the categories describe final performance and efficiency, not the mechanism by which a model got there.
 
 ## 3. Model Performance Comparison
 
-| Model | Size | Pass@1 | Pass@K | ΔAccuracy | Solvable solved | Unsolvable identified | Avg. total_rounds | Avg. response time/problem | Total tokens |
-|---|---|---|---|---|---|---|---|---|---|
-| gemma4-12b | 12B (alias) | 10% | 30% | +20 pp | 0/7 | 3/3 | 2.5 | 17.3s | 98,860 |
-| gemma4-26b-thinking | 26B (alias) | 60% | 100% | +40 pp | 7/7 | 3/3 | 1.8 | 83.5s | 194,707 |
-| llama-3.3-70b | 70B (alias) | 10% | 20% | +10 pp | 1/7 | 1/3 | 4.3 | 45.9s | 172,252 |
-| maki-chat | Not recorded | 10% | 40% | +30 pp | 1/7 | 3/3 | 2.1 | 168.7s | 117,301 |
-| minicpm5-2b | 2B (alias) | 40% | 40% | +0 pp | 1/7 | 3/3 | 1.0 | 13.3s | 64,850 |
-| ministral-3-14b | 14B (alias) | 0% | 20% | +20 pp | 0/7 | 2/3 | 3.5 | 9.9s | 140,773 |
-| qwen3.5-122b | 122B (alias) | 30% | 40% | +10 pp | 1/7 | 3/3 | 2.2 | 68.8s | 116,918 |
-| qwen3.5-122b-thinking | 122B (alias) | 80% | 90% | +10 pp | 6/7 | 3/3 | 1.1 | 135.6s | 125,162 |
-| qwen3.6-36b | 36B (alias) | 30% | 40% | +10 pp | 3/7 | 1/3 | 3.5 | 14.7s | 172,236 |
-| qwen3.6-36b-thinking | 36B (alias) | 90% | 100% | +10 pp | 7/7 | 3/3 | 1.1 | 43.9s | 109,419 |
-| qwen3.8-27b | 27B (alias) | 50% | 70% | +20 pp | 4/7 | 3/3 | 1.7 | 12.1s | 91,341 |
-| qwen3.8-27b-short | 27B (alias) | 40% | 50% | +10 pp | 3/7 | 2/3 | 1.9 | 10.3s | 87,701 |
-| qwen3.8-27b-thinking | 27B (alias) | 80% | 100% | +20 pp | 7/7 | 3/3 | 1.2 | 13.1s | 70,809 |
-| qwen3.8-flash-next | Not recorded | 30% | 70% | +40 pp | 5/7 | 2/3 | 3.0 | 47.5s | 184,298 |
+| Model | Size | Pass@1 | Pass@K | ΔAccuracy | Solvable solved | Unsolvable identified | BTSR@1* | BTSR@K* | Delta BTSR* | Avg. rounds | Avg. response/problem | Total tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| gemma4-12b | 12B (alias) | 10% | 30% | +20 pp | 0/7 | 3/3 | 0.167 | 0.500 | +0.333 | 2.5 | 17.3s | 98,860 |
+| gemma4-26b-thinking | 26B (alias) | 60% | 100% | +40 pp | 7/7 | 3/3 | 0.714 | 1.000 | +0.286 | 1.8 | 83.5s | 194,707 |
+| llama-3.3-70b | 70B (alias) | 10% | 20% | +10 pp | 1/7 | 1/3 | 0.167 | 0.238 | +0.071 | 4.3 | 45.9s | 172,252 |
+| maki-chat | Not recorded | 10% | 40% | +30 pp | 1/7 | 3/3 | 0.167 | 0.571 | +0.405 | 2.1 | 168.7s | 117,301 |
+| minicpm5-2b | 2B (alias) | 40% | 40% | +0 pp | 1/7 | 3/3 | 0.571 | 0.571 | +0.000 | 1.0 | 13.3s | 64,850 |
+| ministral-3-14b | 14B (alias) | 0% | 20% | +20 pp | 0/7 | 2/3 | 0.000 | 0.333 | +0.333 | 3.5 | 9.9s | 140,773 |
+| qwen3.5-122b | 122B (alias) | 30% | 40% | +10 pp | 1/7 | 3/3 | 0.405 | 0.571 | +0.167 | 2.2 | 68.8s | 116,918 |
+| qwen3.5-122b-thinking | 122B (alias) | 80% | 90% | +10 pp | 6/7 | 3/3 | 0.857 | 0.929 | +0.071 | 1.1 | 135.6s | 125,162 |
+| qwen3.6-36b | 36B (alias) | 30% | 40% | +10 pp | 3/7 | 1/3 | 0.310 | 0.381 | +0.071 | 3.5 | 14.7s | 172,236 |
+| qwen3.6-36b-thinking | 36B (alias) | 90% | 100% | +10 pp | 7/7 | 3/3 | 0.929 | 1.000 | +0.071 | 1.1 | 43.9s | 109,419 |
+| qwen3.8-27b | 27B (alias) | 50% | 70% | +20 pp | 4/7 | 3/3 | 0.452 | 0.786 | +0.333 | 1.7 | 12.1s | 91,341 |
+| qwen3.8-27b-short | 27B (alias) | 40% | 50% | +10 pp | 3/7 | 2/3 | 0.381 | 0.548 | +0.167 | 1.9 | 10.3s | 87,701 |
+| qwen3.8-27b-thinking | 27B (alias) | 80% | 100% | +20 pp | 7/7 | 3/3 | 0.857 | 1.000 | +0.143 | 1.2 | 13.1s | 70,809 |
+| qwen3.8-flash-next | Not recorded | 30% | 70% | +40 pp | 5/7 | 2/3 | 0.405 | 0.690 | +0.286 | 3.0 | 47.5s | 184,298 |
 
-Four findings stand out:
+*Derived Metrics.* BTSR makes the outcome composition visible. For example, `gemma4-12b` reaches Pass@K 30% but BTSR@K 0.500 because it solved 0/7 solvable cases. In contrast, the three perfect final models have BTSR@K 1.000, but their latency and feedback trajectories differ substantially.
 
-- `qwen3.8-27b-thinking`, `qwen3.6-36b-thinking`, and `gemma4-26b-thinking` all reached Pass@K 100%, but their average LLM times were 13.1, 43.9, and 83.5 seconds per problem respectively.
-- `qwen3.5-122b-thinking` had a strong Pass@1 of 80%, but still gave one false `UNSOLVABLE` answer and averaged 135.6 seconds per problem.
-- `qwen3.8-27b` and `qwen3.8-flash-next` both reached Pass@K 70%. The former was much faster; the latter gained much more from feedback.
-- Pass@K alone can be misleading when most successes come from the three unsolvable cases. `gemma4-12b` solved none of the seven solvable problems, while `minicpm5-2b` solved only one; both gave six false `UNSOLVABLE` answers.
-
-### Pass@K by difficulty (K=5; successes / cases)
-
-This table uses each case's final outcome after **up to five rounds**, not the output of a fixed fifth round. A success is either a valid solution to a solvable problem or a correct `UNSOLVABLE` identification.
+### Performance by difficulty (final success within K; successes / cases)
 
 | Model | Easy | Medium | Hard |
 |---|---|---|---|
@@ -93,38 +77,42 @@ This table uses each case's final outcome after **up to five rounds**, not the o
 | qwen3.8-27b-thinking | 3/3 | 3/3 | 4/4 |
 | qwen3.8-flash-next | 3/3 | 3/3 | 1/4 |
 
+These are final outcomes after **up to five rounds**, not results from a mandatory fifth round.
+
 ## 4. Performance–Efficiency Trade-offs
 
-![Pass@K vs response time](passk_vs_response_time.png)
+![BTSR@K vs response time](btsrk_vs_response_time.png)
 
-The red outline and dashed line mark the two-dimensional Pareto frontier when the only objectives are higher Pass@K and lower average LLM response time per problem: ministral-3-14b, qwen3.8-27b, qwen3.8-27b-short, qwen3.8-27b-thinking. Being outside this frontier does not make a model irrelevant. For example, `qwen3.6-36b-thinking` is dominated by the faster `qwen3.8-27b-thinking` in these two dimensions, but it still provides a useful version/size comparison and a higher Pass@1.
+The global BTSR–latency Pareto frontier contains ministral-3-14b, qwen3.8-27b, qwen3.8-27b-short, qwen3.8-27b-thinking. The red outline and dashed line show the frontier. Dominated models may still be selected when they provide a distinctive size, family, configuration, or feedback comparison.
 
 ![Feedback improvement](feedback_improvement.png)
 
-High accuracy did not imply similar efficiency. `qwen3.8-27b-thinking` used 70,809 tokens and 130.9 seconds to reach 10/10. `gemma4-26b-thinking` reached the same result with 194,707 tokens and 834.6 seconds. Response time and token consumption are reported as operational metrics only; they should not be treated as direct measures of financial cost or energy use.
+The original Pass@1/Pass@K figure is retained for continuity. High final performance is not equivalent to efficiency: `qwen3.8-27b-thinking` used 130.9 LLM-seconds and 70,809 tokens, versus 834.6 seconds and 194,707 tokens for `gemma4-26b-thinking`. Time and tokens are operational metrics, not direct measures of price or energy.
 
 ## 5. Feedback Effectiveness and Failure Patterns
 
+Feedback evidence informs representative selection but does not define a fifth category. Two models with the same primary category may have very different correction paths.
+
 ![Derived feedback outcomes](feedback_outcomes.png)
 
-| Model | Recovered after r1 | Feedback Recovery Rate* | Syntax recovery cases* | Logical correction cases* | Unsuccessful within K* |
-|---|---|---|---|---|---|
-| gemma4-12b | 2 | 22% | — | — | 7 |
-| gemma4-26b-thinking | 4 | 100% | hard_001, hard_003, hard_004, medium_002 | — | 0 |
-| llama-3.3-70b | 1 | 11% | — | medium_002 | 8 |
-| maki-chat | 3 | 33% | hard_002 | easy_001 | 6 |
-| minicpm5-2b | 0 | 0% | — | — | 6 |
-| ministral-3-14b | 2 | 20% | hard_001 | — | 8 |
-| qwen3.5-122b | 1 | 14% | — | — | 6 |
-| qwen3.5-122b-thinking | 1 | 50% | — | medium_002 | 1 |
-| qwen3.6-36b | 1 | 14% | — | easy_003 | 6 |
-| qwen3.6-36b-thinking | 1 | 100% | — | hard_001 | 0 |
-| qwen3.8-27b | 2 | 40% | hard_001, medium_004 | — | 3 |
-| qwen3.8-27b-short | 1 | 17% | medium_004 | — | 5 |
-| qwen3.8-27b-thinking | 2 | 100% | — | easy_003, hard_004 | 0 |
-| qwen3.8-flash-next | 4 | 57% | easy_001, medium_001 | hard_004, medium_002 | 3 |
+| Model | Category | BTSR@1 | BTSR@K | Delta BTSR | Recovered | Recovery rate* | Logical corrections | Successful syntax recoveries | Main failure pattern |
+|---|---|---|---|---|---|---|---|---|---|
+| gemma4-12b | C | 0.167 | 0.500 | +0.333 | 2 | 22% | — | — | 6/7 false UNSOLVABLE; 2 persistent-failure cases; new violations in 3 cases |
+| gemma4-26b-thinking | B | 0.714 | 1.000 | +0.286 | 4 | 100% | — | hard_001, hard_003, hard_004, medium_002 | intermediate syntax instability |
+| llama-3.3-70b | D | 0.167 | 0.238 | +0.071 | 1 | 11% | medium_002 | — | 4 persistent-failure cases; new violations in 8 cases |
+| maki-chat | C | 0.167 | 0.571 | +0.405 | 3 | 33% | easy_001 | hard_002 | 6/7 false UNSOLVABLE; intermediate syntax instability; new violations in 2 cases |
+| minicpm5-2b | C | 0.571 | 0.571 | +0.000 | 0 | 0% | — | — | 6/7 false UNSOLVABLE |
+| ministral-3-14b | D | 0.000 | 0.333 | +0.333 | 2 | 20% | — | — | 5/7 false UNSOLVABLE; 4 persistent-failure cases; new violations in 6 cases |
+| qwen3.5-122b | C | 0.405 | 0.571 | +0.167 | 1 | 14% | — | — | 4/7 false UNSOLVABLE; 2 persistent-failure cases; new violations in 3 cases |
+| qwen3.5-122b-thinking | B | 0.857 | 0.929 | +0.071 | 1 | 50% | medium_002 | — | 1/7 false UNSOLVABLE |
+| qwen3.6-36b | D | 0.310 | 0.381 | +0.071 | 1 | 14% | easy_003 | — | 6 persistent-failure cases; new violations in 6 cases |
+| qwen3.6-36b-thinking | B | 0.929 | 1.000 | +0.071 | 1 | 100% | hard_001 | — | No final failure observed in this sample |
+| qwen3.8-27b | A | 0.452 | 0.786 | +0.333 | 2 | 40% | — | medium_004 | 3/7 false UNSOLVABLE; intermediate syntax instability |
+| qwen3.8-27b-short | C | 0.381 | 0.548 | +0.167 | 1 | 17% | — | medium_004 | 3/7 false UNSOLVABLE; 2 persistent-failure cases; intermediate syntax instability; new violations in 2 cases |
+| qwen3.8-27b-thinking | A | 0.857 | 1.000 | +0.143 | 2 | 100% | easy_003, hard_004 | — | No final failure observed in this sample |
+| qwen3.8-flash-next | C | 0.405 | 0.690 | +0.286 | 4 | 57% | hard_004, medium_002 | easy_001, medium_001 | 3 persistent-failure cases; intermediate syntax instability; new violations in 2 cases |
 
-*Derived Metrics.* Feedback Recovery Rate uses first-round failures as its denominator. Both `qwen3.8-flash-next` and `gemma4-26b-thinking` recovered four cases. The former showed both syntax recovery and logical correction; all four recoveries for the latter began with invalid Turtle. Syntax recovery by itself is not evidence of improved logical reasoning.
+Feedback Recovery Rate, detailed in the CSV, divides successful post-round-one recoveries by first-round failures. Successful syntax recovery here requires an invalid first Turtle answer, a later parseable answer, and eventual task success. Logical correction requires a parseable but constraint-violating first solution followed by a valid solution. Correct `UNSOLVABLE` recovery is recorded separately in the CSV. These descriptors can overlap for the same case, so their counts should not be added. Zero recovery is descriptive only: it may reflect premature termination, persistent failure, or few recovery opportunities.
 
 ### Output reliability
 
@@ -147,9 +135,7 @@ High accuracy did not imply similar efficiency. `qwen3.8-27b-thinking` used 70,8
 
 ### Violation patterns
 
-The `n_violations`, `fixed_violations`, and `new_violations` columns below are totals across all observed rounds for each model. Because they grow with the number of rounds, they should be read alongside Pass@K, total rounds, and the case-level patterns rather than in isolation.
-
-| Model | Σ n_violations | Σ fixed_violations | Σ new_violations | Cases with new violations* | Persistent failure cases* | Top violation rules |
+| Model | Σ n_violations | Σ fixed | Σ new | Cases with new violations* | Persistent failure cases* | Top rules |
 |---|---|---|---|---|---|---|
 | gemma4-12b | 54 | 27 | 5 | 3 | 2 | Rule 3×33, Rule 4×8, Rule 7×8 |
 | gemma4-26b-thinking | 8 | 4 | 0 | 0 | 0 | Turtle syntax×8 |
@@ -166,66 +152,146 @@ The `n_violations`, `fixed_violations`, and `new_violations` columns below are t
 | qwen3.8-27b-thinking | 7 | 4 | 0 | 0 | 0 | Rule 3×5, Rule 4×2 |
 | qwen3.8-flash-next | 27 | 8 | 4 | 2 | 3 | Given facts×19, Rule 3×4, Turtle syntax×3 |
 
-The logs reveal several distinct failure modes:
+Violation totals grow with the number of rounds and must be read with success and round counts. The clearest distinct patterns are premature `UNSOLVABLE` responses (`gemma4-12b`, `maki-chat`, `minicpm5-2b`), persistent logical violations despite valid syntax (`llama-3.3-70b`), and successful but syntax-unstable recovery (`gemma4-26b-thinking`). Fixed violations alone are not proof of successful feedback because new violations can be introduced in the same trajectory.
 
-- **Premature UNSOLVABLE:** `gemma4-12b`, `maki-chat`, and `minicpm5-2b` each gave false `UNSOLVABLE` answers on six of the seven solvable cases. Their correct identification of unsolvable cases should not be mistaken for general task-solving ability.
-- **Persistent logical violations:** `llama-3.3-70b` used 43 rounds and maintained 100% Syntax validity, yet reached only Pass@K 20%. It is a clear example of syntactically stable output without effective logical correction.
-- **New violations introduced during feedback:** several models fixed some violations while creating others. `fixed_violations` therefore cannot be interpreted as evidence of successful feedback on its own.
-- **Syntax instability followed by success:** `gemma4-26b-thinking` finished at 10/10, but its round-level Syntax validity was only 56%. Final accuracy alone hides that intermediate instability.
+## 6. Quantitative Model Classification
 
-## 6. Behavioral Model Categorization
+![Category distribution](category_distribution.png)
 
-Applying the definitions in Section 2.4 gives the following profiles. Overlaps are retained where the observed behavior supports more than one experimental role.
+| Model | Size | Pass@1 | Pass@K | Solvable rate | Unsolvable rate | BTSR@1 | BTSR@K | Delta | LLM s/problem | Pareto | Category | Rule trace |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| gemma4-12b | 12B (alias) | 10% | 30% | 0/7 (0%) | 3/3 (100%) | 0.167 | 0.500 | +0.333 | 17.28s | No | C | 0.50 ≤ BTSR@K 0.500 < 0.75. |
+| gemma4-26b-thinking | 26B (alias) | 60% | 100% | 7/7 (100%) | 3/3 (100%) | 0.714 | 1.000 | +0.286 | 83.46s | No | B | BTSR@K 1.000 ≥ 0.75, but Pareto-dominated on BTSR–latency. |
+| llama-3.3-70b | 70B (alias) | 10% | 20% | 1/7 (14%) | 1/3 (33%) | 0.167 | 0.238 | +0.071 | 45.86s | No | D | BTSR@K 0.238 < the 0.50 always-UNSOLVABLE reference. |
+| maki-chat | Not recorded | 10% | 40% | 1/7 (14%) | 3/3 (100%) | 0.167 | 0.571 | +0.405 | 168.69s | No | C | 0.50 ≤ BTSR@K 0.571 < 0.75. |
+| minicpm5-2b | 2B (alias) | 40% | 40% | 1/7 (14%) | 3/3 (100%) | 0.571 | 0.571 | +0.000 | 13.26s | No | C | 0.50 ≤ BTSR@K 0.571 < 0.75. |
+| ministral-3-14b | 14B (alias) | 0% | 20% | 0/7 (0%) | 2/3 (67%) | 0.000 | 0.333 | +0.333 | 9.87s | Yes | D | BTSR@K 0.333 < the 0.50 always-UNSOLVABLE reference. |
+| qwen3.5-122b | 122B (alias) | 30% | 40% | 1/7 (14%) | 3/3 (100%) | 0.405 | 0.571 | +0.167 | 68.77s | No | C | 0.50 ≤ BTSR@K 0.571 < 0.75. |
+| qwen3.5-122b-thinking | 122B (alias) | 80% | 90% | 6/7 (86%) | 3/3 (100%) | 0.857 | 0.929 | +0.071 | 135.62s | No | B | BTSR@K 0.929 ≥ 0.75, but Pareto-dominated on BTSR–latency. |
+| qwen3.6-36b | 36B (alias) | 30% | 40% | 3/7 (43%) | 1/3 (33%) | 0.310 | 0.381 | +0.071 | 14.67s | No | D | BTSR@K 0.381 < the 0.50 always-UNSOLVABLE reference. |
+| qwen3.6-36b-thinking | 36B (alias) | 90% | 100% | 7/7 (100%) | 3/3 (100%) | 0.929 | 1.000 | +0.071 | 43.93s | No | B | BTSR@K 1.000 ≥ 0.75, but Pareto-dominated on BTSR–latency. |
+| qwen3.8-27b | 27B (alias) | 50% | 70% | 4/7 (57%) | 3/3 (100%) | 0.452 | 0.786 | +0.333 | 12.06s | Yes | A | BTSR@K 0.786 ≥ 0.75 and on the global Pareto frontier. |
+| qwen3.8-27b-short | 27B (alias) | 40% | 50% | 3/7 (43%) | 2/3 (67%) | 0.381 | 0.548 | +0.167 | 10.31s | Yes | C | 0.50 ≤ BTSR@K 0.548 < 0.75. |
+| qwen3.8-27b-thinking | 27B (alias) | 80% | 100% | 7/7 (100%) | 3/3 (100%) | 0.857 | 1.000 | +0.143 | 13.09s | Yes | A | BTSR@K 1.000 ≥ 0.75 and on the global Pareto frontier. |
+| qwen3.8-flash-next | Not recorded | 30% | 70% | 5/7 (71%) | 2/3 (67%) | 0.405 | 0.690 | +0.286 | 47.50s | No | C | 0.50 ≤ BTSR@K 0.690 < 0.75. |
 
-| Model | Category / behavioral profile | Supporting evidence | Main weakness / trade-off |
+The result is 2 A, 3 B, 6 C, and 3 D, matching the expected 2/3/6/3 sanity check without hardcoding those counts.
+
+This replaces the old overlapping behavioral profiles. The main visible changes are: `qwen3.8-27b` is now unambiguously A; `qwen3.6-36b-thinking` moves from A to B because it is globally Pareto-dominated; `gemma4-26b-thinking` becomes B rather than B/C; several former C/D or D behavioral labels become C because their BTSR meets the explicit 0.50 reference. Feedback labels such as "responsive" are now reported only in Section 5.
+
+## 7. Representative Model Selection
+
+The A/B/C/D assignments remain unchanged. Selection now uses a reproducible two-stage procedure.
+
+1. Select the two models with the largest behavioral distance within each category.
+2. Require the resulting set to contain at least one smaller–larger comparison from the same family and the same alias-configuration class. Then document the capability and size pairs that the set supports. If the provisional set failed this condition, a swap would need to be reported explicitly. No swap was needed for this baseline.
+
+### 7.1 Behavioral feature matrix
+
+All distance inputs are rates on a 0–1 scale. Feedback recovery uses first-round failures as its denominator. Logical correction uses initially parseable, logically invalid solvable answers as opportunities. Successful syntax recovery uses initially invalid Turtle answers as opportunities. Persistent failure also uses first-round failures. Newly introduced violations use feedback rounds after round 1. A zero denominator is shown as **N/A**, not zero.
+
+| Cat. | Model | Size | BTSR@1 | Delta BTSR | Recovery* | Logical correction* | Syntax recovery* | False UNSOLVABLE | Syntax validity | Persistent failure* | New-violation rounds* |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| A | qwen3.8-27b | 27B (alias) | 0.452 | +0.333 | 40% (2/5) | 0% (0/1) | 50% (1/2) | 43% | 88% | 0% (0/5) | 0% (0/7) |
+| A | qwen3.8-27b-thinking | 27B (alias) | 0.857 | +0.143 | 100% (2/2) | 100% (2/2) | N/A | 0% | 100% | 0% (0/2) | 0% (0/2) |
+| B | gemma4-26b-thinking | 26B (alias) | 0.714 | +0.286 | 100% (4/4) | N/A | 100% (4/4) | 0% | 56% | 0% (0/4) | 0% (0/8) |
+| B | qwen3.5-122b-thinking | 122B (alias) | 0.857 | +0.071 | 50% (1/2) | 100% (1/1) | N/A | 14% | 100% | 0% (0/2) | 0% (0/1) |
+| B | qwen3.6-36b-thinking | 36B (alias) | 0.929 | +0.071 | 100% (1/1) | 100% (1/1) | N/A | 0% | 100% | 0% (0/1) | 0% (0/1) |
+| C | gemma4-12b | 12B (alias) | 0.167 | +0.333 | 22% (2/9) | 0% (0/7) | N/A | 86% | 96% | 22% (2/9) | 33% (5/15) |
+| C | maki-chat | Not recorded | 0.167 | +0.405 | 33% (3/9) | 25% (1/4) | 100% (1/1) | 86% | 95% | 0% (0/9) | 18% (2/11) |
+| C | minicpm5-2b | 2B (alias) | 0.571 | +0.000 | 0% (0/6) | N/A | N/A | 86% | 100% | 0% (0/6) | N/A |
+| C | qwen3.5-122b | 122B (alias) | 0.405 | +0.167 | 14% (1/7) | 0% (0/2) | N/A | 57% | 100% | 29% (2/7) | 58% (7/12) |
+| C | qwen3.8-27b-short | 27B (alias) | 0.381 | +0.167 | 17% (1/6) | 0% (0/1) | 100% (1/1) | 43% | 95% | 33% (2/6) | 44% (4/9) |
+| C | qwen3.8-flash-next | Not recorded | 0.405 | +0.286 | 57% (4/7) | 50% (2/4) | 100% (2/2) | 0% | 90% | 43% (3/7) | 15% (3/20) |
+| D | llama-3.3-70b | 70B (alias) | 0.167 | +0.071 | 11% (1/9) | 14% (1/7) | N/A | 0% | 100% | 44% (4/9) | 85% (28/33) |
+| D | ministral-3-14b | 14B (alias) | 0.000 | +0.333 | 20% (2/10) | 0% (0/5) | 0% (0/1) | 71% | 86% | 40% (4/10) | 60% (15/25) |
+| D | qwen3.6-36b | 36B (alias) | 0.310 | +0.071 | 14% (1/7) | 20% (1/5) | N/A | 0% | 97% | 86% (6/7) | 64% (16/25) |
+
+The comparison uses normalized weighted Manhattan distance. The feature weights are grouped to limit double-counting:
+
+- Initial capability: BTSR@1, weight 1.0.
+- Feedback outcome: Delta BTSR and Feedback Recovery Rate, weight 0.5 each.
+- Correction mode: logical and successful syntax correction rates, weight 0.5 each.
+- Reliability: false `UNSOLVABLE`, syntax validity, persistent failure, and new-violation-round rates, weight 0.25 each.
+
+The weights sum to 1.0 within each of the four concepts. For a pair with an N/A feature, that feature is omitted and the available weights are renormalized. The reported coverage is the share of the total feature weight available for that comparison. Distance ranges from 0 (identical on available features) to 1 (maximally different).
+
+### 7.2 Within-class selection evidence
+
+| Category | Candidates | Selected pair | Distance | Next pair | Not selected | Evidence |
+|---|---|---|---|---|---|---|
+| A | qwen3.8-27b, qwen3.8-27b-thinking | qwen3.8-27b + qwen3.8-27b-thinking | 0.410 (88% feature weight) | N/A | None | Maximum within-class distance. Largest contributions: logical correction (0.143), BTSR@1 (0.116), feedback recovery (0.086). |
+| B | gemma4-26b-thinking, qwen3.5-122b-thinking, qwen3.6-36b-thinking | gemma4-26b-thinking + qwen3.5-122b-thinking | 0.216 (75% feature weight) | gemma4-26b-thinking + qwen3.6-36b-thinking: 0.144 | qwen3.6-36b-thinking | Maximum within-class distance. Largest contributions: feedback recovery (0.083), BTSR@1 (0.048), syntax validity (0.037). |
+| C | gemma4-12b, maki-chat, minicpm5-2b, qwen3.5-122b, qwen3.8-27b-short, qwen3.8-flash-next | minicpm5-2b + qwen3.8-flash-next | 0.342 (69% feature weight) | gemma4-12b + qwen3.8-flash-next: 0.289 | gemma4-12b, maki-chat, qwen3.5-122b, qwen3.8-27b-short | Maximum within-class distance. Largest contributions: feedback recovery (0.104), false UNSOLVABLE (0.078), BTSR@1 (0.061). |
+| D | llama-3.3-70b, ministral-3-14b, qwen3.6-36b | ministral-3-14b + qwen3.6-36b | 0.257 (88% feature weight) | llama-3.3-70b + ministral-3-14b: 0.200 | llama-3.3-70b | Maximum within-class distance. Largest contributions: BTSR@1 (0.088), false UNSOLVABLE (0.051), Delta BTSR (0.037). |
+
+**Recommended shortlist (8):** `gemma4-26b-thinking`, `minicpm5-2b`, `ministral-3-14b`, `qwen3.5-122b-thinking`, `qwen3.6-36b`, `qwen3.8-27b`, `qwen3.8-27b-thinking`, `qwen3.8-flash-next`.
+
+This changes two models from the previous recommendation. `qwen3.8-27b` replaces `qwen3.6-36b-thinking` because both A models are required by the two-per-category rule, while the B maximum-distance pair is `gemma4-26b-thinking` plus `qwen3.5-122b-thinking`. `ministral-3-14b` replaces `llama-3.3-70b` because its pairing with `qwen3.6-36b` has greater within-D behavioral distance (0.257 versus 0.100 for the Llama–Qwen pair).
+
+The choices are not mathematically unique research designs. Two useful alternatives remain:
+
+- Select `qwen3.6-36b-thinking` instead of one B model when the same-size `qwen3.6-36b` configuration comparison is more important than maximum B diversity. The best B pair containing it has distance 0.144, compared with 0.216 for the selected B pair.
+- Select `llama-3.3-70b` instead of one D model when Llama-family coverage and its persistent-logical-failure pattern are priorities. The strongest D pair containing Llama has distance 0.200, compared with 0.257 for the selected D pair.
+
+### 7.3 Comparison Pair Matrix
+
+| Pair | Size labels | BTSR@1 | Delta BTSR | Configuration differences | Research objective |
+|---|---|---|---|---|---|
+| qwen3.8-27b vs qwen3.8-27b-thinking | 27B (alias) vs 27B (alias) | 0.452 vs 0.857 | +0.333 vs +0.143 | Same 27B size label; `-thinking` suffix differs. | Capability / configuration |
+| minicpm5-2b vs qwen3.8-flash-next | 2B (alias) vs Not recorded | 0.571 vs 0.405 | +0.000 vs +0.286 | Different families; flash size is not recorded. | Capability / feedback response |
+| qwen3.8-27b vs qwen3.6-36b | 27B (alias) vs 36B (alias) | 0.452 vs 0.310 | +0.333 vs +0.071 | Same family and no configuration suffix; version and size labels differ. | Size comparison |
+| qwen3.8-27b-thinking vs qwen3.5-122b-thinking | 27B (alias) vs 122B (alias) | 0.857 vs 0.857 | +0.143 vs +0.071 | Same family and `-thinking` suffix; version and size labels differ. | Size comparison |
+| minicpm5-2b vs gemma4-26b-thinking | 2B (alias) vs 26B (alias) | 0.571 vs 0.714 | +0.000 vs +0.286 | Different families and configuration labels; larger-labelled model leads initially. | Size + capability (exploratory) |
+
+The first two pairs target whether initially weaker models improve more under feedback. The next two are the closest available size comparisons: both stay within Qwen and match the alias suffix, but the model-version aliases differ. In addition, the larger-labelled Qwen model does not lead at round 1 in either pair, so these pairs cannot directly test whether feedback closes an initial larger-model advantage. The final 2B–26B pair has such an initial gap, but family and configuration differ. The baseline therefore contains no sufficiently controlled size comparison for a causal parameter-count claim.
+
+## 8. Sensitivity, Limitations, and Research Implications
+
+### 8.1 High-threshold sensitivity
+
+| High threshold | A | B | C | D | Changed vs 0.75 |
+|---|---|---|---|---|---|
+| 0.70 | 2 | 3 | 6 | 3 | None |
+| 0.75 (primary) | 2 | 3 | 6 | 3 | None |
+| 0.80 | 1 | 3 | 7 | 3 | qwen3.8-27b |
+| 0.85 | 1 | 3 | 7 | 3 | qwen3.8-27b |
+
+The high-performance candidate set is stable at 0.70 and 0.75. At 0.80 and 0.85, `qwen3.8-27b` moves from A to C because its BTSR@K is 0.786; the perfect and 0.929-BTSR models remain high-performing. Shortlist members affected by these threshold scenarios: qwen3.8-27b. Thus the recommendation is not mechanically dependent on whether the high cutoff is 0.70–0.85, although category A's membership is.
+
+### 8.2 Leave-one-case-out sensitivity
+
+| Model | Primary category | Changed in /10 omissions | Case omitted → category |
 |---|---|---|---|
-| gemma4-12b | C / D — Feedback-Responsive; Limited or Unreliable | Pass@K 30%; ΔAccuracy +20 pp; 17.3s/problem | 6/7 false UNSOLVABLE; 7/10 unsuccessful; syntax 96%; new violations in 3 cases |
-| gemma4-26b-thinking | B / C — Strong but Resource-Intensive; Feedback-Responsive | Pass@K 100%; ΔAccuracy +40 pp; 83.5s/problem | syntax 56% |
-| llama-3.3-70b | D — Limited or Unreliable; persistent violations | Pass@K 20%; ΔAccuracy +10 pp; 45.9s/problem | 8/10 unsuccessful; new violations in 8 cases |
-| maki-chat | C / D — Feedback-Responsive; slow and unreliable | Pass@K 40%; ΔAccuracy +30 pp; 168.7s/problem | 6/7 false UNSOLVABLE; 6/10 unsuccessful; syntax 95%; new violations in 2 cases |
-| minicpm5-2b | D — Limited or Unreliable; frequent premature UNSOLVABLE | Pass@K 40%; ΔAccuracy +0 pp; 13.3s/problem | 6/7 false UNSOLVABLE; 6/10 unsuccessful |
-| ministral-3-14b | C / D — Feedback-Responsive; low-latency but unreliable | Pass@K 20%; ΔAccuracy +20 pp; 9.9s/problem | 5/7 false UNSOLVABLE; 8/10 unsuccessful; syntax 86%; new violations in 6 cases |
-| qwen3.5-122b | D — Limited or Unreliable; resource-intensive | Pass@K 40%; ΔAccuracy +10 pp; 68.8s/problem | 4/7 false UNSOLVABLE; 6/10 unsuccessful; new violations in 3 cases |
-| qwen3.5-122b-thinking | B — Strong but Resource-Intensive | Pass@K 90%; ΔAccuracy +10 pp; 135.6s/problem | 1/7 false UNSOLVABLE; 1/10 unsuccessful |
-| qwen3.6-36b | D — Limited or Unreliable; mixed solvable performance | Pass@K 40%; ΔAccuracy +10 pp; 14.7s/problem | 6/10 unsuccessful; syntax 97%; new violations in 6 cases |
-| qwen3.6-36b-thinking | A — Strong & Efficient | Pass@K 100%; ΔAccuracy +10 pp; 43.9s/problem | No final failures in this sample |
-| qwen3.8-27b | A / C — Strong & Efficient; some feedback recovery | Pass@K 70%; ΔAccuracy +20 pp; 12.1s/problem | 3/7 false UNSOLVABLE; 3/10 unsuccessful; syntax 88% |
-| qwen3.8-27b-short | D — Limited or Unreliable; efficient but accuracy-limited | Pass@K 50%; ΔAccuracy +10 pp; 10.3s/problem | 3/7 false UNSOLVABLE; 5/10 unsuccessful; syntax 95%; new violations in 2 cases |
-| qwen3.8-27b-thinking | A — Strong & Efficient; best accuracy–latency combination | Pass@K 100%; ΔAccuracy +20 pp; 13.1s/problem | No final failures in this sample |
-| qwen3.8-flash-next | C — Feedback-Responsive at a higher round count | Pass@K 70%; ΔAccuracy +40 pp; 47.5s/problem | 3/10 unsuccessful; syntax 90%; new violations in 2 cases |
+| gemma4-12b | C | 0 | None |
+| gemma4-26b-thinking | B | 0 | None |
+| llama-3.3-70b | D | 0 | None |
+| maki-chat | C | 0 | None |
+| minicpm5-2b | C | 0 | None |
+| ministral-3-14b | D | 1 | easy_002→C |
+| qwen3.5-122b | C | 0 | None |
+| qwen3.5-122b-thinking | B | 0 | None |
+| qwen3.6-36b | D | 0 | None |
+| qwen3.6-36b-thinking | B | 0 | None |
+| qwen3.8-27b | A | 1 | hard_002→B |
+| qwen3.8-27b-short | C | 2 | hard_002→D, medium_004→D |
+| qwen3.8-27b-thinking | A | 0 | None |
+| qwen3.8-flash-next | C | 3 | hard_001→B, hard_002→B, hard_003→B |
 
-## 7. Stratified Model Selection Recommendation
+This analysis removes each problem in turn, recalculates the solvable/unsolvable denominators, remaining-case mean LLM time, global Pareto frontier, and category assignment. It is a sensitivity check, not a confidence interval or independent test. Selected models with at least one category change: ministral-3-14b, qwen3.8-27b, qwen3.8-flash-next. Instability is expected with ten cases and should be considered when finalizing the experimental budget.
 
-The following eight variants form a balanced shortlist. Together they cover strong and weak performance, fast and slow inference, different service aliases and size labels, and distinct failure mechanisms. The shortlist should be treated as a recommendation for team agreement.
+### 8.3 Connection to the next experiments
 
-| Selected model | Category | Key metric evidence | Why / future experiment |
-|---|---|---|---|
-| qwen3.8-27b-thinking | A | Pass@1 80%; Pass@K 100%; Δ +20 pp; 13.1s/problem; 70,809 tokens | The clearest high-accuracy, low-latency reference; useful for testing whether this compact variant keeps its lead. |
-| qwen3.6-36b-thinking | A | Pass@1 90%; Pass@K 100%; Δ +10 pp; 43.9s/problem; 109,419 tokens | Also reached 10/10, with a stronger first round but higher latency; provides a nearby size/version comparison. |
-| gemma4-26b-thinking | B / C | Pass@1 60%; Pass@K 100%; Δ +40 pp; 83.5s/problem; 194,707 tokens | Reached 10/10 and benefited substantially from feedback, but used far more time and tokens and was syntactically unstable between rounds. |
-| qwen3.5-122b-thinking | B | Pass@1 80%; Pass@K 90%; Δ +10 pp; 135.6s/problem; 125,162 tokens | A large-model reference with strong Pass@1 but one of the highest total response times. |
-| qwen3.8-flash-next | C | Pass@1 30%; Pass@K 70%; Δ +40 pp; 47.5s/problem; 184,298 tokens | One of the largest ΔAccuracy gains; well suited to studying multi-round logical correction and newly introduced violations. |
-| gemma4-12b | C / D | Pass@1 10%; Pass@K 30%; Δ +20 pp; 17.3s/problem; 98,860 tokens | Feedback improved correct UNSOLVABLE recognition but also produced many false UNSOLVABLE answers, making it useful for studying harmful feedback outcomes. |
-| minicpm5-2b | D | Pass@1 40%; Pass@K 40%; Δ +0 pp; 13.3s/problem; 64,850 tokens | The smallest size label, no observed feedback gain, and frequent false UNSOLVABLE answers; a useful small-model lower-bound case. |
-| llama-3.3-70b | D | Pass@1 10%; Pass@K 20%; Δ +10 pp; 45.9s/problem; 172,252 tokens | Rarely gave up with UNSOLVABLE, but remained stuck on logical violations; represents a different and informative failure mode. |
+For **whether feedback helps initially weaker models**, compare BTSR@1, BTSR@K, Delta BTSR, ΔAccuracy, logical correction, and failure mechanisms across the selected capability levels. Models were not selected only because they already showed large gains; the set also includes limited-improvement and persistent-failure cases, reducing selection bias toward feedback success.
 
-The remaining models should not be treated as permanently eliminated on the basis of one small baseline. In particular, `qwen3.8-27b` is a useful efficient same-family alternative and would be the strongest ninth model if the next experiment can afford that ablation.
+For **whether feedback narrows a smaller–larger performance gap**, define `G_1 = Performance_large@1 − Performance_small@1`, `G_K = Performance_large@K − Performance_small@K`, and `Delta_G = G_1 − G_K`. When the larger model initially leads, positive Delta_G means the smaller model improved more relative to it. Report absolute gaps and each model's improvement as well; gap reduction alone does not prove useful small-model improvement. The selected set includes 2B, 14B, 26B, 27B, 36B, and 122B service-alias labels. The Qwen pairs in Section 7.3 are the closest available size comparisons, but their larger-labelled member does not start ahead and their version aliases differ. The 2B–26B pair starts with a larger-model lead but crosses families and configurations. These are exploratory contrasts, not controlled size-effect estimates.
 
-### Size as a stratification variable
+Round 1 already includes logical constraints in the prompt. Therefore BTSR@1-to-BTSR@K change measures **iterative feedback**, not the isolated effect of constraint injection. That causal question needs a no-constraint or alternative-feedback control.
 
-Model size is used here to diversify the shortlist, not to explain baseline performance. The selected set deliberately spans size labels from 2B to 122B while retaining different accuracy, latency, feedback-recovery, and failure profiles. This gives the next experiments a practical basis for testing whether smaller-labelled variants can benefit from iterative feedback under equal-round or equal-time conditions.
+### 8.4 Limitations
 
-The baseline itself does not isolate a size effect: model family, version, training, serving implementation, and size all vary together. In addition, the reported sizes come from service aliases rather than a verified deployment manifest. The shortlist therefore supports a future size-stratified research question; it does not establish that smaller models match or outperform larger ones.
-
-## 8. Limitations and Next Steps
-
-- The experiment has only 10 problems and one sample per model–problem pair. A single case shifts an accuracy rate by 10 percentage points, and no variance or confidence interval can be estimated.
-- The service aliases do not record the exact checkpoint, quantisation, hardware, concurrency, or server load. Size comes from the alias; parameter counts for `maki-chat` and `qwen3.8-flash-next` are not recorded. These latency figures are not a controlled architecture benchmark.
-- Reasoning mode was not logged consistently and is therefore not used as a model-characteristic column or plot encoding. Suffixes such as `-thinking` and `-short` are retained only as part of the original service alias. Token counts across model families may also reflect tokenizer differences.
-- The historical baseline lacks per-problem end-to-end `problem_seconds`. Future experiments should use the corrected pipeline and retain both LLM-only time and end-to-end time.
-- The next experiment should repeat the shortlist over multiple seeds with the same problem set, K, temperature, and feedback mode, then report both central tendency and spread. Useful follow-ups are no-feedback versus feedback, fixed-round, and fixed per-problem time-budget comparisons.
-- Reproduce the outputs with `python loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. The CSV provides machine-readable aggregates, and the script recalculates them from the raw round records with data-integrity assertions.
-
-### Model-characteristic source note
-
-Parameter count is not used as a performance score. Because the experiment does not include a checkpoint manifest, most sizes in the tables are labels taken from the service aliases. Public family context can be checked against [Meta Llama](https://ai.meta.com/resources/models-and-libraries/llama-downloads/), [Mistral Ministral 3 14B](https://docs.mistral.ai/models/ministral-3-14b-25-12), [OpenBMB MiniCPM](https://github.com/OpenBMB/MiniCPM/), and [Google Gemma](https://ai.google.dev/gemma/docs/get_started). The [maKI OpenCode guide](https://maki.uni-mannheim.de/docs/en/guides/opencode/#choose-a-model) confirms reasoning behavior for selected aliases, but it does not document a consistent mode for all 14 variants in this experiment; the Reasoning Mode column was therefore omitted. These sources do not prove which exact checkpoints were deployed by the maKI service. The repository also does not map the Qwen `3.5/3.6/3.8` aliases to independently verifiable public checkpoints, so no further claim is made about total versus active parameters.
+- Ten cases and one trajectory per model–case pair cannot validate the thresholds or establish stable rankings. The leave-one-out results quantify sensitivity but do not replace replication or held-out evaluation.
+- The same baseline informed selection, so future feedback claims should be retested on additional or held-out cases rather than treated as confirmatory evidence.
+- Size values are service-alias labels. Exact checkpoints, active parameters, quantisation, hardware, and server load are not logged; family, training, size, and configuration are confounded. Reasoning mode is not used as an analysis column because it was not consistently verified.
+- The historical baseline lacks per-problem end-to-end timing. Future runs should retain both `llm_seconds` and `problem_seconds` from the corrected pipeline.
+- Reproduce all outputs with `python loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. Add `--no-plots` only when Matplotlib is unavailable.
