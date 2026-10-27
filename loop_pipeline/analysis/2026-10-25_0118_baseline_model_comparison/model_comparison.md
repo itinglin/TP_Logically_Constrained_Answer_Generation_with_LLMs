@@ -4,38 +4,83 @@
 
 This report refines the comparison of all 14 variants in `2026-10-25_0118_baseline`. It first classifies models by final balanced task performance and LLM latency, then uses feedback behavior, reliability, size labels, and family contrasts to recommend a smaller set for future experiments. The research goal is to test whether iterative logical feedback helps initially weaker models and whether it can narrow performance gaps between smaller- and larger-labelled models.
 
-The baseline contains 10 problems (7 solvable, 3 unsolvable), up to five sequential feedback rounds, temperature 0.7, detailed feedback, and no precheck. This analysis uses the existing logs only: **no inference was rerun and no source result or ground-truth file was changed**. With one trajectory per model–case pair and only ten cases, the classification is exploratory rather than statistically validated.
+The baseline contains 10 problems (7 solvable, 3 unsolvable), up to five sequential feedback rounds, temperature 0.7, detailed feedback, and no precheck.
 
 ## 2. Evaluation Framework and Classification Methodology
 
-### 2.1 Existing metrics and timing boundary
+### 2.1 Overall Pipeline
 
-The repository's original terminology is retained: Pass@1, Pass@K (K=5), ΔAccuracy, Solvable solved, Unsolvable identified, Unsolved, Gave up on solvable, total_rounds, Syntax validity, tokens, and response time. Pass@K means success within up to five sequential feedback rounds, not conventional independent-sample pass@k.
+**Step 1 — Baseline Evaluation**
 
-`stats.jsonl` contains 309 round records and complete coverage of 14 × 10 model–case pairs. First-round success is reconstructed directly from `expected_solvable` with the logged `conforms` and `unsolvable` checker fields. Final success uses the existing `solved` and `unsolvable_correct` outcomes. There are no `checker_mismatch` outcomes.
+Evaluate all 14 models using the existing experimental metrics:
 
-Response time is LLM-only time. Average response time per problem sums every attempted round for a model and divides by ten. The historical logs do not contain `problem_seconds`, so per-problem end-to-end time cannot be recovered. The 6,888.3-second experiment duration is consistent with the monotonic timer and model batch times; the local timestamps cross the Europe/Berlin daylight-saving rollback.
+- **Task performance:** Pass@1, Pass@K, solvable/unsolvable success.
+- **Efficiency:** Response time, token consumption, total rounds.
+- **Feedback effectiveness:** ΔAccuracy, recovery rate, logical/syntax correction.
+- **Output reliability:** False UNSOLVABLE, syntax validity, persistent/new violations.
 
-### 2.2 Derived Metric: Balanced Task Success Rate
+**Step 2 — Quantitative Classification (A/B/C/D)**
 
-Because Pass@K weights the seven solvable and three unsolvable cases by their observed frequency, this report adds a project-specific macro average:
+Use **Balanced Task Success Rate (BTSR)** to account for the imbalance between 7 solvable and 3 unsolvable problems:
 
-`BTSR = 0.5 × (S / N_s + U / N_u)`
+$$
+\text{BTSR} = \frac{1}{2}\left(\frac{S}{N_s} + \frac{U}{N_u}\right)
+$$
 
-Here `S` is correctly solved solvable cases and `U` is correctly identified unsolvable cases. BTSR@1 uses first-round outcomes, BTSR@K uses the final outcome within K=5, and `Delta BTSR = BTSR@K − BTSR@1`. An incorrect `UNSOLVABLE` on a solvable case is a failure. BTSR is inspired by macro-averaging, but this task-specific definition and its thresholds are project choices rather than universal standards.
+Combine BTSR@K with the global BTSR–latency Pareto frontier:
 
-### 2.3 Pareto rule and mutually exclusive categories
+| Category | Classification rule |
+|---|---|
+| **A — High-performing & Pareto-efficient** | BTSR@K ≥ 0.75 and Pareto-efficient |
+| **B — High-performing & Pareto-dominated** | BTSR@K ≥ 0.75 and Pareto-dominated |
+| **C — Intermediate performance** | 0.50 ≤ BTSR@K < 0.75 |
+| **D — Below-baseline performance** | BTSR@K < 0.50 |
 
-Pareto membership is computed against all 14 models using full-precision values. The objectives are to maximize BTSR@K and minimize average total LLM response time per problem. A model is dominated if another is no worse on both objectives and strictly better on at least one. Tokens and rounds remain supporting evidence; they are not silently included in the frontier.
+The 0.75 threshold is a project-specific operational choice; 0.50 corresponds to the trivial always-UNSOLVABLE reference. Threshold and leave-one-case-out sensitivity analyses are used to assess classification stability.
 
-| Category | Reproducible rule | Interpretation |
-|---|---|---|
-| **A** | BTSR@K ≥ 0.75 and globally Pareto-efficient | High performance with a favorable BTSR–latency trade-off |
-| **B** | BTSR@K ≥ 0.75 and Pareto-dominated | High performance, but a better BTSR–latency option exists |
-| **C** | 0.50 ≤ BTSR@K < 0.75 | Intermediate or trivial-baseline-level performance |
-| **D** | BTSR@K < 0.50 | Below the always-`UNSOLVABLE` reference |
+**Purpose:** Establish mutually exclusive, reproducible performance–efficiency strata before selecting models.
 
-The 0.75 boundary is an intentionally inclusive operational target for this exploratory study, not a validated cutoff. The 0.50 boundary has a concrete task interpretation: always answering `UNSOLVABLE` yields S=0 and U=N_u, hence BTSR=0.50. Category C therefore does not by itself imply useful solution generation. Feedback responsiveness is deliberately separate from A/B/C/D because the categories describe final performance and efficiency, not the mechanism by which a model got there.
+**Step 3 — Within-Class Quantitative Comparison**
+
+Compare models **within each category** using existing evaluation data:
+
+- **Initial capability:** BTSR@1.
+- **Feedback improvement:** ΔBTSR, recovery rate, logical/syntax corrections.
+- **Reliability:** False UNSOLVABLE rate, syntax validity.
+- **Violation patterns:** Persistent failures, newly introduced violations.
+
+Normalize relevant metrics into comparable rates, accounting for different feedback opportunities and round counts.
+
+Use a transparent behavioral-distance measure to identify **complementary rather than redundant models** within each class.
+
+**Purpose:** Quantify behavioral differences so that selection is based on measurable evidence rather than subjective impressions or simply choosing the highest-performing models.
+
+**Step 4 — Stratified Representative Selection**
+
+Select approximately 8 models across A/B/C/D, initially considering around two per category, subject to research needs.
+
+Selection balances three considerations:
+
+1. **Performance coverage:** Include stronger, intermediate, and weaker models.
+2. **Behavioral diversity:** Include different feedback outcomes and failure mechanisms.
+3. **Experimental comparability:** Include smaller–larger model comparisons and, where available, meaningful same-family/configuration contrasts.
+
+Model size is treated as a separate characteristic, not inferred from performance category. A weaker model is not necessarily a smaller model.
+
+**Purpose:** Retain a compact but informative set of models suitable for the next experiments.
+
+**Step 5 — Validate Selection Against Research Questions**
+
+For the final shortlist, document:
+
+- Which initially weaker and stronger models can be compared.
+- Which smaller and larger models can be compared.
+- Which models show logical correction, syntax recovery, limited improvement, or persistent failure.
+- How the selected models support the planned experiments.
+
+Create a **Comparison Pair Matrix** documenting size, initial/final performance, feedback improvement, configuration differences, and experimental purpose.
+
+**Purpose:** Ensure the shortlist can support the investigation of feedback effectiveness and possible quality-gap reduction, rather than merely representing a range of model scores.
 
 ## 3. Model Performance Comparison
 
@@ -226,8 +271,6 @@ The weights sum to 1.0 within each of the four concepts. For a pair with an N/A 
 | D | llama-3.3-70b, ministral-3-14b, qwen3.6-36b | ministral-3-14b + qwen3.6-36b | 0.257 (88% feature weight) | llama-3.3-70b + ministral-3-14b: 0.200 | llama-3.3-70b | Maximum within-class distance. Largest contributions: BTSR@1 (0.088), false UNSOLVABLE (0.051), Delta BTSR (0.037). |
 
 **Recommended shortlist (8):** `gemma4-26b-thinking`, `minicpm5-2b`, `ministral-3-14b`, `qwen3.5-122b-thinking`, `qwen3.6-36b`, `qwen3.8-27b`, `qwen3.8-27b-thinking`, `qwen3.8-flash-next`.
-
-This changes two models from the previous recommendation. `qwen3.8-27b` replaces `qwen3.6-36b-thinking` because both A models are required by the two-per-category rule, while the B maximum-distance pair is `gemma4-26b-thinking` plus `qwen3.5-122b-thinking`. `ministral-3-14b` replaces `llama-3.3-70b` because its pairing with `qwen3.6-36b` has greater within-D behavioral distance (0.257 versus 0.100 for the Llama–Qwen pair).
 
 The choices are not mathematically unique research designs. Two useful alternatives remain:
 
