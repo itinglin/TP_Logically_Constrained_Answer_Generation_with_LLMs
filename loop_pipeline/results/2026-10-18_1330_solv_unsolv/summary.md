@@ -1,8 +1,8 @@
 # Experiment 2026-10-18_1330_solv_unsolv
 
 - **note**: Fixed fence parsing; one solvable and one unsolvable instance per level.
-- **started**: 2026-10-18T13:30:57
-- **finished**: 2026-10-18T13:47:28
+- **started**: 2026-10-18T13:30:57+02:00
+- **finished**: 2026-10-18T13:47:28+02:00
 - **max_rounds**: 3
 - **temperature**: 0.7
 - **feedback_mode**: detailed

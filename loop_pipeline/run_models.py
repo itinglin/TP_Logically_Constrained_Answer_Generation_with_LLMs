@@ -64,7 +64,7 @@ def main():
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY first.")
 
-    started, start = datetime.now(), time.perf_counter()
+    started, start = datetime.now().astimezone(), time.perf_counter()
     tag = re.sub(r"[^A-Za-z0-9_-]+", "_", args.tag)
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{tag}"
     exp_dir = RESULTS_DIR / experiment_id
@@ -117,7 +117,7 @@ def main():
             experiment["errors"][model] = f"{type(e).__name__}: {e}"
             run_batch.write_experiment(exp_file, experiment)
 
-    experiment["finished"] = datetime.now().isoformat(timespec="seconds")
+    experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
     experiment["seconds"] = round(time.perf_counter() - start, 1)
     run_batch.write_experiment(exp_file, experiment)
     summary = write_summary(exp_dir)

@@ -1,7 +1,7 @@
 # Experiment 2026-10-26_2202_baseline
 
-- **started**: 2026-10-26T22:02:17
-- **finished**: 2026-10-27T00:14:31
+- **started**: 2026-10-26T22:02:17+01:00
+- **finished**: 2026-10-27T00:14:31+01:00
 - **seconds**: 7934.3
 - **max_rounds**: 5
 - **temperature**: 0.7

@@ -203,13 +203,13 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
         print(f"\n\n==================================== MODEL: {model}")
         # seconds: wall-clock time of the whole pipeline for this model (LLM calls, checks, files);
         # llm_seconds: only the LLM response time (sum of the per-round "seconds" in stats.jsonl)
-        timing = {"started": datetime.now().isoformat(timespec="seconds"), "finished": None,
+        timing = {"started": datetime.now().astimezone().isoformat(timespec="seconds"), "finished": None,
                   "seconds": None, "llm_seconds": 0.0}
         start = time.perf_counter()
         try:
             run_model(model, timing)
         finally:   # also records the time of a model that stopped with an error
-            timing.update(finished=datetime.now().isoformat(timespec="seconds"),
+            timing.update(finished=datetime.now().astimezone().isoformat(timespec="seconds"),
                           seconds=round(time.perf_counter() - start, 1),
                           llm_seconds=round(timing["llm_seconds"], 1))
             print(f"\nModel {model}: {timing['seconds']} s in total, {timing['llm_seconds']} s LLM response time")
@@ -248,7 +248,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY.")
 
-    started, start = datetime.now(), time.perf_counter()
+    started, start = datetime.now().astimezone(), time.perf_counter()
     experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
     experiment_dir = RESULTS_DIR / experiment_id
     experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
@@ -286,7 +286,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
     finally:
-        experiment["finished"] = datetime.now().isoformat(timespec="seconds")
+        experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
         experiment["seconds"] = round(time.perf_counter() - start, 1)
         write_experiment(experiment_file, experiment)
         summary = write_summary(experiment_dir)
