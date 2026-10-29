@@ -1,12 +1,16 @@
 """Feedback verbalizer: check result (from checker.py) -> feedback text for the next LLM round.
 
-Modes (the variable we compare in the evaluation):
+Modes (the variable we compare in the evaluation), from least to most informative:
+    minimal   only says that the answer is not valid (no rule, book or shelf is named);
+              used as the "retry only" control of experiment E4
     raw       the unchanged pySHACL report; parse/compare problems are listed above it,
               because SHACL does not produce them
     detailed  one numbered line per violation, naming the book / shelf / values
 
-Both modes use the same header and footer, so only the violation description differs.
+All modes use the same header and footer, so only the violation description differs.
 """
+
+MODES = ("minimal", "raw", "detailed")
 
 HEADER = "Your solution is not valid yet."
 FOOTER = "Fix all problems and return the complete corrected Turtle graph."
@@ -31,6 +35,9 @@ def verbalize(result, mode="detailed", max_items=20):
     if result["conforms"]:
         return "Your solution satisfies all rules."
 
+    if mode == "minimal":
+        return f"{HEADER}\n{FOOTER}"
+
     if mode == "raw":
         lines = [v["message"] for v in result["violations"] if v["source"] != "shacl"]
         body = "\n".join(lines + [result["raw_report"].strip()]).strip()
@@ -43,4 +50,4 @@ def verbalize(result, mode="detailed", max_items=20):
             lines.append(f"... and {len(sentences) - max_items} more problems of the same kind.")
         return "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, FOOTER])
 
-    raise ValueError(f"Unknown mode: {mode!r} (use 'raw' or 'detailed')")
+    raise ValueError(f"Unknown mode: {mode!r} (use one of {MODES})")

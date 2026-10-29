@@ -15,7 +15,7 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
-from loop_pipeline.verbalizer import verbalize
+from loop_pipeline.verbalizer import MODES, verbalize
 from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
@@ -68,8 +68,8 @@ def load_config(path):
         raise ValueError(f"{path}: answer_file and max_rounds > 1 need check = true")
     if run["answer_file"] and not run["answer_file"].is_file():
         raise ValueError(f"{path}: answer_file not found: {run['answer_file']}")
-    if cfg["feedback"]["mode"] not in ("raw", "detailed"):
-        raise ValueError(f"{path}: feedback mode must be 'raw' or 'detailed'")
+    if cfg["feedback"]["mode"] not in MODES:
+        raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     return cfg
 
 
@@ -290,6 +290,13 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n,
              "llm_seconds": LLM response time of all rounds,
              "problem_seconds": end-to-end time of this problem loop}.
+
+    Optional keys in cfg["run"] (used by experiments/e4_time_budget.py; absent = old behaviour):
+    time_budget_s       no new round is started once this many seconds of the problem are used up
+    time_budget_basis   "problem" (default): end-to-end time since the problem started (LLM calls,
+                        checks, feedback); "llm": only the LLM response time of this problem
+    Every round logs elapsed_seconds (end-to-end time so far) and llm_seconds_total (LLM time so
+    far), so the time at which a round finished can be compared with a budget afterwards.
     """
     problem_start = time.perf_counter()
     run, llm = cfg["run"], cfg["llm"]
@@ -308,6 +315,10 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     previous_keys = None
     result = None
     llm_seconds = 0.0
+    time_budget = run.get("time_budget_s")
+    budget_basis = run.get("time_budget_basis") or "problem"
+    if budget_basis not in ("problem", "llm"):
+        raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")
 
     for round_no in range(1, max_rounds + 1):
         llm_stats = dict.fromkeys(LLM_FIELDS)
@@ -355,7 +366,12 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
 
         # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
         unsolvable = result is not None and result["unsolvable"]
-        final = result is None or result["conforms"] or unsolvable or round_no == max_rounds
+        elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
+        elapsed_seconds = round(elapsed, 2)
+        used = elapsed if budget_basis == "problem" else llm_seconds
+        over_budget = time_budget is not None and used >= time_budget
+        stopped_regularly = result is None or result["conforms"] or unsolvable or round_no == max_rounds
+        final = stopped_regularly or over_budget
         run_outcome = outcome(result, expected_solvable) if final else None
         # Per-problem end-to-end time through final validation. This includes all LLM calls,
         # checks, feedback construction and answer-file writes, but not batch preparation.
@@ -372,6 +388,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "outcome": run_outcome,
             **final_stats(run_outcome, expected_solvable, round_no, final),
             "problem_seconds": problem_seconds,
+            "elapsed_seconds": elapsed_seconds,              # end-to-end time at the end of this round
+            "llm_seconds_total": round(llm_seconds, 2),     # LLM time of this problem so far
+            "time_budget_s": time_budget,
+            "time_budget_basis": budget_basis if time_budget is not None else None,
+            "stopped_by_budget": bool(final and over_budget and not stopped_regularly),
         })
         if unsolvable:
             print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")

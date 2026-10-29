@@ -44,6 +44,7 @@ from openai import OpenAI  # noqa: E402
 from loop_pipeline.answer_generation import is_solvable, problem_from_text, run_loop  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
+from loop_pipeline.verbalizer import MODES  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "batch_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
@@ -78,8 +79,8 @@ def load_batch_config(path):
         raise ValueError(f"{path}: max_rounds > 1 needs check = true")
     if not isinstance(run["precheck"], bool):
         raise ValueError(f"{path}: precheck must be true or false")
-    if cfg["feedback"]["mode"] not in ("raw", "detailed"):
-        raise ValueError(f"{path}: feedback mode must be 'raw' or 'detailed'")
+    if cfg["feedback"]["mode"] not in MODES:
+        raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     models = cfg["llm"]["model"]
     if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
         raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')

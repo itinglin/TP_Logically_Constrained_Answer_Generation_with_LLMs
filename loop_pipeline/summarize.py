@@ -22,7 +22,8 @@ from pathlib import Path
 
 DIFFICULTY_ORDER = {"Easy": 0, "Medium": 1, "Hard": 2}
 SHORT = {"solved": "solved", "unsolvable_correct": "UNSOLVABLE ok", "unsolvable_wrong": "UNSOLVABLE wrong",
-         "failed": "failed", "checker_mismatch": "CHECKER BUG", None: "incomplete"}
+         "failed": "failed", "checker_mismatch": "CHECKER BUG", "llm_timeout": "LLM timeout",
+         None: "incomplete"}
 
 
 def load_rows(stats_file):
