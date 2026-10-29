@@ -1,5 +1,9 @@
 # Experiments
 
+For the full five-variant, 30-problem component study, see
+[Component Ablation Study](COMPONENT_ABLATION.md). Its runner accepts model subsets and
+separate output directories; its merge/report commands validate shared provenance.
+
 | File | Purpose |
 |---|---|
 | `e4_time_budget.py` | runs E4 |
