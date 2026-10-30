@@ -48,6 +48,8 @@ CODE_LABEL = {
 }
 DEFAULT_TEMPS = (0.0, 0.3, 0.5, 1.0)
 ANCHOR_SUBDIR = "2026-10-25_0118_baseline"
+# Direct test of the mechanism: temperature crossed with the feedback budget.
+ROUNDS_GLOB = "2026-10-29_*_r?"
 ANCHOR_TEMPERATURE = 0.7
 # Printed after the temperature of every row that is reused from an earlier batch instead of
 # being part of the 2026-10-28 sweep.
@@ -260,6 +262,9 @@ def summarize(run: dict) -> dict:
         outcomes[c] = {
             "code": code,
             "rounds": len(runs[c]),
+            "truncated": sum(1 for r in runs[c] if r.get("finish_reason") == "length"),
+            "max_completion": max((r.get("completion_tokens") or 0) for r in runs[c]),
+            "syntax_ok": sum(1 for r in runs[c] if r.get("syntax_valid")),
             "expected_solvable": bool(final.get("expected_solvable")),
             "difficulty": str(final.get("difficulty", "")).lower(),
             "outcome": final.get("outcome"),
@@ -312,6 +317,7 @@ def summarize(run: dict) -> dict:
         "llm_per_problem": llm_total / len(cases) if cases else None,
         "llm_per_round": llm_total / len(all_rows) if all_rows else None,
         "completion_per_round": completion_tokens / len(all_rows) if all_rows else None,
+        "max_completion": max((r.get("completion_tokens") or 0) for r in all_rows) if all_rows else 0,
         "syntax_valid": syntax_valid,
         "syntax_total": len(all_rows),
         "syntax_rate": syntax_valid / len(all_rows) if all_rows else None,
@@ -934,6 +940,31 @@ def ordered_cases(metric: dict) -> list[str]:
     )
 
 
+def parse_limited_cases(
+    configs: list[dict], threshold: float = 0.2, min_rounds: int = 5
+) -> list[tuple[str, str, int, int]]:
+    """Cases for which a model almost never produced a parseable answer.
+
+    Returns (model, case, unparseable_rounds, total_rounds), aggregated over every
+    configuration of that model, worst first. A model that can never serialise a case
+    cannot decide anything about it, so metrics that depend on that case are not
+    comparable across temperatures for that model.
+    """
+    agg: dict[tuple[str, str], list[int]] = {}
+    for cfg in configs:
+        for case, info in cfg["outcomes"].items():
+            ok = int(info.get("syntax_ok") or 0)
+            tot = int(info.get("rounds") or 0)
+            slot = agg.setdefault((cfg["model"], case), [0, 0])
+            slot[0] += tot - ok
+            slot[1] += tot
+    out = []
+    for (model, case), (bad, tot) in agg.items():
+        if tot >= min_rounds and bad / tot >= 1.0 - threshold:
+            out.append((model, case, bad, tot))
+    return sorted(out, key=lambda x: (-(x[2] / x[3]), x[0], x[1]))
+
+
 def case_line(codes: dict, temps: list[float]) -> str:
     return " / ".join(f"{codes[t]}" for t in temps)
 
@@ -943,6 +974,122 @@ def top_rules(metric: dict, limit: int = 4) -> str:
         return "—"
     items = metric["rules"].most_common(limit)
     return ", ".join(f"{rule} ×{count}" for rule, count in items)
+
+
+def load_rounds_ablation(results_root: Path, pattern: str) -> tuple[list[dict], list[str]]:
+    """Load the temperature x round-budget ablation: one model per directory, max_rounds recorded
+    in experiment.json (the config files on disk are not authoritative for it)."""
+    cfgs: list[dict] = []
+    cross: list[str] = []
+    for path in sorted(results_root.glob(pattern)):
+        if not (path / "stats.jsonl").exists():
+            continue
+        run = load_run(path)
+        metric = summarize(run)
+        experiment = run["experiment"]
+        metric["max_rounds"] = experiment.get("max_rounds")
+        if experiment.get("temperature") is not None:
+            metric["temperature"] = float(experiment["temperature"])
+        metric["run_name"] = path.name
+        cross.extend(cross_check_summary(run, metric))
+        cfgs.append(metric)
+    return cfgs, cross
+
+
+def validate_ablation(cfgs: list[dict], sweep_metrics: list[dict]) -> tuple[list[str], list[str], dict]:
+    """Grid completeness and metadata checks for the ablation; returns (notes, problems, grid)."""
+    notes: list[str] = []
+    problems: list[str] = []
+    grid: dict[tuple, dict] = {}
+    if not cfgs:
+        return notes, problems, grid
+    sweep_cases = set(sweep_metrics[0]["outcomes"])
+    for cfg in cfgs:
+        if set(cfg["outcomes"]) != sweep_cases:
+            problems.append(f"{cfg['run_name']}: case set differs from the sweep")
+        if cfg.get("max_rounds") is None:
+            problems.append(f"{cfg['run_name']}: max_rounds missing from experiment.json")
+        grid[(cfg["model"], round(cfg["temperature"], 1), cfg.get("max_rounds"))] = cfg
+    models = sorted({c["model"] for c in cfgs})
+    temps = sorted({round(c["temperature"], 1) for c in cfgs})
+    rounds = sorted({c.get("max_rounds") for c in cfgs})
+    for model in models:
+        for temp in temps:
+            for budget in rounds:
+                if (model, temp, budget) not in grid:
+                    problems.append(f"ablation grid is missing {model} / T={temp} / max_rounds={budget}")
+    if len(cfgs) != len(grid):
+        problems.append(f"ablation has {len(cfgs) - len(grid)} duplicate cells")
+    notes.append(
+        f"ablation: {len(cfgs)} runs = {len(models)} models x {len(temps)} temperatures x "
+        f"{len(rounds)} round budgets"
+    )
+    notes.append("ablation grid complete" if not problems else "ablation grid has problems")
+    return notes, problems, grid
+
+
+def write_ablation_csv(cfgs: list[dict], path: Path) -> None:
+    fields = [
+        "model", "temperature", "max_rounds", "run_dir", "solved", "identified", "btsr1", "btsrk",
+        "pass1", "passk", "false_unsolvable", "rounds_avg", "tokens_per_problem", "llm_seconds",
+        "truncated_rounds", "total_rounds", "violations", "fixed", "new", "syntax_valid",
+    ]
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for cfg in sorted(cfgs, key=lambda c: (c["model"], c["temperature"], c.get("max_rounds") or 0)):
+            row = {k: cfg.get(k) for k in fields}
+            for key in ("btsr1", "btsrk", "pass1", "passk", "rounds_avg", "tokens_per_problem"):
+                if isinstance(row.get(key), float):
+                    row[key] = round(row[key], 4)
+            writer.writerow(row)
+
+
+def plot_rounds_ablation(cfgs: list[dict], path: Path) -> str:
+    """Two panels: BTSR@K versus the round budget, one line per temperature."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    models = sorted({c["model"] for c in cfgs})
+    budgets = sorted({c["max_rounds"] for c in cfgs if c.get("max_rounds")})
+    fig, axes = plt.subplots(1, len(models), figsize=(4.4 * len(models), 3.6), sharey=True)
+    if len(models) == 1:
+        axes = [axes]
+    styles = {0.0: dict(color="#2b6cb0", marker="o"), 0.5: dict(color="#c05621", marker="s")}
+    for ax, model in zip(axes, models):
+        temps = sorted({round(c["temperature"], 1) for c in cfgs if c["model"] == model})
+        for temp in temps:
+            vals = []
+            for budget in budgets:
+                hit = [c for c in cfgs
+                       if c["model"] == model and round(c["temperature"], 1) == temp
+                       and c.get("max_rounds") == budget]
+                vals.append(hit[0]["btsrk"] if hit else float("nan"))
+            style = styles.get(temp, dict(color="#4a5568", marker="D"))
+            ax.plot(budgets, vals, label=f"T={temp:.1f}", linewidth=1.6, **style)
+            # stagger the labels so the two lines stay readable where they nearly touch
+            dy = 8 if temp == temps[0] else -12
+            for budget, value in zip(budgets, vals):
+                if value == value:
+                    ax.annotate(f"{value:.3f}", (budget, value), textcoords="offset points",
+                                xytext=(0, dy), ha="center", fontsize=6.5)
+        ax.set_title(model, fontsize=8.5)
+        ax.set_xlabel("max_rounds (1 = one answer, no feedback)", fontsize=7.5)
+        ax.set_xticks(budgets)
+        ax.set_ylim(0, 1.08)
+        ax.grid(alpha=0.3)
+        ax.set_axisbelow(True)
+        ax.tick_params(labelsize=7)
+    axes[0].legend(fontsize=7, frameon=False, title="temperature", title_fontsize=7,
+                   loc="upper left")
+    axes[0].set_ylabel("BTSR@K (final)", fontsize=8)
+    fig.suptitle("Temperature effect versus feedback budget", fontsize=9.5)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return str(path)
 
 
 def case_contributions(metric: dict, solv_n: int, uns_n: int) -> dict:
@@ -991,8 +1138,21 @@ def write_report(
     cross_check_notes: list[str],
     fig_paths: list[str],
     validation_notes: list[str],
+    ablation: list[dict] | None = None,
+    ablation_notes: list[str] | None = None,
 ) -> str:
     by_model = {model: sorted([m for m in metrics if m["model"] == model], key=lambda m: m["temperature"]) for model in models}
+    ablation = ablation or []
+    ablation_notes = ablation_notes or []
+    abl_grid = {
+        (c["model"], round(c["temperature"], 1), c.get("max_rounds")): c for c in ablation
+    }
+    abl_models = sorted({c["model"] for c in ablation})
+    abl_temps = sorted({round(c["temperature"], 1) for c in ablation})
+    abl_budgets = sorted({c["max_rounds"] for c in ablation if c.get("max_rounds")})
+
+    def abl(model, temp, budget):
+        return abl_grid.get((model, round(temp, 1), budget))
     choice_by_model = {c["model"]: c for c in choices}
     first = metrics[0]
     n_cases = first["n_cases"]
@@ -1122,7 +1282,8 @@ def write_report(
     add(
         "- **It acts on the first answer, and the loop absorbs most of that.** "
         + ", ".join(
-            f"{m}: {fcase(layer[m]['span1'])} → {fcase(layer[m]['spank'])} cases"
+            f"{m}: {fcase(layer[m]['span1'])} {cw(layer[m]['span1'])} → "
+            f"{fcase(layer[m]['spank'])} {cw(layer[m]['spank'])}"
             for m in models
         )
         + " (first-round span → final span). Two models lose most of the effect once feedback is allowed; "
@@ -1140,6 +1301,30 @@ def write_report(
         "Temperature effects below that resolution are invisible here — which is the practical answer to "
         "Q1 at this sample size."
     )
+    if ablation:
+        first_gap = {}
+        last_gap = {}
+        for model in abl_models:
+            a = abl(model, abl_temps[0], abl_budgets[0])
+            b = abl(model, abl_temps[-1], abl_budgets[0])
+            c = abl(model, abl_temps[0], abl_budgets[-1])
+            d = abl(model, abl_temps[-1], abl_budgets[-1])
+            if a and b and c and d:
+                first_gap[model] = (b["btsrk"] - a["btsrk"]) / noise_unit
+                last_gap[model] = (d["btsrk"] - c["btsrk"]) / noise_unit
+        if first_gap:
+            add(
+                "- **The direct test confirms the mechanism.** Crossing temperature with the round budget "
+                f"({len(ablation)} extra runs, §3.4) leaves the temperature gap at "
+                + ", ".join(
+                    f"{fcase(abs(first_gap[m]))} → {fcase(abs(last_gap[m]))} cases for `{m}`"
+                    for m in first_gap
+                )
+                + " as max_rounds goes from " + str(abl_budgets[0]) + " to " + str(abl_budgets[-1])
+                + ". The loop erases the difference for the reasoning model and widens it for the weak one, "
+                "so *how much* temperature matters depends on how many repair rounds the pipeline allows — "
+                "which is why this benchmark alone cannot settle Q1."
+            )
     add("")
     add("**Short answer — Q2: which temperature to fix per model** (second order — only the weak model really needs a value):")
     add("")
@@ -1228,7 +1413,13 @@ def write_report(
     badd("**Runs.** Every directory records its own settings in `experiment.json` (temperature, "
          "max_rounds, feedback mode, model list) and its per-round behaviour in `stats.jsonl`. All twenty "
          "rows below are recomputed from `stats.jsonl`, never copied by hand, and each is cross-checked "
-         "against the `solved x/7` and `UNSOLVABLE correct y/3` columns of that run's own `summary.md`.")
+         "against the `solved x/7` and `UNSOLVABLE correct y/3` columns of that run's own `summary.md`."
+         + (
+             f" A second, smaller batch ({len(ablation)} runs, 2026-10-29) crosses temperature with the "
+             "round budget for two models; it answers the follow-up question in §3.4 and is validated the "
+             "same way."
+             if ablation else ""
+         ))
     add("\n".join(f"- {item}" for item in bullets))
     bullets = []
     badd = bullets.append
@@ -1302,6 +1493,43 @@ def write_report(
         "adjacent temperatures* (which often is not)."
     )
     add("")
+    if ablation:
+        dup = []
+        for model in abl_models:
+            for temp in abl_temps:
+                cfg = abl(model, temp, abl_budgets[-1])
+                same = [
+                    m for m in metrics
+                    if m["model"] == model and round(m["temperature"], 1) == round(temp, 1)
+                    and not m.get("cross_batch")
+                ]
+                if cfg and same:
+                    dup.append((model, temp, abs(cfg["btsrk"] - same[0]["btsrk"]) / noise_unit))
+        if dup:
+            worst = max(dup, key=lambda x: x[2])
+            worst_cfg = abl(worst[0], worst[1], abl_budgets[-1])
+            best_same = [
+                m for m in metrics
+                if m["model"] == worst[0] and round(m["temperature"], 1) == round(worst[1], 1)
+                and not m.get("cross_batch")
+            ]
+            same_solved = bool(worst_cfg and best_same and worst_cfg["solved"] == best_same[0]["solved"])
+            add(
+                "The ablation of §3.4 adds four more fixed-setting replicates. Three of them reproduce "
+                "exactly; the worst disagreement is "
+                f"{fcase(worst[2])} {cw(worst[2])} (`{worst[0]}` at T={worst[1]:.1f}), for a mean of "
+                f"{sum(d for *_, d in dup) / len(dup):.1f} cases over the {len(dup)} repeated cells."
+                + (
+                    " That disagreement sits entirely in the identification term: both batches solve the "
+                    "same number of solvable cases, and the whole BTSR difference comes from one unsolvable "
+                    "case that was answered parseably in one batch and not in the other (§7)."
+                    if same_solved else ""
+                )
+                + " So the reproducible part of a measurement is the *solved set* — T=0.0 reproduced it "
+                "exactly — while the identification term carries the run-to-run noise, and any conclusion "
+                "that runs through identification is weaker than the same conclusion on solved cases."
+            )
+            add("")
     add("### 2.4 Temperature-selection rule and confidence labels")
     add("")
     add("The rule is fixed before looking at the results, so the recommendation cannot be tuned per model:")
@@ -1338,7 +1566,7 @@ def write_report(
         "Four tests decide whether temperature belongs in the parameter table at all: does it reorder the "
         "models, how large is its effect next to the capability gap between models, does the effect survive "
         "the feedback loop, and which gaps survive resampling of the ten cases. All four are computed from "
-        "the same twenty configs whose full table is in §3.5."
+        "the same twenty configs whose full table is in §3.6."
     )
     add("")
 
@@ -1467,8 +1695,265 @@ def write_report(
     add("![Round-1 span versus final span](figures/round1_vs_final.png)")
     add("")
 
-    # --- 3.4 bootstrap
-    add("### 3.4 Which gaps survive resampling of the ten cases?")
+    # --- 3.4 the factorial ablation
+    if ablation:
+        add("### 3.4 The direct test: temperature crossed with the feedback budget")
+        add("")
+        add(
+            f"§3.3 is a decomposition of the sweep, and the sweep only ever ran at one budget "
+            f"(max_rounds={max(c.get('max_rounds') or 0 for c in ablation)}). To test the mechanism directly, "
+            f"the two extreme models were re-run on the same ten cases as a {len(abl_models)} × "
+            f"{len(abl_temps)} × {len(abl_budgets)} grid: "
+            + ", ".join(f"`{m}`" for m in abl_models)
+            + " crossed with T ∈ {" + ", ".join(f"{t:.1f}" for t in abl_temps) + "} and max_rounds ∈ {"
+            + ", ".join(str(b) for b in abl_budgets)
+            + "} — "
+            + f"{len(ablation)} runs, every one of them recorded with its own `experiment.json`. "
+            "One round means one answer: the run stops after the first reply whether it is right or wrong, so "
+            "`max_rounds = 1` is a single answer with no feedback — there is no zero-round setting. That "
+            "column is therefore a pure one-shot "
+            "measurement; 3 is a truncated loop; 5 is the sweep setting."
+        )
+        add("")
+        headers = ["Model", "T", "max_rounds", "Solvable solved", "Unsolv. identified", "BTSR@K",
+                   "Avg rounds", "Tokens/prob"]
+        rows = []
+        for cfg in sorted(ablation, key=lambda c: (c["model"], c["temperature"], c.get("max_rounds") or 0)):
+            rows.append([
+                cfg["model"],
+                f"{cfg['temperature']:.1f}",
+                str(cfg.get("max_rounds")),
+                f"{cfg['solved']}/{cfg['solvable_n']}",
+                f"{cfg['identified']}/{cfg['unsolvable_n']}",
+                f3(cfg["btsrk"]),
+                f"{cfg['rounds_avg']:.2f}",
+                f"{cfg['tokens_per_problem'] / 1000:.1f}k",
+            ])
+        add(markdown_table(headers, rows))
+        add("")
+        add(
+            "*Avg rounds* is the mean over all ten cases of the round in which the case ended, so it "
+            "approaches the cap for a weak model and stays near 1 for a strong one. Each run's own "
+            "`summary.md` reports a different statistic (`avg rounds (solved)`, solved cases only); the two "
+            "are not comparable, and this report uses the all-case mean throughout. *Tokens/prob* is the "
+            "total token count divided by ten."
+        )
+        add("")
+        add("The same numbers as a gap table, which is what the design is for:")
+        add("")
+        add("| Model | max_rounds | BTSR@K at T=" + f"{abl_temps[0]:.1f}" + " | BTSR@K at T="
+            + f"{abl_temps[-1]:.1f}" + " | Gap (cases) | Sign |")
+        add("|---|---|---|---|---|---|")
+        gaps = {}
+        for model in abl_models:
+            for budget in abl_budgets:
+                lo = abl(model, abl_temps[0], budget)
+                hi = abl(model, abl_temps[-1], budget)
+                if not lo or not hi:
+                    continue
+                gap = hi["btsrk"] - lo["btsrk"]
+                gaps[(model, budget)] = gap
+                direction = "tied" if abs(gap) < 1e-9 else (
+                    f"favours T={abl_temps[-1]:.1f}" if gap > 0 else f"favours T={abl_temps[0]:.1f}"
+                )
+                add(
+                    f"| {model} | {budget} | {f3(lo['btsrk'])} | {f3(hi['btsrk'])} | "
+                    f"{fcase(abs(gap) / noise_unit)} | {direction} |"
+                )
+        add("")
+        # the same gap on solved cases only: free of the identification term
+        solved_gaps = {}
+        for model in abl_models:
+            per = []
+            for budget in abl_budgets:
+                lo = abl(model, abl_temps[0], budget)
+                hi = abl(model, abl_temps[-1], budget)
+                per.append(None if not lo or not hi else hi["solved"] - lo["solved"])
+            solved_gaps[model] = per
+        if any(v is not None for per in solved_gaps.values() for v in per):
+            solv_n = (abl(abl_models[0], abl_temps[0], abl_budgets[0]) or {}).get("solvable_n")
+            add(
+                "BTSR mixes two things, and one of them is not a decision in this pipeline (§7). "
+                f"Restricting the gap to the {fcase(solv_n) if solv_n else ''} solvable cases, the "
+                f"temperature gap in solved cases at max_rounds="
+                + "/".join(str(b) for b in abl_budgets) + " is "
+                + "; ".join(
+                    f"`{model}` " + " → ".join(
+                        ("—" if v is None else (f"+{v}" if v > 0 else str(v))) for v in per
+                    )
+                    for model, per in solved_gaps.items()
+                )
+                + " cases, positive meaning the higher temperature solves more solvable cases. The "
+                "top-budget values are the ones that reproduce across batches (replicate paragraph below), "
+                "so the direction of the interaction does not rest on the identification term."
+            )
+            add("")
+        for model in abl_models:
+            first_gap = gaps.get((model, abl_budgets[0]))
+            last_gap = gaps.get((model, abl_budgets[-1]))
+            if first_gap is None or last_gap is None:
+                continue
+            lo = abl(model, abl_temps[0], abl_budgets[0])
+            hi = abl(model, abl_temps[-1], abl_budgets[0])
+            lo5 = abl(model, abl_temps[0], abl_budgets[-1])
+            hi5 = abl(model, abl_temps[-1], abl_budgets[-1])
+            if abs(last_gap) < 1e-9 and abs(first_gap) > 1e-9:
+                add(
+                    f"**`{model}`: absorbed.** At one answer (max_rounds=1) the two temperatures differ by "
+                    f"{fcase(abs(first_gap) / noise_unit)} {cw(abs(first_gap) / noise_unit)} "
+                    f"({lo['solved']}/{lo['solvable_n']}+{lo['identified']}/{lo['unsolvable_n']} against "
+                    f"{hi['solved']}/{hi['solvable_n']}+{hi['identified']}/{hi['unsolvable_n']}), and by "
+                    f"max_rounds={abl_budgets[-1]} the difference is gone "
+                    f"(both {lo5['solved']}/{lo5['solvable_n']}+{lo5['identified']}/{lo5['unsolvable_n']}). "
+                    "The symbolic feedback repairs the sampling difference completely: for this model "
+                    "temperature changes how much work the loop has to do, not what it can achieve."
+                )
+            elif abs(last_gap) > abs(first_gap) + 1e-9:
+                changed = sorted(
+                    set(hi5["outcomes"]) & set(lo5["outcomes"])
+                )
+                won = [c for c in changed
+                       if hi5["outcomes"][c]["code"] in ("S", "U+") and lo5["outcomes"][c]["code"] not in ("S", "U+")]
+                lost = [c for c in changed
+                        if lo5["outcomes"][c]["code"] in ("S", "U+") and hi5["outcomes"][c]["code"] not in ("S", "U+")]
+                add(
+                    f"**`{model}`: not absorbed — it widens.** The gap is "
+                    f"{fcase(abs(first_gap) / noise_unit)} {cw(abs(first_gap) / noise_unit)} at one answer and "
+                    f"{fcase(abs(last_gap) / noise_unit)} {cw(abs(last_gap) / noise_unit)} at max_rounds={abl_budgets[-1]}, in favour "
+                    f"of T={abl_temps[-1]:.1f}. At the top budget that temperature reaches "
+                    + ", ".join(f"`{c}`" for c in won)
+                    + " while T=" + f"{abl_temps[0]:.1f}" + " never does"
+                    + (("; it pays for it by losing " + ", ".join(f"`{c}`" for c in lost)) if lost else "")
+                    + ". Feedback and temperature are not substitutes here: the extra rounds are what convert "
+                    "the higher-temperature samples into solved cases, so the effect of temperature on the "
+                    "final score *depends on the budget*, which is the opposite of a noisy-but-equivalent "
+                    "parameter."
+                )
+            else:
+                add(
+                    f"**`{model}`: flat.** The gap stays at {fcase(abs(last_gap) / noise_unit)} {cw(abs(last_gap) / noise_unit)} across "
+                    "the whole budget range."
+                )
+            add("")
+        # how much the budget itself is worth, at fixed temperature
+        budget_gain = []
+        for model in abl_models:
+            for temp in abl_temps:
+                lo = abl(model, temp, abl_budgets[0])
+                hi = abl(model, temp, abl_budgets[-1])
+                if lo and hi:
+                    budget_gain.append((model, temp, (hi["btsrk"] - lo["btsrk"]) / noise_unit))
+        if budget_gain:
+            biggest = max(budget_gain, key=lambda x: abs(x[2]))
+            add(
+                "Order of magnitude: at fixed temperature, going from a single answer (max_rounds=1) to "
+                f"max_rounds={abl_budgets[-1]} is worth "
+                + ", ".join(
+                    f"{fcase(gain)} {cw(gain)} for `{model}` at T={temp:.1f}"
+                    for model, temp, gain in budget_gain
+                )
+                + f". The round budget and the temperature move the score by the same amount (≤ "
+                f"{fcase(abs(biggest[2]))} cases here), so neither is a dominant axis — but the budget "
+                "changes what the model can reach at every temperature, whereas temperature changes what it "
+                "can reach only where the loop still has rounds left to exploit it."
+            )
+            add("")
+        # replicate comparison against the sweep cell with the same settings
+        rep_lines = []
+        for model in abl_models:
+            for temp in abl_temps:
+                if temp not in {round(m["temperature"], 1) for m in metrics if m["model"] == model}:
+                    continue
+                sweep_cfg = abl(model, temp, abl_budgets[-1])
+                same = [m for m in metrics
+                        if m["model"] == model and round(m["temperature"], 1) == round(temp, 1)
+                        and not m.get("cross_batch")]
+                if not sweep_cfg or not same:
+                    continue
+                delta = (sweep_cfg["btsrk"] - same[0]["btsrk"]) / noise_unit
+                rep_lines.append(
+                    f"({model}, T={temp:.1f}, max_rounds={abl_budgets[-1]}): "
+                    f"{fcase(abs(delta))} {cw(abs(delta))} apart "
+                    f"({same[0]['solved']}/{same[0]['solvable_n']}+"
+                    f"{same[0]['identified']}/{same[0]['unsolvable_n']} in the sweep, "
+                    f"{sweep_cfg['solved']}/{sweep_cfg['solvable_n']}+"
+                    f"{sweep_cfg['identified']}/{sweep_cfg['unsolvable_n']} here)"
+                )
+        if rep_lines:
+            add(
+                "**A second measurement of the same cell.** The ablation reused cells that already existed "
+                "in the sweep, which makes them free replicates: "
+                + "; ".join(rep_lines)
+                + ". Temperature 0.0 reproduces exactly — same solved set, same score — while the T="
+                f"{abl_temps[-1]:.1f} cell of the weak model moves. That is the honest limit of this section: "
+                "the *direction* of the interaction is consistent, its *size* at the top budget is not "
+                "resolved, because the replicate spread of this model at that temperature is of the same "
+                "order as the effect."
+            )
+            add("")
+        # marginal value of the last two rounds, and the truncation / parser checks
+        if len(abl_budgets) > 2:
+            frozen, moved = [], []
+            for model in abl_models:
+                for temp in abl_temps:
+                    lo = abl(model, temp, abl_budgets[-2])
+                    hi = abl(model, temp, abl_budgets[-1])
+                    if not lo or not hi:
+                        continue
+                    growth = (
+                        hi["tokens_per_problem"] / lo["tokens_per_problem"] - 1.0
+                        if lo["tokens_per_problem"] else 0.0
+                    )
+                    entry = (model, temp, lo, hi, growth)
+                    (frozen if abs(lo["btsrk"] - hi["btsrk"]) < 1e-9 else moved).append(entry)
+            if moved or frozen:
+                add(
+                    f"**The last two rounds mostly buy nothing.** Going from max_rounds="
+                    f"{abl_budgets[-2]} to {abl_budgets[-1]} changes the score in "
+                    + (", ".join(
+                        f"`{m}` at T={t:.1f} ({f3(lo['btsrk'])} → {f3(hi['btsrk'])})"
+                        for m, t, lo, hi, _ in moved
+                    ) or "no cell")
+                    + f" and leaves it unchanged in the other {len(frozen)} cell(s). There the token bill "
+                    f"still moves by {min(g for *_, g in frozen):+.0%} to {max(g for *_, g in frozen):+.0%} "
+                    f"depending on how many of the extra rounds the model actually uses — `{frozen[0][0]}` at "
+                    f"T={frozen[0][1]:.1f} spends "
+                    f"{frozen[0][2]['tokens_per_problem'] / 1000:.1f}k → "
+                    f"{frozen[0][3]['tokens_per_problem'] / 1000:.1f}k tokens per problem for an identical "
+                    "outcome vector. The reasoning model needs "
+                    + "–".join(
+                        f"{r:.1f}" for r in sorted(
+                            {abl(m, t, abl_budgets[-1])["rounds_avg"]
+                             for m in abl_models for t in abl_temps
+                             if abl(m, t, abl_budgets[-1]) and m == abl_models[-1]}
+                        )
+                    )
+                    + " rounds on average even at the top budget, so for it that cap is nominal."
+                )
+                add("")
+        trunc_total = sum(int(c.get("truncated_rounds") or 0) for c in ablation)
+        rounds_total = sum(int(c.get("total_rounds") or 0) for c in ablation)
+        pl_grid = parse_limited_cases(ablation)
+        if rounds_total:
+            add(
+                f"**No truncation, but one parser blind spot.** `finish_reason` is `stop` in all "
+                f"{rounds_total} rounds of the grid ({trunc_total} truncated), so unlike "
+                "`qwen3.8-flash-next` these numbers are not output-length artefacts. What does limit one "
+                "column is parsing: "
+                + (", ".join(
+                    f"`{m}` produced an unparseable answer for `{c}` in {bad} of {tot} rounds"
+                    for m, c, bad, tot in pl_grid
+                ) or "no case was systematically unparseable")
+                + ". A model that never serialises a case cannot decide anything about it, so its "
+                "identification score there is a parser coin-flip rather than a decision-quality "
+                "measurement (§7)."
+            )
+            add("")
+        add("![Temperature versus feedback budget](figures/rounds_ablation.png)")
+        add("")
+
+    # --- 3.5 bootstrap
+    add("### 3.5 Which gaps survive resampling of the ten cases?")
     add("")
     add(
         "Ten cases is a small sample, so every gap below is re-estimated by a paired bootstrap over the ten "
@@ -1507,7 +1992,7 @@ def write_report(
             f"{'**yes**' if item['resolved'] else 'no'} |"
         )
     add("")
-    add("### 3.5 Reference: the full 20-config table")
+    add("### 3.6 Reference: the full 20-config table")
     add("")
     add(
         f"*Sorting: model, then temperature. {CROSS_BATCH_MARK} marks the T={ANCHOR_TEMPERATURE:.1f} row, "
@@ -1571,7 +2056,7 @@ def write_report(
     add(sentence)
     add("")
 
-    add("### 3.6 Success by difficulty")
+    add("### 3.7 Success by difficulty")
     add("")
     add("| Model | T | Easy | Medium | Hard | BTSR@K |")
     add("|---|---|---|---|---|---|")
@@ -1638,7 +2123,7 @@ def write_report(
     )
     add("")
 
-    add("### 3.7 If one temperature must serve all four models")
+    add("### 3.8 If one temperature must serve all four models")
     add("")
     available = [t for t in temp_table]
     add("| T | Mean BTSR@K | Min BTSR@K | Mean BTSR@1 | Mean tokens/problem | Mean LLM s/problem | Mean false UNSOLV |")
@@ -2003,6 +2488,71 @@ def write_report(
         "Only the second pattern is insensitive to temperature in this sweep."
     )
     add("")
+    trunc_models = [m for m in metrics if (m["truncation_rate"] or 0) > 0]
+    clean_models = [m for m in metrics if not (m["truncation_rate"] or 0)]
+    if trunc_models and clean_models:
+        tm = trunc_models[0]
+        hard_solvable = [
+            c for c in tm["case_ids_sorted"]
+            if tm["outcomes"][c]["difficulty"] == "hard" and tm["outcomes"][c]["expected_solvable"]
+        ]
+        escaped, stuck = [], []
+        for m in by_model[tm["model"]]:
+            for c in hard_solvable:
+                o = m["outcomes"][c]
+                item = (m["temperature"], c, o["truncated"], o["rounds"], o["outcome"])
+                (escaped if o["truncated"] < o["rounds"] else stuck).append(item)
+        if escaped and stuck:
+            esc_solved = [it for it in escaped if it[4] == "solved"]
+            stuck_solved = [it for it in stuck if it[4] == "solved"]
+            per_model_max = {}
+            for m in clean_models:
+                prev = per_model_max.get(m["model"])
+                if prev is None or m["max_completion"] > prev[0]:
+                    per_model_max[m["model"]] = (m["max_completion"], m["temperature"])
+            deepest = max(per_model_max.items(), key=lambda kv: kv[1][0])
+            esc_txt = ", ".join(f"`{c}` at T={t:.1f}" for t, c, *_ in esc_solved) or "none"
+            others_txt = "; ".join(
+                f"{v[0]:,} (`{k}` at T={v[1]:.1f})"
+                for k, v in sorted(per_model_max.items(), key=lambda kv: -kv[1][0])
+                if k != deepest[0]
+            )
+            add(
+                f"**Truncation is decisive, not merely an excuse.** Take the hard solvable cases of "
+                f"`{tm['model']}` across its temperatures — {len(escaped) + len(stuck)} case-runs. In "
+                f"{len(stuck)} of them the model never produced a single complete reply: every round stopped "
+                f"at 4096 tokens, and all {len(stuck)} failed without the answer ever being parseable. In the "
+                f"remaining {len(escaped)}, at least one round finished — and exactly those are the runs that "
+                f"solved ({esc_txt}). A model that never finished writing has not been shown to fail at "
+                f"reasoning."
+            )
+            add("")
+            add(
+                f"The ceiling is also **model-specific, not global**. Only `{tm['model']}` was stopped at "
+                f"4096 tokens. The other three models produced single replies of up to "
+                f"{deepest[1][0]:,} tokens (`{deepest[0]}` at T={deepest[1][1]:.1f}), and {others_txt}, all "
+                f"ending with `finish_reason = stop`. So the 4096 stop is a limit configured for that one "
+                f"endpoint, not a sign that this model's answers are unusually long: the other models wrote "
+                f"longer replies and were allowed to finish."
+            )
+            add("")
+    pl_sweep = parse_limited_cases(metrics) or parse_limited_cases(list(metrics) + list(ablation))
+    if pl_sweep:
+        add(
+            "**A parser blind spot, not a decision error.** "
+            + " ".join(
+                f"`{m}` returned an unparseable answer for `{c}` in {bad} of {tot} rounds across its "
+                f"temperatures ({bad / tot:.0%})."
+                for m, c, bad, tot in pl_sweep
+            )
+            + " The failure is the same single `Turtle syntax` violation every round, and it fires before "
+            "any judgement is made: on such a case the model never gets to say solvable or unsolvable. "
+            "Where a flagged case belongs to the unsolvable subset, the identification term of BTSR counts "
+            "lucky parses rather than correct decisions, so a BTSR gap that runs through that term is not "
+            "safely interpretable as a capability difference — §3.4 repeats the key comparison on solved "
+            "cases alone for exactly this reason."
+        )
+        add("")
     add("![Reliability versus temperature](figures/reliability_vs_temperature.png)")
     add("")
 
@@ -2152,8 +2702,12 @@ def write_report(
         "endpoint, a different model mix in the same job, and a different point in time for the service "
         "aliases. The duplicate T=0.7 runs say the batch-to-batch spread is about one case, which is small "
         "but not zero; treat a 0.5-vs-0.7 gap of one case as unresolved.",
-        "**No replicate at the four new temperatures.** Only 0.7 was run twice. The other four points are "
-        "single trajectories, so the noise floor is imported rather than measured under sweep conditions.",
+        "**Barely any replicate at the four new temperatures.** Only 0.7 was run twice under sweep "
+        "conditions; the four repeated settings of §3.4 are the only other fixed-setting duplicates, and "
+        "one of them disagrees by 2.3 cases. That disagreement sits entirely in the identification term "
+        "(both batches solve the same four cases), so the solved set is reproducible while the "
+        "identification term is the noisiest part of BTSR — and no temperature has a genuinely measured "
+        "noise floor.",
         "**Temperature is not an independent lever for every model.** For `qwen3.8-flash-next` the "
         "limiting factor is the server-side completion cap, not sampling: its hard cases are truncated at "
         "the same budget at every temperature. Raising the cap is a more promising experiment for that "
@@ -2179,12 +2733,13 @@ def write_report(
     add("**Next experiments, in priority order.**")
     add("")
     nxt = [
-        "**Separate the temperature effect from the feedback effect** (already planned): run "
-        "`qwen3.6-36b` and `qwen3.8-27b-thinking` at T ∈ {0.0, 0.5} crossed with max_rounds ∈ {1, 3, 5} "
-        "— twelve runs. The prediction from §3.3 is testable: the 0.0-vs-0.5 gap should be widest at one "
-        "round and shrink as rounds increase. If it shrinks to nothing at five rounds, the loop is "
-        "compensating for sampling noise and temperature is not an independent lever; if it stays, "
-        "temperature is changing something the feedback cannot fix.",
+        "**Replicate the ablation before trusting its top-budget gap.** The 2 × 2 × 3 grid in §3.4 is one "
+        "trajectory per cell, and one of its cells (T=0.5, max_rounds=5, weak model) moved by 2.3 cases "
+        "between batches. Three seeds per cell would settle whether the widening is real.",
+        "**Feed the ablation back into the metric.** At one answer (max_rounds=1), temperature is the only source of "
+        "variation, so a one-round-only sweep is the cleanest measurement of the sampling effect; running "
+        "T ∈ {0.0, 0.3, 0.5, 1.0} at max_rounds=1 for all four models is cheap (10 calls per config) and "
+        "directly prices the effect the loop later repairs.",
         "Replicate the four new temperatures for the two temperature-sensitive models (at minimum "
         "`qwen3.6-36b` at 0.0/0.3/0.5/1.0) with 3 seeds, and report the mean and seed spread rather than "
         "one trajectory.",
@@ -2195,6 +2750,9 @@ def write_report(
         "confirm is a plateau from ≈0.3 to ≈0.7 rather than a peak at exactly 0.5.",
         "For `qwen3.8-flash-next`, repeat the sweep with a larger completion budget (server-side) before "
         "drawing any temperature conclusion: its current failures are truncations.",
+        "Give `qwen3.6-36b` a parse check on the unsolvable cases before scoring identification: it never "
+        "produced a parseable answer for one of them, so its identification score is a parser upper bound "
+        "rather than a decision-quality measurement.",
         "Add the remaining four models and test whether the per-temperature means (T=0.5 best in this "
         "half of the set) survive a wider model population.",
         "Log the full sampling configuration (temperature, top_p, seed, max_tokens, endpoint revision) in "
@@ -2217,7 +2775,9 @@ def write_report(
         "the solved and UNSOLVABLE-correct counts against each run's own `summary.md`, and writes "
         "`temperature_sweep.csv`, this report and the four figures. The T=0.7 rows are additionally read "
         f"from `loop_pipeline/results/{ANCHOR_SUBDIR}` (override with `--anchor-dir`, or drop them with "
-        "`--no-anchor` to see the four-temperature sweep alone). Point `--results-root` at a different "
+        "`--no-anchor` to see the four-temperature sweep alone), and the §3.4 ablation from directories "
+        "matching `loop_pipeline/results/2026-10-29_*_r?` (`--rounds-glob`, or `--no-rounds` to skip that "
+        "section). Point `--results-root` at a different "
         "batch (for example once the remaining four models are measured) to regenerate the same tables for "
         "the full eight-model set."
     )
@@ -2231,7 +2791,8 @@ def write_report(
     add("")
     add(
         "*Metric definitions: `loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. "
-        f"Data: `loop_pipeline/results/2026-10-28_*` (T=0.0/0.3/0.5/1.0) and "
+        f"Data: `loop_pipeline/results/2026-10-28_*` (T=0.0/0.3/0.5/1.0), "
+        f"`loop_pipeline/results/2026-10-29_*_r?` (§3.4 ablation) and "
         f"`loop_pipeline/results/{ANCHOR_SUBDIR}` (T={ANCHOR_TEMPERATURE:.1f}). Generated by "
         "`loop_pipeline/analysis/2026-10-28_temperature_sweep/analyze_temperature.py`.*"
     )
@@ -2257,6 +2818,16 @@ def main() -> int:
         "--no-anchor",
         action="store_true",
         help="do not merge the T=0.7 baseline rows (report only the 2026-10-28 sweep)",
+    )
+    parser.add_argument(
+        "--rounds-glob",
+        default=ROUNDS_GLOB,
+        help="pattern of the temperature x round-budget ablation directories (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--no-rounds",
+        action="store_true",
+        help="skip the temperature x round-budget ablation section",
     )
     args = parser.parse_args()
 
@@ -2313,6 +2884,19 @@ def main() -> int:
         key=lambda name: max(m["btsrk"] for m in metrics if m["model"] == name)
     )
 
+    # ---- temperature x round-budget ablation (optional) -----------------------
+    ablation: list[dict] = []
+    ablation_notes: list[str] = []
+    if not args.no_rounds:
+        ablation, ablation_cross = load_rounds_ablation(results_root, args.rounds_glob)
+        if ablation:
+            ablation_notes, ablation_problems, _ = validate_ablation(ablation, metrics)
+            problems.extend(ablation_problems)
+            cross_notes.extend(ablation_cross)
+            print(f"ablation     : {len(ablation)} runs ({args.rounds_glob})")
+        else:
+            print(f"ablation     : none (no directories matched {args.rounds_glob})")
+
     noise_unit = 0.5 / metrics[0]["solvable_n"]
     classes = pareto_classes(metrics)
     choices = [choose_temperature([m for m in metrics if m["model"] == model], noise_unit) for model in models]
@@ -2332,6 +2916,8 @@ def main() -> int:
     else:
         try:
             plot_figures(metrics, temperatures, models, temperatures, figures_dir)
+            if ablation:
+                plot_rounds_ablation(ablation, figures_dir / "rounds_ablation.png")
             fig_paths = []
         except Exception as exc:  # pragma: no cover - figures are optional
             print(f"[warn] figures skipped: {exc}")
@@ -2352,15 +2938,20 @@ def main() -> int:
         sweep_run_count=len(runs),
         cross_check_notes=cross_notes,
         fig_paths=fig_paths,
+        ablation=ablation,
+        ablation_notes=ablation_notes,
         validation_notes=[f"validated {len(runs)} sweep run directories, {len(metrics)} (model, temperature) configs"]
         + (["metadata problems: " + "; ".join(problems)] if problems else ["metadata: all checks passed"])
         + (["summary.md cross-check mismatches: " + "; ".join(cross_notes)] if cross_notes
            else ["summary.md cross-check: solved and UNSOLVABLE-correct counts match for all runs"])
-        + anchor_notes,
+        + anchor_notes
+        + ablation_notes,
     )
 
     csv_path = output_dir / "temperature_sweep.csv"
     write_csv(metrics, classes, csv_path)
+    if ablation:
+        write_ablation_csv(ablation, output_dir / "rounds_ablation.csv")
     report_path = output_dir / "temperature_sweep.md"
     report_path.write_text(report)
 

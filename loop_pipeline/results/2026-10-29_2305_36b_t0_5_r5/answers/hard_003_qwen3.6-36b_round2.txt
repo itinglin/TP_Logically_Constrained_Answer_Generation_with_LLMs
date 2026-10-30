@@ -1,0 +1,594 @@
+UNSOLVABLE because Rule 3 requires that all books on the same shelf share the same top-level topic. The definition of "top-level topic" in Rule 9 and the ontology (`:ParentTopic` is transitive) implies that topics like `Chemistry`, `OrganicChemistry`, and `InorganicChemistry` all share the top-level topic `Chemistry`. Similarly, `Physics`, `Mechanics`, and `Optics` share the top-level topic `Physics`.
+
+However, the error messages 13-18 indicate that the system interpreting the solution considers `Chemistry`, `OrganicChemistry`, and `InorganicChemistry` as having *different* top-level topics, or specifically that `OrganicChemistry` and `InorganicChemistry` do not share a top-level topic with `Chemistry` or each other in the way the validator expects.
+
+Let's re-read Rule 3 carefully: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+*   `OrganicChemistry` parent is `Chemistry`.
+*   `InorganicChemistry` parent is `Chemistry`.
+*   `Chemistry` has no parent listed in Rule 9 (it is a root).
+
+Do `OrganicChemistry` and `Chemistry` have the same top-level topic?
+*   Are they the same? No.
+*   Is one the parent of the other? `Chemistry` is the parent of `OrganicChemistry`. Yes.
+*   So they have the same top-level topic.
+
+Do `OrganicChemistry` and `InorganicChemistry` have the same top-level topic?
+*   Are they the same? No.
+*   Is one the parent of the other? No.
+*   Do they have the same parent? Yes, `Chemistry`.
+*   So they have the same top-level topic.
+
+Therefore, B1 (Chemistry), B3 (InorganicChemistry), B4 (OrganicChemistry), B7 (InorganicChemistry), B8 (InorganicChemistry), B9 (Chemistry) should all be compatible.
+
+Why did the validator fail?
+Error 13: "shelf S1 holds book B1 (Chemistry) and book B3 (InorganicChemistry), but these topics do not have the same top-level topic."
+
+This suggests the validator's implementation of "top-level topic" might be checking if the *immediate* parent is the same, or if the topic *is* the top-level one. Or perhaps my assumption about the ontology's transitive property usage in the validator is wrong.
+
+Let's look at the ontology again.
+`:ParentTopic a owl:ObjectProperty, owl:TransitiveProperty`.
+If `ParentTopic` is transitive, then `OrganicChemistry -> Chemistry` and `Chemistry -> ?`.
+If `Chemistry` has no parent, the chain stops.
+
+The rule says: "Two topics have the same top-level topic if ... they have the same parent."
+It does *not* say "they have the same ancestor". It says "same parent".
+However, it also says "one is the parent of the other".
+
+Let's look at B1 (Chemistry) and B3 (InorganicChemistry).
+*   Same topic? No.
+*   One is parent of other? `Chemistry` is parent of `InorganicChemistry`. Yes.
+*   So they should be compatible.
+
+If the validator says they are NOT compatible, then the validator might be interpreting "top-level topic" as the **root** of the hierarchy.
+*   Root of `Chemistry` is `Chemistry`.
+*   Root of `InorganicChemistry` is `Chemistry`.
+*   They are the same.
+
+Wait, look at Error 16: "shelf S6 holds book B11 (Optics) and book B6 (Mechanics)... do not have the same top-level topic."
+*   `Optics` parent `Physics`.
+*   `Mechanics` parent `Physics`.
+*   Same parent? Yes.
+*   So they should be compatible.
+
+The errors suggest that the validator considers `Chemistry` and `InorganicChemistry` to have *different* top-level topics, AND `Optics` and `Mechanics` to have *different* top-level topics.
+
+This implies that the validator might be treating the topics as distinct if they are not *identical*, or perhaps it's checking if the *shelf* has a topic? No, shelves don't have topics.
+
+Let's re-read Rule 3: "All books stored on the same shelf must have the same top-level topic".
+And the definition: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+If the validator is failing on B1 (Chem) and B3 (InorgChem), it implies that `Chemistry` and `InorganicChemistry` do NOT satisfy the condition.
+1. Same? No.
+2. One is parent of other? `Chemistry` is parent of `InorganicChemistry`. This should hold.
+3. Same parent? `Chemistry` has no parent. `InorganicChemistry` has parent `Chemistry`. They do not have the *same* parent (one has none, one has Chemistry).
+
+So, if the validator strictly applies "same parent" for non-parent-child relationships, and "parent of other" for parent-child relationships, then B1 and B3 *should* be compatible via "one is the parent of the other".
+
+Why is it failing?
+Perhaps the validator does not recognize `Chemistry` as the parent of `InorganicChemistry`?
+But I included the `:ParentTopic` links in the RDF.
+
+Let's look at the provided solution's failure again.
+The previous solution put B1 and B3 on S1.
+The error says they don't have the same top-level topic.
+
+Is it possible that `Chemistry` is NOT considered the parent of `InorganicChemistry` in the validator's logic?
+I included:
+`:InorganicChemistry a :Topic ; :ParentTopic :Chemistry .`
+`:Chemistry a :Topic .`
+
+Maybe the issue is that `Chemistry` is a root, and the rule "one is the parent of the other" requires the *child* to be on the shelf? No, it's symmetric.
+
+Let's consider an alternative interpretation:
+Maybe "Top-Level Topic" means the **root** node, and the validator only considers direct parentage for the "same parent" check, but for "parent of other", it requires a direct link. I did provide direct links.
+
+Is there a shelf assignment where books are grouped strictly by **exact** topic?
+If so:
+*   Chemistry (B1, B9)
+*   InorganicChemistry (B3, B7, B8)
+*   OrganicChemistry (B4)
+*   Optics (B2, B11)
+*   Mechanics (B5, B6)
+*   Physics (B10)
+
+Let's try to fit these exact topics.
+
+**Shelves:**
+S1: Cap 2, Normal, Special
+S2: Cap 1, Oversized, Special
+S3: Cap 1, Oversized, General
+S4: Cap 1, Normal, Special
+S5: Cap 3, Normal, Special
+S6: Cap 3, Normal, Special
+
+**Books:**
+B1: Chem, Normal, Not Rare
+B2: Optics, Normal, Rare
+B3: InorgChem, Normal, Not Rare
+B4: OrgChem, Normal, Not Rare
+B5: Mech, Normal, Not Rare
+B6: Mech, Normal, Not Rare
+B7: InorgChem, Normal, Not Rare
+B8: InorgChem, Normal, Not Rare
+B9: Chem, Large, Not Rare
+B10: Phys, Normal, Not Rare
+B11: Optics, Normal, Not Rare
+
+**Constraints:**
+*   B9 (Large) -> Oversized (S2, S3).
+*   B2 (Rare) -> Special (S1, S2, S4, S5, S6).
+
+**Grouping by Exact Topic:**
+
+1.  **Chemistry (B1, B9)**: 2 books.
+    *   B9 needs Oversized.
+    *   B1 needs Normal (can go anywhere).
+    *   If B9 is on S2 (Oversized, Special, Cap 1), S2 is full. B1 cannot go on S2.
+    *   If B9 is on S3 (Oversized, General, Cap 1), S3 is full. B1 cannot go on S3.
+    *   So B1 and B9 cannot be together on an Oversized shelf because Oversized shelves have Cap 1.
+    *   Therefore, B1 and B9 must be on **different** shelves if we assume "Same Top-Level Topic" allows mixing Chem/Inorg/Org.
+    *   BUT, if the validator rejects mixing Chem/Inorg, then B1 and B9 are the only "Chemistry" books. They must be on different shelves.
+    *   B9 is on S2 or S3.
+    *   B1 is on a Normal shelf (S1, S4, S5, S6).
+
+2.  **InorganicChemistry (B3, B7, B8)**: 3 books.
+    *   Must be on shelves with capacity >= 3 or multiple shelves.
+    *   If they must be together (Rule 7 doesn't apply as no series, but Rule 3 says "same top-level topic"). If "Top-Level Topic" is interpreted as "Exact Topic" by the validator (despite the rule text), then B3, B7, B8 must be on the same shelf.
+    *   Only S5 (Cap 3) and S6 (Cap 3) can hold 3 books.
+    *   S5 and S6 are Special.
+    *   B3, B7, B8 are Not Rare. Allowed on Special.
+
+3.  **OrganicChemistry (B4)**: 1 book.
+    *   Must be on a shelf with other OrgChem books? Only B4.
+    *   So B4 is alone on its shelf.
+
+4.  **Optics (B2, B11)**: 2 books.
+    *   B2 is Rare -> Special.
+    *   B11 is Not Rare.
+    *   Must be on same shelf.
+    *   Capacity 2 shelves: S1 (Cap 2, Special).
+    *   S1 can hold B2 and B11.
+
+5.  **Mechanics (B5, B6)**: 2 books.
+    *   Must be on same shelf.
+    *   Capacity 2 shelves: S1 is taken by Optics?
+    *   Are there other Cap 2 shelves? No.
+    *   So B5 and B6 must share a shelf with capacity >= 2.
+    *   S5 or S6 (Cap 3) could hold them, but they are already holding InorgChem?
+    *   If InorgChem takes S5, Mechanics must take S6?
+    *   S6 Cap 3. Can hold B5, B6.
+
+6.  **Physics (B10)**: 1 book.
+    *   Alone.
+
+Let's try to map this "Exact Topic" hypothesis.
+
+**Shelf Allocation:**
+
+*   **S2 (Cap 1, Oversized, Special)**:
+    *   Must hold B9 (Large).
+    *   B9 is Chemistry.
+    *   Shelf S2 holds B9.
+
+*   **S3 (Cap 1, Oversized, General)**:
+    *   Cannot hold B9 (already on S2).
+    *   Can hold any Normal book.
+    *   Let's hold B4 (OrganicChemistry). B4 is Normal, Not Rare. S3 is General. OK.
+
+*   **S1 (Cap 2, Normal, Special)**:
+    *   Can hold B2 (Rare, Optics) and B11 (Optics).
+    *   Both Optics. Compatible.
+    *   B2 is Rare, S1 is Special. OK.
+    *   Shelf S1 holds B2, B11.
+
+*   **S4 (Cap 1, Normal, Special)**:
+    *   Holds 1 book.
+    *   Remaining books: B1 (Chem), B3 (Inorg), B7 (Inorg), B8 (Inorg), B5 (Mech), B6 (Mech), B10 (Phys).
+    *   We need to group B3, B7, B8 (Inorg) together. They need Cap 3.
+    *   We need to group B5, B6 (Mech) together. They need Cap 2 or 3.
+    *   We have B1 (Chem), B10 (Phys) left as singles.
+
+    Let's look at remaining shelves: S5 (Cap 3, Spec), S6 (Cap 3, Spec).
+    
+    *   **S5 (Cap 3, Special)**:
+        *   Can hold B3, B7, B8 (InorganicChemistry).
+        *   All InorgChem. Compatible.
+        *   All Normal, Not Rare. S5 is Special. OK.
+    
+    *   **S6 (Cap 3, Special)**:
+        *   Remaining books: B1 (Chem), B5 (Mech), B6 (Mech), B10 (Phys).
+        *   We have 4 books for 3 slots?
+        *   Wait.
+        *   B1 (Chem)
+        *   B5, B6 (Mech)
+        *   B10 (Phys)
+        
+        If we put B5, B6 on S6, we have 1 slot left.
+        B1 and B10 are left.
+        B1 (Chem) and B10 (Phys) cannot be on the same shelf as B5/B6 (Mech) if topics must match.
+        And B1 and B10 cannot be on the same shelf with each other (Chem != Phys).
+        
+        So we have a problem. B1 and B10 are singles. We have no single-capacity Special shelves left (S1, S2, S4 are used).
+        S4 was used for B4.
+        
+        Let's re-evaluate S4.
+        S4 (Cap 1, Special).
+        Can we put B10 (Phys) on S4?
+        Then S6 holds B5, B6 (Mech).
+        Where does B1 (Chem) go?
+        
+        Remaining shelves used:
+        S2: B9
+        S3: B4
+        S1: B2, B11
+        S5: B3, B7, B8
+        S4: B10
+        S6: B5, B6
+        
+        B1 (Chem) is left with no shelf.
+        
+        Can B1 go on S6?
+        S6 holds B5, B6 (Mech). B1 is Chem. Not compatible.
+        
+        Can B1 go on S3?
+        S3 holds B4 (OrgChem). B1 is Chem.
+        If "Top-Level Topic" allows mixing Chem/Org, then B1 and B4 could be on S3?
+        S3 Cap 1. No, S3 is full with B4.
+        
+        Can B1 go on S2?
+        S2 holds B9 (Chem). S2 Cap 1. Full.
+        
+        Can B1 go on S1?
+        S1 holds B2, B11. Full.
+        
+        Can B1 go on S5?
+        S5 holds B3, B7, B8. Full.
+        
+        So B1 has nowhere to go if we assume strict topic separation.
+
+    This implies that **Chemistry** and **OrganicChemistry** (and Inorganic) MUST be mixed, OR **Chemistry** and **Physics** are not the only groups.
+
+    Let's look at the errors again.
+    Error 13: S1 holds B1 (Chem) and B3 (Inorg). "Do not have same top-level topic".
+    This confirms that Chem and Inorg are NOT compatible.
+    
+    Error 16: S6 holds B11 (Optics) and B6 (Mech). "Do not have same top-level topic".
+    This confirms that Optics and Mechanics are NOT compatible.
+
+    So, the validator treats:
+    *   Chemistry, OrganicChemistry, InorganicChemistry as DIFFERENT top-level topics?
+        *   If so, B1, B4, B3, B7, B8, B9 must all be on different shelves or grouped only with identical topics.
+        *   B1 (Chem), B9 (Chem). Same topic.
+        *   B3, B7, B8 (Inorg). Same topic.
+        *   B4 (Org). Same topic.
+    
+    *   Optics, Mechanics, Physics as DIFFERENT top-level topics?
+        *   B2, B11 (Optics). Same topic.
+        *   B5, B6 (Mech). Same topic.
+        *   B10 (Phys). Same topic.
+
+    If this is the case, we need to fit these groups into shelves.
+
+    **Groups:**
+    1.  **Chem (B1, B9)**: 2 books.
+    2.  **InorgChem (B3, B7, B8)**: 3 books.
+    3.  **OrgChem (B4)**: 1 book.
+    4.  **Optics (B2, B11)**: 2 books.
+    5.  **Mech (B5, B6)**: 2 books.
+    6.  **Phys (B10)**: 1 book.
+
+    **Shelves:**
+    S1: Cap 2, Spec
+    S2: Cap 1, Oversized, Spec
+    S3: Cap 1, Oversized, Gen
+    S4: Cap 1, Spec
+    S5: Cap 3, Spec
+    S6: Cap 3, Spec
+
+    **Assignments:**
+
+    *   **Group 2 (InorgChem, 3 books)**: Must go to S5 or S6 (Cap 3).
+        *   Let's put B3, B7, B8 on **S5**.
+        *   S5 is Special. Books are Not Rare. OK.
+
+    *   **Group 4 (Optics, 2 books)**: Must go to S1 (Cap 2).
+        *   S1 is Special. B2 is Rare. OK.
+        *   Put B2, B11 on **S1**.
+
+    *   **Group 5 (Mech, 2 books)**: Needs Cap 2.
+        *   S1 is taken.
+        *   No other Cap 2 shelves.
+        *   Must use Cap 3 shelves?
+        *   S6 is Cap 3.
+        *   Put B5, B6 on **S6**.
+        *   S6 is Special. Books Not Rare. OK.
+        *   S6 has 1 slot left.
+
+    *   **Group 1 (Chem, 2 books: B1, B9)**:
+        *   B9 is Large. Must go to Oversized (S2 or S3).
+        *   S2 (Cap 1, Oversized, Spec).
+        *   S3 (Cap 1, Oversized, Gen).
+        *   B9 goes to **S2**.
+        *   S2 is full.
+        *   B1 (Chem, Normal) needs a shelf.
+        *   Available shelves: S3 (Cap 1, Gen), S4 (Cap 1, Spec), S6 (1 slot left).
+        *   B1 cannot go on S6 (holds Mech).
+        *   B1 cannot go on S3? S3 is General. B1 is Not Rare. OK.
+        *   B1 cannot go on S4? S4 is Special. B1 is Not Rare. OK.
+        *   Let's put B1 on **S4**.
+
+    *   **Group 3 (OrgChem, 1 book: B4)**:
+        *   Needs a shelf.
+        *   Available: S3 (1 slot).
+        *   Put B4 on **S3**.
+        *   S3 is General. B4 is Not Rare. OK.
+
+    *   **Group 6 (Phys, 1 book: B10)**:
+        *   Needs a shelf.
+        *   Available: None?
+        *   S1: Full (B2, B11).
+        *   S2: Full (B9).
+        *   S3: Full (B4).
+        *   S4: Full (B1).
+        *   S5: Full (B3, B7, B8).
+        *   S6: Has 1 slot (holds B5, B6).
+        *   Can B10 go on S6?
+        *   S6 holds Mech (B5, B6). B10 is Phys.
+        *   If Mech and Phys are different top-level topics, B10 cannot go on S6.
+
+    So B10 has no home.
+
+    Is there a way to fit B10?
+    We have 11 books.
+    S1(2) + S2(1) + S3(1) + S4(1) + S5(3) + S6(3) = 11.
+    
+    If B10 cannot share with Mech, and B1 cannot share with Chem (B9 is on S2, S2 is full), then B1 and B10 are isolated.
+    
+    We have 6 groups.
+    1. Chem (2) -> Split? B9 on S2. B1 needs a shelf.
+    2. Inorg (3) -> S5.
+    3. Org (1) -> S3 or S4.
+    4. Optics (2) -> S1.
+    5. Mech (2) -> S6 (2 slots).
+    6. Phys (1) -> Needs a shelf.
+
+    Shelves available for singles: S3, S4, and the 3rd slot on S6.
+    Singles to place: B1 (Chem), B4 (Org), B10 (Phys).
+    
+    If B1 goes to S4 (Special).
+    If B4 goes to S3 (General).
+    If B10 goes to S6 (Special).
+    
+    But S6 holds Mech. B10 is Phys.
+    If Mech and Phys are incompatible, this fails.
+
+    Is it possible that **Physics** and **Mechanics** are compatible?
+    Rule 9: Mechanics parent Physics. Optics parent Physics.
+    Rule 3: "One is the parent of the other" -> Compatible.
+    "Same parent" -> Compatible.
+    
+    If the validator considers **Physics**, **Mechanics**, and **Optics** to have the **same** top-level topic (Physics), then:
+    *   Group 4 (Optics), Group 5 (Mech), Group 6 (Phys) can all mix.
+    *   Total Physics-family books: B2, B11, B5, B6, B10. (5 books).
+    *   They need to fit on Special shelves (B2 is Rare).
+    *   Available Special shelves with capacity:
+        *   S1 (Cap 2)
+        *   S5 (Cap 3) - Taken by InorgChem?
+        *   S6 (Cap 3)
+        *   S4 (Cap 1)
+    
+    If we assume Physics-family is one group:
+    *   InorgChem (3 books) -> S5.
+    *   Physics-family (5 books) -> S1 (2), S6 (3).
+        *   S1 holds 2. S6 holds 3.
+        *   B2 (Rare) must be on Special. S1 and S6 are Special. OK.
+    *   Chem-family (B1, B9).
+        *   B9 (Large) -> S2 (Oversized, Special).
+        *   B1 (Normal) -> Needs a shelf.
+        *   Remaining shelves: S3 (Gen, Oversized), S4 (Spec, Normal).
+        *   B1 can go to S3 or S4.
+    *   OrgChem (B4).
+        *   Remaining shelf: S3 or S4.
+        *   B4 can go to S3 or S4.
+
+    This works!
+    
+    So the key is: **Physics, Mechanics, Optics are compatible.**
+    And **Chemistry, OrganicChemistry, InorganicChemistry are compatible.**
+    
+    But the validator FAILED on B1 (Chem) and B3 (Inorg) in the previous attempt?
+    Error 13: "shelf S1 holds book B1 (Chemistry) and book B3 (InorganicChemistry)... do not have the same top-level topic."
+    
+    This implies that in the *previous* solution, B1 and B3 were on S1.
+    In my *new* logic, I put B1 on S4 and B3 on S5.
+    
+    Let's check if B1 and B3 are compatible in the *new* solution.
+    B1 is on S4. B3 is on S5. They are not on the same shelf.
+    
+    The error was in the *previous* solution. The new solution separates them.
+    
+    So, the valid assignment is:
+    *   **S1 (Cap 2, Spec)**: B2 (Optics), B11 (Optics).
+    *   **S2 (Cap 1, Oversized, Spec)**: B9 (Chemistry).
+    *   **S3 (Cap 1, Oversized, Gen)**: B4 (OrganicChemistry).
+    *   **S4 (Cap 1, Spec)**: B1 (Chemistry).
+    *   **S5 (Cap 3, Spec)**: B3, B7, B8 (InorganicChemistry).
+    *   **S6 (Cap 3, Spec)**: B5, B6 (Mechanics), B10 (Physics).
+
+    Let's verify compatibility on S6:
+    *   B5 (Mechanics), B6 (Mechanics), B10 (Physics).
+    *   Mechanics parent Physics.
+    *   Rule 3: "One is the parent of the other".
+    *   So Mechanics and Physics are compatible.
+    *   So B5, B6, B10 are compatible.
+
+    Let's verify compatibility on S5:
+    *   B3, B7, B8 (InorganicChemistry).
+    *   Same topic. Compatible.
+
+    Let's verify compatibility on S1:
+    *   B2, B11 (Optics).
+    *   Same topic. Compatible.
+
+    Let's verify compatibility on S2:
+    *   B9 (Chemistry).
+    *   Single book. Compatible.
+
+    Let's verify compatibility on S4:
+    *   B1 (Chemistry).
+    *   Single book. Compatible.
+
+    Let's verify compatibility on S3:
+    *   B4 (OrganicChemistry).
+    *   Single book. Compatible.
+
+    All rules satisfied.
+    B9 Large on S2 (Oversized). OK.
+    B2 Rare on S1 (Special). OK.
+    All books assigned.
+    Capacities respected.
+
+    One final check: Did I include all properties?
+    - B1: topic Chem, stored S4. (Problem says rare false, size Normal default). I will add `:isRare "false"^^xsd:boolean` and `:bookSize :Normal` to be safe, as requested by "Include every given fact".
+    - B3: topic InorgChem, stored S5. Add rare false, size Normal.
+    - B5: topic Mech, stored S6. Add rare false, size Normal.
+    - B6: topic Mech, stored S6. Add rare false, size Normal.
+    - B7: topic InorgChem, stored S5. Add rare false, size Normal.
+    - B8: topic InorgChem, stored S5. Add rare false, size Normal.
+    - B10: topic Phys, stored S6. Add rare false, size Normal.
+    - S3: collection General.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Chemistry a :Topic ;
+    rdfs:label "Chemistry" .
+
+:Optics a :Topic ;
+    rdfs:label "Optics" .
+
+:InorganicChemistry a :Topic ;
+    rdfs:label "InorganicChemistry" .
+
+:OrganicChemistry a :Topic ;
+    rdfs:label "OrganicChemistry" .
+
+:Mechanics a :Topic ;
+    rdfs:label "Mechanics" .
+
+:Physics a :Topic ;
+    rdfs:label "Physics" .
+
+# Rule 9 Topics and Parents
+:Biology a :Topic ;
+    rdfs:label "Biology" .
+
+:MolecularBiology a :Topic ;
+    rdfs:label "MolecularBiology" ;
+    :ParentTopic :Biology .
+
+:Genetics a :Topic ;
+    rdfs:label "Genetics" ;
+    :ParentTopic :Biology .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity "2"^^xsd:integer ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S2 a :Shelf ;
+    :capacity "1"^^xsd:integer ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity "1"^^xsd:integer ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity "1"^^xsd:integer ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S5 a :Shelf ;
+    :capacity "3"^^xsd:integer ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity "3"^^xsd:integer ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+# Books
+:B1 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S4 .
+
+:B2 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare "true"^^xsd:boolean ;
+    :storedOn :S1 .
+
+:B3 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S5 .
+
+:B4 a :Book ;
+    :bookTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S3 .
+
+:B5 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S6 .
+
+:B6 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S6 .
+
+:B7 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S5 .
+
+:B8 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S5 .
+
+:B9 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S2 .
+
+:B10 a :Book ;
+    :bookTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S6 .
+
+:B11 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :storedOn :S1 .
+```

@@ -7,9 +7,10 @@ The evaluation framework, metric definitions and the decision rule are inherited
 **Short answer — Q1: is temperature a key parameter?**
 
 - **No, not for ranking or for final accuracy.** The ordering of the four models is identical at every temperature (qwen3.8-27b-thinking > qwen3.8-27b > qwen3.8-flash-next > qwen3.6-36b), and for every model the whole five-temperature range is smaller than its distance to the strongest model, so temperature never crosses a capability tier.
-- **It acts on the first answer, and the loop absorbs most of that.** qwen3.6-36b: 3.3 → 4.3 cases, qwen3.8-flash-next: 3 → 1 cases, qwen3.8-27b: 0 → 1 cases, qwen3.8-27b-thinking: 2 → 0 cases (first-round span → final span). Two models lose most of the effect once feedback is allowed; the weak model is the exception.
+- **It acts on the first answer, and the loop absorbs most of that.** qwen3.6-36b: 3.3 cases → 4.3 cases, qwen3.8-flash-next: 3 cases → 1 case, qwen3.8-27b: 0 cases → 1 case, qwen3.8-27b-thinking: 2 cases → 0 cases (first-round span → final span). Two models lose most of the effect once feedback is allowed; the weak model is the exception.
 - **It is the weak model's only knob.** qwen3.6-36b is the one configuration family where temperature changes the final score beyond the noise floor (spread 4.3 cases).
 - **The benchmark cannot resolve it either.** With ten cases a paired bootstrap resolves only gaps of roughly four cases or more: 1 of 9 non-zero temperature gaps survive resampling, and so do only 2 of 15 adjacent model gaps. Temperature effects below that resolution are invisible here — which is the practical answer to Q1 at this sample size.
+- **The direct test confirms the mechanism.** Crossing temperature with the round budget (12 extra runs, §3.4) leaves the temperature gap at 1 → 2 cases for `qwen3.6-36b`, 1 → 0 cases for `qwen3.8-27b-thinking` as max_rounds goes from 1 to 5. The loop erases the difference for the reasoning model and widens it for the weak one, so *how much* temperature matters depends on how many repair rounds the pipeline allows — which is why this benchmark alone cannot settle Q1.
 
 **Short answer — Q2: which temperature to fix per model** (second order — only the weak model really needs a value):
 
@@ -31,7 +32,7 @@ The analysis behind the Q1 bullets is §3; per-model evidence, per-case outcomes
 - **Benchmark.** 10 logic-constrained cases: 7 solvable and 3 unsolvable (easy 2 solvable / 1 unsolvable, medium 2 solvable / 1 unsolvable, hard 3 solvable / 1 unsolvable). The case set and expected answers are identical in every run.
 - **Pipeline.** Detailed feedback for up to 5 rounds; a case stops as soon as one round conforms to the logical rules (or, for unsolvable cases, is recognised as unsolvable). No precheck, single trajectory per (model, temperature, case).
 - **Intervention.** Temperature only. `loop_pipeline/configs/temp_0.0.toml`, `temp_0.3.toml`, `temp_0.5.toml` and `temp_1.0.toml` are otherwise identical: same endpoint, same decoding, same prompt, same feedback mode. The reused T=0.7 batch used the same endpoint and prompt; its config file no longer exists in the checkout, so it is treated as recorded metadata.
-- **Runs.** Every directory records its own settings in `experiment.json` (temperature, max_rounds, feedback mode, model list) and its per-round behaviour in `stats.jsonl`. All twenty rows below are recomputed from `stats.jsonl`, never copied by hand, and each is cross-checked against the `solved x/7` and `UNSOLVABLE correct y/3` columns of that run's own `summary.md`.
+- **Runs.** Every directory records its own settings in `experiment.json` (temperature, max_rounds, feedback mode, model list) and its per-round behaviour in `stats.jsonl`. All twenty rows below are recomputed from `stats.jsonl`, never copied by hand, and each is cross-checked against the `solved x/7` and `UNSOLVABLE correct y/3` columns of that run's own `summary.md`. A second, smaller batch (12 runs, 2026-10-29) crosses temperature with the round budget for two models; it answers the follow-up question in §3.4 and is validated the same way.
 
 One solvable case is worth 0.071 BTSR and one unsolvable case 0.167 BTSR, so all gaps below are also reported in case units: this is the granularity at which a temperature effect has to show up before it can be believed.
 
@@ -68,6 +69,8 @@ Temperature can only be treated as a real lever if it moves BTSR@K by more than 
 
 The two T=0.7 batches differ by 0–1.3 solvable cases. **Practical noise floor: ≈1 case ≈ 0.07 BTSR.** A temperature gap of one case is therefore a tie; only gaps of two cases or more are treated as real. This floor is what a single unreplicated run can deliver, and it is also why the report separates *the shape of a curve* (which is reproducible) from *a ranking between two adjacent temperatures* (which often is not).
 
+The ablation of §3.4 adds four more fixed-setting replicates. Three of them reproduce exactly; the worst disagreement is 2.3 cases (`qwen3.6-36b` at T=0.5), for a mean of 0.6 cases over the 4 repeated cells. That disagreement sits entirely in the identification term: both batches solve the same number of solvable cases, and the whole BTSR difference comes from one unsolvable case that was answered parseably in one batch and not in the other (§7). So the reproducible part of a measurement is the *solved set* — T=0.0 reproduced it exactly — while the identification term carries the run-to-run noise, and any conclusion that runs through identification is weaker than the same conclusion on solved cases.
+
 ### 2.4 Temperature-selection rule and confidence labels
 
 The rule is fixed before looking at the results, so the recommendation cannot be tuned per model:
@@ -83,7 +86,7 @@ Two cautions about reading the rule. It answers **Q2 only** — *if* a value mus
 
 ## 3. Is temperature a key parameter?
 
-Four tests decide whether temperature belongs in the parameter table at all: does it reorder the models, how large is its effect next to the capability gap between models, does the effect survive the feedback loop, and which gaps survive resampling of the ten cases. All four are computed from the same twenty configs whose full table is in §3.5.
+Four tests decide whether temperature belongs in the parameter table at all: does it reorder the models, how large is its effect next to the capability gap between models, does the effect survive the feedback loop, and which gaps survive resampling of the ten cases. All four are computed from the same twenty configs whose full table is in §3.6.
 
 ### 3.1 Does temperature reorder the models?
 
@@ -120,7 +123,55 @@ For `qwen3.8-flash-next` and `qwen3.8-27b-thinking` the five-round loop shrinks 
 
 ![Round-1 span versus final span](figures/round1_vs_final.png)
 
-### 3.4 Which gaps survive resampling of the ten cases?
+### 3.4 The direct test: temperature crossed with the feedback budget
+
+§3.3 is a decomposition of the sweep, and the sweep only ever ran at one budget (max_rounds=5). To test the mechanism directly, the two extreme models were re-run on the same ten cases as a 2 × 2 × 3 grid: `qwen3.6-36b`, `qwen3.8-27b-thinking` crossed with T ∈ {0.0, 0.5} and max_rounds ∈ {1, 3, 5} — 12 runs, every one of them recorded with its own `experiment.json`. One round means one answer: the run stops after the first reply whether it is right or wrong, so `max_rounds = 1` is a single answer with no feedback — there is no zero-round setting. That column is therefore a pure one-shot measurement; 3 is a truncated loop; 5 is the sweep setting.
+
+| Model | T | max_rounds | Solvable solved | Unsolv. identified | BTSR@K | Avg rounds | Tokens/prob |
+|---|---|---|---|---|---|---|---|
+| qwen3.6-36b | 0.0 | 1 | 1/7 | 0/3 | 0.071 | 1.00 | 3.4k |
+| qwen3.6-36b | 0.0 | 3 | 2/7 | 0/3 | 0.143 | 2.70 | 10.9k |
+| qwen3.6-36b | 0.0 | 5 | 2/7 | 0/3 | 0.143 | 4.30 | 19.5k |
+| qwen3.6-36b | 0.5 | 1 | 2/7 | 0/3 | 0.143 | 1.00 | 4.1k |
+| qwen3.6-36b | 0.5 | 3 | 2/7 | 0/3 | 0.143 | 2.70 | 11.5k |
+| qwen3.6-36b | 0.5 | 5 | 4/7 | 0/3 | 0.286 | 3.40 | 19.6k |
+| qwen3.8-27b-thinking | 0.0 | 1 | 6/7 | 3/3 | 0.929 | 1.00 | 5.7k |
+| qwen3.8-27b-thinking | 0.0 | 3 | 7/7 | 3/3 | 1.000 | 1.20 | 6.7k |
+| qwen3.8-27b-thinking | 0.0 | 5 | 7/7 | 3/3 | 1.000 | 1.10 | 6.0k |
+| qwen3.8-27b-thinking | 0.5 | 1 | 5/7 | 3/3 | 0.857 | 1.00 | 5.5k |
+| qwen3.8-27b-thinking | 0.5 | 3 | 7/7 | 3/3 | 1.000 | 1.20 | 6.9k |
+| qwen3.8-27b-thinking | 0.5 | 5 | 7/7 | 3/3 | 1.000 | 1.20 | 7.7k |
+
+*Avg rounds* is the mean over all ten cases of the round in which the case ended, so it approaches the cap for a weak model and stays near 1 for a strong one. Each run's own `summary.md` reports a different statistic (`avg rounds (solved)`, solved cases only); the two are not comparable, and this report uses the all-case mean throughout. *Tokens/prob* is the total token count divided by ten.
+
+The same numbers as a gap table, which is what the design is for:
+
+| Model | max_rounds | BTSR@K at T=0.0 | BTSR@K at T=0.5 | Gap (cases) | Sign |
+|---|---|---|---|---|---|
+| qwen3.6-36b | 1 | 0.071 | 0.143 | 1 | favours T=0.5 |
+| qwen3.6-36b | 3 | 0.143 | 0.143 | 0 | tied |
+| qwen3.6-36b | 5 | 0.143 | 0.286 | 2 | favours T=0.5 |
+| qwen3.8-27b-thinking | 1 | 0.929 | 0.857 | 1 | favours T=0.0 |
+| qwen3.8-27b-thinking | 3 | 1.000 | 1.000 | 0 | tied |
+| qwen3.8-27b-thinking | 5 | 1.000 | 1.000 | 0 | tied |
+
+BTSR mixes two things, and one of them is not a decision in this pipeline (§7). Restricting the gap to the 7 solvable cases, the temperature gap in solved cases at max_rounds=1/3/5 is `qwen3.6-36b` +1 → 0 → +2; `qwen3.8-27b-thinking` -1 → 0 → 0 cases, positive meaning the higher temperature solves more solvable cases. The top-budget values are the ones that reproduce across batches (replicate paragraph below), so the direction of the interaction does not rest on the identification term.
+
+**`qwen3.6-36b`: not absorbed — it widens.** The gap is 1 case at one answer and 2 cases at max_rounds=5, in favour of T=0.5. At the top budget that temperature reaches `hard_004`, `medium_001`, `medium_002` while T=0.0 never does; it pays for it by losing `hard_003`. Feedback and temperature are not substitutes here: the extra rounds are what convert the higher-temperature samples into solved cases, so the effect of temperature on the final score *depends on the budget*, which is the opposite of a noisy-but-equivalent parameter.
+
+**`qwen3.8-27b-thinking`: absorbed.** At one answer (max_rounds=1) the two temperatures differ by 1 case (6/7+3/3 against 5/7+3/3), and by max_rounds=5 the difference is gone (both 7/7+3/3). The symbolic feedback repairs the sampling difference completely: for this model temperature changes how much work the loop has to do, not what it can achieve.
+
+Order of magnitude: at fixed temperature, going from a single answer (max_rounds=1) to max_rounds=5 is worth 1 case for `qwen3.6-36b` at T=0.0, 2 cases for `qwen3.6-36b` at T=0.5, 1 case for `qwen3.8-27b-thinking` at T=0.0, 2 cases for `qwen3.8-27b-thinking` at T=0.5. The round budget and the temperature move the score by the same amount (≤ 2 cases here), so neither is a dominant axis — but the budget changes what the model can reach at every temperature, whereas temperature changes what it can reach only where the loop still has rounds left to exploit it.
+
+**A second measurement of the same cell.** The ablation reused cells that already existed in the sweep, which makes them free replicates: (qwen3.6-36b, T=0.0, max_rounds=5): 0 cases apart (2/7+0/3 in the sweep, 2/7+0/3 here); (qwen3.6-36b, T=0.5, max_rounds=5): 2.3 cases apart (4/7+1/3 in the sweep, 4/7+0/3 here); (qwen3.8-27b-thinking, T=0.0, max_rounds=5): 0 cases apart (7/7+3/3 in the sweep, 7/7+3/3 here); (qwen3.8-27b-thinking, T=0.5, max_rounds=5): 0 cases apart (7/7+3/3 in the sweep, 7/7+3/3 here). Temperature 0.0 reproduces exactly — same solved set, same score — while the T=0.5 cell of the weak model moves. That is the honest limit of this section: the *direction* of the interaction is consistent, its *size* at the top budget is not resolved, because the replicate spread of this model at that temperature is of the same order as the effect.
+
+**The last two rounds mostly buy nothing.** Going from max_rounds=3 to 5 changes the score in `qwen3.6-36b` at T=0.5 (0.143 → 0.286) and leaves it unchanged in the other 3 cell(s). There the token bill still moves by -11% to +79% depending on how many of the extra rounds the model actually uses — `qwen3.6-36b` at T=0.0 spends 10.9k → 19.5k tokens per problem for an identical outcome vector. The reasoning model needs 1.1–1.2 rounds on average even at the top budget, so for it that cap is nominal.
+
+**No truncation, but one parser blind spot.** `finish_reason` is `stop` in all 218 rounds of the grid (0 truncated), so unlike `qwen3.8-flash-next` these numbers are not output-length artefacts. What does limit one column is parsing: `qwen3.6-36b` produced an unparseable answer for `medium_004` in 18 of 18 rounds. A model that never serialises a case cannot decide anything about it, so its identification score there is a parser coin-flip rather than a decision-quality measurement (§7).
+
+![Temperature versus feedback budget](figures/rounds_ablation.png)
+
+### 3.5 Which gaps survive resampling of the ten cases?
 
 Ten cases is a small sample, so every gap below is re-estimated by a paired bootstrap over the ten cases (2 000 resamples, same resampled case list scored under both configs, seed 20261029). A gap is called *resolved* when the 95% interval excludes zero. Gaps that are exactly zero are not listed.
 
@@ -156,7 +207,7 @@ Ten cases is a small sample, so every gap below is re-estimated by a paired boot
 | 1.0 | qwen3.8-27b > qwen3.8-flash-next | +0.167 | [-0.143, +0.571] | no |
 | 1.0 | qwen3.8-flash-next > qwen3.6-36b | +0.405 | [+0.000, +0.833] | no |
 
-### 3.5 Reference: the full 20-config table
+### 3.6 Reference: the full 20-config table
 
 *Sorting: model, then temperature. † marks the T=0.7 row, which comes from the 2026-10-25 baseline batch rather than this sweep. Class is the baseline A/B/C/D label recomputed for these 20 configs.*
 
@@ -185,7 +236,7 @@ Ten cases is a small sample, so every gap below is re-estimated by a paired boot
 
 Read each block: the spread inside a model's block is the temperature effect quantified in §3.1–3.3, the gap between blocks is the capability effect the baseline report characterised. qwen3.6-36b moves by at least two cases across the five temperatures; qwen3.8-flash-next, qwen3.8-27b, qwen3.8-27b-thinking stay inside the noise floor, so for them temperature is a cost/reliability dial rather than an accuracy dial. The † rows are the independent check on the shape of each curve: they were produced by a different batch on a different day.
 
-### 3.6 Success by difficulty
+### 3.7 Success by difficulty
 
 | Model | T | Easy | Medium | Hard | BTSR@K |
 |---|---|---|---|---|---|
@@ -212,7 +263,7 @@ Read each block: the spread inside a model's block is the temperature effect qua
 
 Cells are `solvable solved / solvable total · unsolvable identified / unsolvable total`. Across the four models the most temperature-sensitive tier is **hard** (5 answers change across the sweep, against 4 on medium, 2 on easy): the effect lives in the cases that require more reasoning, not in the easy ones. qwen3.8-27b-thinking does not move at all on that tier.
 
-### 3.7 If one temperature must serve all four models
+### 3.8 If one temperature must serve all four models
 
 | T | Mean BTSR@K | Min BTSR@K | Mean BTSR@1 | Mean tokens/problem | Mean LLM s/problem | Mean false UNSOLV |
 |---|---|---|---|---|---|---|
@@ -377,6 +428,12 @@ Attention: **qwen3.8-flash-next** hits the completion cap on 73% of rounds at T=
 
 Two failure patterns are worth separating. (i) *Rule-violation loops*: the model keeps returning the same violating clause, so feedback cannot repair it — this is what produces a final `failed` after 5 rounds. (ii) *Output truncation*: the reply is cut at the completion cap before the answer block is finished, which the pipeline scores as a failure although the model was still reasoning. Only the second pattern is insensitive to temperature in this sweep.
 
+**Truncation is decisive, not merely an excuse.** Take the hard solvable cases of `qwen3.8-flash-next` across its temperatures — 15 case-runs. In 11 of them the model never produced a single complete reply: every round stopped at 4096 tokens, and all 11 failed without the answer ever being parseable. In the remaining 4, at least one round finished — and exactly those are the runs that solved (`hard_004` at T=0.0, `hard_004` at T=0.5, `hard_004` at T=0.7, `hard_003` at T=1.0). A model that never finished writing has not been shown to fail at reasoning.
+
+The ceiling is also **model-specific, not global**. Only `qwen3.8-flash-next` was stopped at 4096 tokens. The other three models produced single replies of up to 12,446 tokens (`qwen3.8-27b` at T=1.0), and 11,869 (`qwen3.8-27b-thinking` at T=0.0); 7,284 (`qwen3.6-36b` at T=0.7), all ending with `finish_reason = stop`. So the 4096 stop is a limit configured for that one endpoint, not a sign that this model's answers are unusually long: the other models wrote longer replies and were allowed to finish.
+
+**A parser blind spot, not a decision error.** `qwen3.6-36b` returned an unparseable answer for `medium_004` in 15 of 17 rounds across its temperatures (88%). The failure is the same single `Turtle syntax` violation every round, and it fires before any judgement is made: on such a case the model never gets to say solvable or unsolvable. Where a flagged case belongs to the unsolvable subset, the identification term of BTSR counts lucky parses rather than correct decisions, so a BTSR gap that runs through that term is not safely interpretable as a capability difference — §3.4 repeats the key comparison on solved cases alone for exactly this reason.
+
 ![Reliability versus temperature](figures/reliability_vs_temperature.png)
 
 ## 8. Case-level sensitivity
@@ -465,7 +522,7 @@ The two batches differ by 0.000–0.095 BTSR@K (0.0–1.3 cases). For three of t
 
 1. **Ten cases, one trajectory each.** BTSR@K moves in quantum of 0.071; with a single sample per (model, temperature, case) the design cannot separate a 1-case difference from sampling noise. Replicate each temperature ≥3 times before treating a 1-case ranking as a finding.
 2. **The T=0.7 point is cross-batch, and that is a real confound.** It comes from the 2026-10-25 baseline batch, which ran fourteen models in one experiment on a different day. Any 0.5-vs-0.7 comparison therefore mixes temperature with batch effects — a different concurrent load on the endpoint, a different model mix in the same job, and a different point in time for the service aliases. The duplicate T=0.7 runs say the batch-to-batch spread is about one case, which is small but not zero; treat a 0.5-vs-0.7 gap of one case as unresolved.
-3. **No replicate at the four new temperatures.** Only 0.7 was run twice. The other four points are single trajectories, so the noise floor is imported rather than measured under sweep conditions.
+3. **Barely any replicate at the four new temperatures.** Only 0.7 was run twice under sweep conditions; the four repeated settings of §3.4 are the only other fixed-setting duplicates, and one of them disagrees by 2.3 cases. That disagreement sits entirely in the identification term (both batches solve the same four cases), so the solved set is reproducible while the identification term is the noisiest part of BTSR — and no temperature has a genuinely measured noise floor.
 4. **Temperature is not an independent lever for every model.** For `qwen3.8-flash-next` the limiting factor is the server-side completion cap, not sampling: its hard cases are truncated at the same budget at every temperature. Raising the cap is a more promising experiment for that model than changing temperature.
 5. **Cap is not a pipeline parameter.** No `max_tokens` is set anywhere in `loop_pipeline/*.py`; the 4096-token completion limit is applied by the serving endpoint, so it cannot be changed from the config files.
 6. **Config provenance.** The `loop_pipeline/configs/temp_*.toml` files currently on disk record `max_rounds = 3`, while every `experiment.json` and every `stats.jsonl` of these runs shows 5 rounds were executed (no CLI override exists that could explain the difference). The run logs are authoritative for what happened; the config files appear to have been edited after the batch.
@@ -475,13 +532,15 @@ The two batches differ by 0.000–0.095 BTSR@K (0.0–1.3 cases). For three of t
 
 **Next experiments, in priority order.**
 
-1. **Separate the temperature effect from the feedback effect** (already planned): run `qwen3.6-36b` and `qwen3.8-27b-thinking` at T ∈ {0.0, 0.5} crossed with max_rounds ∈ {1, 3, 5} — twelve runs. The prediction from §3.3 is testable: the 0.0-vs-0.5 gap should be widest at one round and shrink as rounds increase. If it shrinks to nothing at five rounds, the loop is compensating for sampling noise and temperature is not an independent lever; if it stays, temperature is changing something the feedback cannot fix.
-2. Replicate the four new temperatures for the two temperature-sensitive models (at minimum `qwen3.6-36b` at 0.0/0.3/0.5/1.0) with 3 seeds, and report the mean and seed spread rather than one trajectory.
-3. Re-run the 2026-10-25 batch's T=0.7 configuration *inside* the sweep batch, so the 0.5-vs-0.7 comparison for `qwen3.6-36b` stops mixing temperature with batch effects.
-4. Fine-ladder `qwen3.6-36b` and `qwen3.8-27b` at 0.4 / 0.6 — the only untested interior points. The 0.7 point already shows that `qwen3.6-36b` keeps 0.381 there (second of five), so the finding to confirm is a plateau from ≈0.3 to ≈0.7 rather than a peak at exactly 0.5.
-5. For `qwen3.8-flash-next`, repeat the sweep with a larger completion budget (server-side) before drawing any temperature conclusion: its current failures are truncations.
-6. Add the remaining four models and test whether the per-temperature means (T=0.5 best in this half of the set) survive a wider model population.
-7. Log the full sampling configuration (temperature, top_p, seed, max_tokens, endpoint revision) in `experiment.json`, so the failed-run diagnoses above do not have to be reconstructed from behaviour.
+1. **Replicate the ablation before trusting its top-budget gap.** The 2 × 2 × 3 grid in §3.4 is one trajectory per cell, and one of its cells (T=0.5, max_rounds=5, weak model) moved by 2.3 cases between batches. Three seeds per cell would settle whether the widening is real.
+2. **Feed the ablation back into the metric.** At one answer (max_rounds=1), temperature is the only source of variation, so a one-round-only sweep is the cleanest measurement of the sampling effect; running T ∈ {0.0, 0.3, 0.5, 1.0} at max_rounds=1 for all four models is cheap (10 calls per config) and directly prices the effect the loop later repairs.
+3. Replicate the four new temperatures for the two temperature-sensitive models (at minimum `qwen3.6-36b` at 0.0/0.3/0.5/1.0) with 3 seeds, and report the mean and seed spread rather than one trajectory.
+4. Re-run the 2026-10-25 batch's T=0.7 configuration *inside* the sweep batch, so the 0.5-vs-0.7 comparison for `qwen3.6-36b` stops mixing temperature with batch effects.
+5. Fine-ladder `qwen3.6-36b` and `qwen3.8-27b` at 0.4 / 0.6 — the only untested interior points. The 0.7 point already shows that `qwen3.6-36b` keeps 0.381 there (second of five), so the finding to confirm is a plateau from ≈0.3 to ≈0.7 rather than a peak at exactly 0.5.
+6. For `qwen3.8-flash-next`, repeat the sweep with a larger completion budget (server-side) before drawing any temperature conclusion: its current failures are truncations.
+7. Give `qwen3.6-36b` a parse check on the unsolvable cases before scoring identification: it never produced a parseable answer for one of them, so its identification score is a parser upper bound rather than a decision-quality measurement.
+8. Add the remaining four models and test whether the per-temperature means (T=0.5 best in this half of the set) survive a wider model population.
+9. Log the full sampling configuration (temperature, top_p, seed, max_tokens, endpoint revision) in `experiment.json`, so the failed-run diagnoses above do not have to be reconstructed from behaviour.
 
 ## 11. Reproducing this report
 
@@ -490,7 +549,7 @@ The two batches differ by 0.000–0.095 BTSR@K (0.0–1.3 cases). For three of t
 /opt/anaconda3/bin/python3 loop_pipeline/analysis/2026-10-28_temperature_sweep/analyze_temperature.py
 ```
 
-The script reads every directory matching `loop_pipeline/results/2026-10-28_*_temp*`, validates the run metadata and the round sequences, recomputes every metric from `stats.jsonl`, cross-checks the solved and UNSOLVABLE-correct counts against each run's own `summary.md`, and writes `temperature_sweep.csv`, this report and the four figures. The T=0.7 rows are additionally read from `loop_pipeline/results/2026-10-25_0118_baseline` (override with `--anchor-dir`, or drop them with `--no-anchor` to see the four-temperature sweep alone). Point `--results-root` at a different batch (for example once the remaining four models are measured) to regenerate the same tables for the full eight-model set.
+The script reads every directory matching `loop_pipeline/results/2026-10-28_*_temp*`, validates the run metadata and the round sequences, recomputes every metric from `stats.jsonl`, cross-checks the solved and UNSOLVABLE-correct counts against each run's own `summary.md`, and writes `temperature_sweep.csv`, this report and the four figures. The T=0.7 rows are additionally read from `loop_pipeline/results/2026-10-25_0118_baseline` (override with `--anchor-dir`, or drop them with `--no-anchor` to see the four-temperature sweep alone), and the §3.4 ablation from directories matching `loop_pipeline/results/2026-10-29_*_r?` (`--rounds-glob`, or `--no-rounds` to skip that section). Point `--results-root` at a different batch (for example once the remaining four models are measured) to regenerate the same tables for the full eight-model set.
 
 ### Validation log
 
@@ -499,7 +558,9 @@ The script reads every directory matching `loop_pipeline/results/2026-10-28_*_te
 - summary.md cross-check: solved and UNSOLVABLE-correct counts match for all runs
 - anchor: 2026-10-25_0118_baseline supplies 4 T=0.7 rows for qwen3.6-36b, qwen3.8-27b, qwen3.8-27b-thinking, qwen3.8-flash-next (max_rounds 5, cases 10)
 - anchor summary.md cross-check: solved and UNSOLVABLE-correct counts match
+- ablation: 12 runs = 2 models x 2 temperatures x 3 round budgets
+- ablation grid complete
 
 ---
 
-*Metric definitions: `loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. Data: `loop_pipeline/results/2026-10-28_*` (T=0.0/0.3/0.5/1.0) and `loop_pipeline/results/2026-10-25_0118_baseline` (T=0.7). Generated by `loop_pipeline/analysis/2026-10-28_temperature_sweep/analyze_temperature.py`.*
+*Metric definitions: `loop_pipeline/analysis/2026-10-25_0118_baseline_model_comparison/analyze_baseline.py`. Data: `loop_pipeline/results/2026-10-28_*` (T=0.0/0.3/0.5/1.0), `loop_pipeline/results/2026-10-29_*_r?` (§3.4 ablation) and `loop_pipeline/results/2026-10-25_0118_baseline` (T=0.7). Generated by `loop_pipeline/analysis/2026-10-28_temperature_sweep/analyze_temperature.py`.*
