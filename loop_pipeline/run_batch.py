@@ -28,7 +28,10 @@ import json
 import os
 import re
 import sys
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 from collections import Counter
 from datetime import datetime
 from pathlib import Path

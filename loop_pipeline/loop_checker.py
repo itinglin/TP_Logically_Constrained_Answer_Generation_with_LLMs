@@ -26,9 +26,11 @@ from pyshacl import validate
 from rdflib import XSD, Graph, Literal, Namespace, RDF, URIRef
 
 from answer_generation import DEFAULT_CONFIG, load_config, load_problem
+from expected_graph import build_expected_graph
 
 EX = Namespace("http://example.org/bookshelf#")
 SH = Namespace("http://www.w3.org/ns/shacl#")
+PROBLEM = Namespace("http://example.org/problem#")
 
 # Prepended when a model forgets the @prefix lines (later declarations in the answer still win).
 DEFAULT_PREFIXES = (
@@ -44,7 +46,11 @@ RULE_BY_PATH = {EX.bookTopic: "Rule 1", EX.storedOn: "Rule 2", EX.capacity: "Rul
                 EX.bookSize: "Rule 5", EX.shelfSize: "Rule 5", EX.isRare: "Rule 6", EX.collection: "Rule 6",
                 EX.series: "Rule 7", EX.ParentTopic: "Rule 9"}
 RULE_BY_SHAPE = {EX.TopicCompatibilityShape: "Rule 3", EX.ShelfCapacityShape: "Rule 4", EX.BookSizeShape: "Rule 5",
-                 EX.RareBookShape: "Rule 6", EX.SeriesShape: "Rule 7", EX.SeriesShelfShape: "Rule 7"}
+                 EX.RareBookShape: "Rule 6", EX.SeriesShape: "Rule 7", EX.SeriesShelfShape: "Rule 7"} 
+PROBLEM_BY_SHAPE= {PROBLEM.BookTopicMatchShape: "Book Consistency", PROBLEM.BookSizeMatchShape: "Book Consistency",PROBLEM.BookRareMatchShape: "Book Consistency",
+                   PROBLEM.BookSeriesMatchShape: "Book Consistency", PROBLEM.ExpectedBookPresenceShape: "Book Consistency", PROBLEM.NoInventedBooksShape: "Book Consistency",
+                   PROBLEM.MissingShelvesShape: "Shelf Consistency", PROBLEM.NoInventedShelvesShape: "Shelf Consistency", PROBLEM.ShelfCapacityMatchShape: "Shelf Consistency", 
+                   PROBLEM.ShelfSizeMatchShape: "Shelf Consistency", PROBLEM.ShelfCollectionMatchShape: "Shelf Consistency", PROBLEM.TopicHierarchyShape: "Topic Hierarchy Consistency"}
 
 
 @lru_cache
@@ -236,7 +242,7 @@ def shacl_check(graph, shacl_file, ontology_file):
         focus = report.value(result, SH.focusNode)
         path = report.value(result, SH.resultPath)
         shape = report.value(result, SH.sourceShape)
-        rule = RULE_BY_PATH.get(path) or RULE_BY_SHAPE.get(shape) or short(shape)
+        rule = RULE_BY_PATH.get(path) or RULE_BY_SHAPE.get(shape) or PROBLEM_BY_SHAPE.get(shape) or short(shape)
         message = str(report.value(result, SH.resultMessage) or "").replace(str(EX), "")
         values = sorted(short(v) for v in graph.objects(focus, path)) if isinstance(path, URIRef) else []
         found.append(violation("shacl", rule, short(focus), message, values))
@@ -260,8 +266,20 @@ def check(response_text, problem, shacl_file, ontology_file):
                                               f"Your answer is not valid Turtle: {error}"))
         return result
 
-    shacl_violations, result["raw_report"] = shacl_check(graph, shacl_file, ontology_file)
-    result["violations"] = compare_with_problem(graph, problem) + shacl_violations
+    # Build the expected graph from the original problem.
+    expected_graph = build_expected_graph(problem)
+
+    # Combine the answer graph and expected graph
+    combined_graph = Graph()
+    for triple in graph:
+        combined_graph.add(triple)
+    for triple in expected_graph:
+        combined_graph.add(triple)
+
+    shacl_violations, result["raw_report"] = shacl_check(combined_graph, shacl_file, ontology_file)
+    result["violations"] = shacl_violations
+
+    # result["violations"] = compare_with_problem(graph, problem) + shacl_violations
     result["conforms"] = not result["violations"]
     return result
 
