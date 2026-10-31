@@ -301,6 +301,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     feedback.mode = "self": do not invoke the checker until all generations finish.
     Only a leading UNSOLVABLE keyword or max_rounds can stop self-review. Intermediate
     generation records are retained separately if a later request fails.
+             "llm_seconds": LLM response time of all rounds}.
     """
     problem_start = time.perf_counter()
     run, llm = cfg["run"], cfg["llm"]

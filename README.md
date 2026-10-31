@@ -233,7 +233,7 @@ and offline reproduction instructions. The runner and shared setup are documente
 
 ```
 loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
-    experiment.json   settings: models, case_ids, max_rounds, temperature, feedback mode, note, errors
+    experiment.json   settings (models, case_ids, max_rounds, temperature, feedback mode, note), errors, times
     stats.jsonl       one JSON line per round (all models); every line has experiment_id
     answers/          {case_id}_{model}_round{n}.txt, {case_id}_{model}_raw.txt (latest round)
     problems/         {case_id}.txt, the problem text sent to the models
@@ -241,12 +241,24 @@ loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
 ```
 
 A new experiment never overwrites an old one. `summary.md` contains four tables: outcome per model
-and case, totals per model, violations per round (with fixed/new counts), and every round in
-detail. Rebuild it with:
+and case, totals per model (including total and LLM time), violations per round (with fixed/new
+counts), and every round in detail. Rebuild it with:
 
 ```bash
 python loop_pipeline/summarize.py loop_pipeline/results/<folder>
 ```
+
+### Run time (`experiment.json`)
+
+| Field | Meaning |
+|---|---|
+| `started`, `finished`, `seconds` | Start, end and wall-clock time of the whole experiment (all models) |
+| `model_times.{model}.started`, `finished` | When this model started and finished |
+| `model_times.{model}.seconds` | Wall-clock time of the whole pipeline for this model: LLM calls, checks (parse, compare, SHACL), files |
+| `model_times.{model}.llm_seconds` | Only the LLM response time (sum of `seconds` in `stats.jsonl`); `seconds - llm_seconds` = pipeline overhead |
+
+`experiment.json` is rewritten after each model, so an interrupted experiment keeps the times of the
+finished models. A model that stops with an error also gets its time, next to its entry in `errors`.
 
 ### Statistics (`stats.jsonl`)
 

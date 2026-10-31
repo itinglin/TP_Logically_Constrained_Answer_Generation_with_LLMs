@@ -1,7 +1,7 @@
 # Experiment 2026-10-23_2336_batch
 
-- **started**: 2026-10-23T23:36:44
-- **finished**: 2026-10-23T23:37:33
+- **started**: 2026-10-23T23:36:44+02:00
+- **finished**: 2026-10-23T23:37:33+02:00
 - **max_rounds**: 3
 - **temperature**: 0.7
 - **feedback_mode**: detailed

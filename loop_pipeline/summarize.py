@@ -83,7 +83,7 @@ def summarize(exp_dir):
     out = [f"# Experiment {experiment.get('experiment_id', exp_dir.name)}", ""]
 
     if experiment:
-        keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
+        keys = ["note", "started", "finished", "seconds", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
         out += [f"- **{k}**: {experiment[k]}" for k in keys if experiment.get(k) not in (None, "", [])]
         wall_seconds = experiment.get("wall_seconds", experiment.get("seconds"))
         if wall_seconds is not None:
