@@ -225,6 +225,12 @@ the pre-check, so it tests Rule 8.
 
 ## Results
 
+The completed five-model study is published in
+[Component Ablation: 30 October 2026](loop_pipeline/results/2026-10-30_component_ablation/README.md),
+including the original Xi/Zheng result archives, English summary, accuracy gains,
+and offline reproduction instructions. The runner and shared setup are documented in
+[Component Ablation Study](loop_pipeline/experiments/COMPONENT_ABLATION.md).
+
 ```
 loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
     experiment.json   settings (models, case_ids, max_rounds, temperature, feedback mode, note), errors, times

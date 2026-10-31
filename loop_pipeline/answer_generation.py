@@ -297,6 +297,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
                         checks, feedback); "llm": only the LLM response time of this problem
     Every round logs elapsed_seconds (end-to-end time so far) and llm_seconds_total (LLM time so
     far), so the time at which a round finished can be compared with a budget afterwards.
+
+    feedback.mode = "self": do not invoke the checker until all generations finish.
+    Only a leading UNSOLVABLE keyword or max_rounds can stop self-review. Intermediate
+    generation records are retained separately if a later request fails.
+             "llm_seconds": LLM response time of all rounds}.
     """
     problem_start = time.perf_counter()
     run, llm = cfg["run"], cfg["llm"]
@@ -306,7 +311,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     expected_solvable = run_info.get("expected_solvable")
 
     # imported here, not at the top: loop_checker imports from this file
-    from loop_pipeline.loop_checker import check, print_result
+    from loop_pipeline.loop_checker import check, is_unsolvable_answer, print_result
 
     messages = [
         {"role": "system", "content": build_system_prompt(rules, ontology)},
@@ -314,8 +319,12 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     ]
     previous_keys = None
     result = None
+    self_review = cfg["feedback"]["mode"] == "self"
+    deferred_rounds = []
     llm_seconds = 0.0
     time_budget = run.get("time_budget_s")
+    if self_review and (not run["check"] or time_budget is not None):
+        raise ValueError("self mode requires deferred evaluation (check=true) and no time budget")
     budget_basis = run.get("time_budget_basis") or "problem"
     if budget_basis not in ("problem", "llm"):
         raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")
@@ -334,10 +343,12 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             sending = run_info.get("problem_file", "problem") if round_no == 1 else "feedback"
             print(f"\n=== Round {round_no}/{max_rounds}: sending {sending} to {model}...")
             start = time.perf_counter()
+            sampling = {"seed": llm["seed"]} if llm.get("seed") is not None else {}
             response = client.chat.completions.create(
                 model=model,
                 messages=messages,
                 temperature=llm["temperature"],
+                **sampling,
             )
             output = response.choices[0].message.content or ""
             usage = response.usage
@@ -349,6 +360,9 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
                 seconds=response_seconds,       # legacy name: per-round LLM response time
                 llm_seconds=response_seconds,   # explicit name for new logs
                 finish_reason=response.choices[0].finish_reason,
+                response_id=getattr(response, "id", None),
+                served_model=getattr(response, "model", None),
+                system_fingerprint=getattr(response, "system_fingerprint", None),
             )
             llm_seconds += response_seconds
 
@@ -359,24 +373,26 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print(f"Response saved in {output_file}")
 
         inp = cfg["input"]
-        result = check(output, problem, inp["shacl_file"], inp["ontology_file"]) if run["check"] else None
+        result = (check(output, problem, inp["shacl_file"], inp["ontology_file"])
+                  if run["check"] and not self_review else None)
         if result:
             print()
             print_result(result, output_file.name)
 
         # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
-        unsolvable = result is not None and result["unsolvable"]
+        unsolvable = is_unsolvable_answer(output)
         elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
         elapsed_seconds = round(elapsed, 2)
         used = elapsed if budget_basis == "problem" else llm_seconds
         over_budget = time_budget is not None and used >= time_budget
-        stopped_regularly = result is None or result["conforms"] or unsolvable or round_no == max_rounds
+        stopped_regularly = (unsolvable or round_no == max_rounds
+                             or (not self_review and (result is None or result["conforms"])))
         final = stopped_regularly or over_budget
         run_outcome = outcome(result, expected_solvable) if final else None
         # Per-problem end-to-end time through final validation. This includes all LLM calls,
         # checks, feedback construction and answer-file writes, but not batch preparation.
         problem_seconds = round(time.perf_counter() - problem_start, 2) if final else None
-        append_log(log_file, {
+        record = {
             **run_info,
             "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
             "round": round_no,
@@ -393,19 +409,52 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "time_budget_s": time_budget,
             "time_budget_basis": budget_basis if time_budget is not None else None,
             "stopped_by_budget": bool(final and over_budget and not stopped_regularly),
-        })
+            "stop_reason": ("unsolvable" if unsolvable else
+                            "conforms" if result and result["conforms"] else
+                            "max_rounds" if round_no == max_rounds else
+                            "time_budget" if over_budget else
+                            "unchecked" if final else None),
+            "round_outcome": outcome(result, expected_solvable),
+            "feedback_received": messages[-1]["content"] if round_no > 1 else None,
+            "evaluation_deferred": self_review,
+            "violations": result["violations"] if result else None,
+        }
+        if self_review:
+            deferred_rounds.append((output, record))
+            # Preserve usage/latency even if a subsequent request fails. These are
+            # generation records, not evaluation records; the runner archives them.
+            append_log(log_file.with_name(log_file.stem + "_generation.jsonl"), record)
+        else:
+            append_log(log_file, record)
         if unsolvable:
             print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")
         if final:
             break
 
-        previous_keys = violation_keys(result)
+        previous_keys = violation_keys(result) if result is not None else None
         feedback = verbalize(result, cfg["feedback"]["mode"])
         print(f"\nFeedback for round {round_no + 1}:\n{feedback}")
         messages += [
             {"role": "assistant", "content": output},
             {"role": "user", "content": feedback},
         ]
+
+    # No checker invocation occurs in the S1 generation loop. Score every saved
+    # answer only after generation has stopped, and use the LAST answer for SSR.
+    if self_review:
+        previous_keys = None
+        for answer, record in deferred_rounds:
+            result = check(answer, problem, inp["shacl_file"], inp["ontology_file"])
+            evaluated_outcome = outcome(result, expected_solvable)
+            record.update(round_stats(result, previous_keys),
+                          round_outcome=evaluated_outcome, violations=result["violations"],
+                          outcome=evaluated_outcome if record["final"] else None,
+                          **final_stats(evaluated_outcome, expected_solvable, record["round"], record["final"]))
+            if record["final"]:
+                record["problem_seconds"] = round(time.perf_counter() - problem_start, 2)
+                run_outcome = evaluated_outcome
+            append_log(log_file, record)
+            previous_keys = violation_keys(result)
 
     if result and not result["conforms"] and not result["unsolvable"]:
         print(f"\nNo valid solution after {round_no} round(s).")
