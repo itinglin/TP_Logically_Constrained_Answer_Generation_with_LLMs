@@ -24,6 +24,7 @@ from loop_pipeline.answer_generation import (DEFAULT_CONFIG, build_system_prompt
                                              run_loop, violation_keys)
 from loop_pipeline.instances import instance_to_problem_text, solution_to_turtle  # noqa: E402
 from loop_pipeline.loop_checker import check  # noqa: E402
+from loop_pipeline.summarize import group_runs, summarize, write_summary  # noqa: E402
 
 INPUT = ROOT / "loop_pipeline" / "pipeline_input"
 SHACL = ROOT / "loop_pipeline" / "shacl.ttl"
@@ -246,3 +247,54 @@ def test_run_loop_logs_evaluation_statistics(tmp_path):
     assert r2["fixed_violations"] == ["Turtle syntax @ -"]
     assert (r2["total_rounds"], r2["unsolved"], r2["unsolvable_identified"]) == (2, 0, None)
     assert r2["total_tokens"] == 150 and r2["seconds"] is not None
+    assert r1["llm_seconds"] == r1["seconds"] and r2["llm_seconds"] == r2["seconds"]
+    assert r1["problem_seconds"] is None and r2["problem_seconds"] is not None
+    assert summary["llm_seconds"] == pytest.approx(r1["seconds"] + r2["seconds"])
+    assert summary["problem_seconds"] >= r2["problem_seconds"]
+
+
+def test_summarize_recovers_per_problem_llm_time_from_legacy_rows(tmp_path):
+    """Old experiment rows have only `seconds`; their per-problem LLM time remains recoverable."""
+    experiment = {
+        "experiment_id": "legacy",
+        "seconds": 4.0,
+        "model_times": {"legacy-model": {"seconds": 4.0, "llm_seconds": 3.5}},
+    }
+    rows = []
+    for round_no, seconds, final, outcome in [(1, 1.25, False, None), (2, 2.25, True, "solved")]:
+        rows.append({
+            "run_id": "legacy-run", "model": "legacy-model", "case_id": "easy_001",
+            "difficulty": "Easy", "expected_solvable": True, "round": round_no,
+            "syntax_valid": 1, "completion_tokens": 10, "total_tokens": 20,
+            "seconds": seconds, "unsolvable": False, "n_violations": 0,
+            "fixed": None, "by_rule": {}, "prompt_tokens": 10,
+            "fixed_violations": None, "new_violations": None,
+            "final": final, "outcome": outcome,
+        })
+    (tmp_path / "experiment.json").write_text(json.dumps(experiment), encoding="utf-8")
+    (tmp_path / "stats.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    report = summarize(tmp_path)
+
+    assert "**wall-clock seconds**: 4.0" in report
+    assert "model batch e2e s" in report and "avg problem LLM s" in report
+    assert "## 5. Per problem timing" in report
+    assert "| legacy-model | easy_001 | 2 | 3.5 | - |" in report
+
+    derived = tmp_path / "analysis" / "summary_timing_fixed.md"
+    assert write_summary(tmp_path, derived) == report
+    assert derived.read_text(encoding="utf-8") == report + "\n"
+    assert not (tmp_path / "summary.md").exists()
+
+
+def test_group_runs_uses_log_order_across_daylight_saving_fallback():
+    """The later appended run wins even when its local clock string is lexically smaller."""
+    rows = [
+        {"model": "m", "case_id": "c", "run_id": "2026-10-25T02:59:00+02:00", "round": 1,
+         "outcome": "failed"},
+        {"model": "m", "case_id": "c", "run_id": "2026-10-25T02:01:00+01:00", "round": 1,
+         "outcome": "solved"},
+    ]
+
+    assert group_runs(rows)[("m", "c")][0]["outcome"] == "solved"

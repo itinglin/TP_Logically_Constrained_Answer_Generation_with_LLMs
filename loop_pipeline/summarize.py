@@ -1,12 +1,13 @@
 """Write summary.md for one experiment folder (results/{experiment_id}/).
 
-Reads stats.jsonl (+ experiment.json if present) and writes four tables:
+Reads stats.jsonl (+ experiment.json if present) and writes five tables:
   1. outcome per model and case (with the number of rounds used)
   2. per model: solved / solvable, unsolved, correct UNSOLVABLE / unsolvable, syntactically valid rounds,
-     tokens and response time (total and per round)
+     tokens, total pipeline time (model_times in experiment.json) and LLM response time (total and per round)
   3. number of violations per round with fixed/new counts, e.g. 33 -> 12 (-25/+4) -> 8 (-6/+2),
      and the most frequent rules
   4. every round: syntax, violations, which violations were fixed / new, tokens, response time
+  5. per model and problem: total LLM response time and end-to-end problem time
 
 Older stats.jsonl files without the newer fields (syntax_valid, fixed_violations, ...) show "-" there.
 
@@ -14,14 +15,15 @@ Run from the repository root:
     python loop_pipeline/summarize.py loop_pipeline/results/2026-10-18_1300_first_run
 """
 
+import argparse
 import json
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 DIFFICULTY_ORDER = {"Easy": 0, "Medium": 1, "Hard": 2}
 SHORT = {"solved": "solved", "unsolvable_correct": "UNSOLVABLE ok", "unsolvable_wrong": "UNSOLVABLE wrong",
-         "failed": "failed", "checker_mismatch": "CHECKER BUG", None: "incomplete"}
+         "failed": "failed", "checker_mismatch": "CHECKER BUG", "llm_timeout": "LLM timeout",
+         None: "incomplete"}
 
 
 def load_rows(stats_file):
@@ -31,12 +33,17 @@ def load_rows(stats_file):
 def group_runs(rows):
     """{(model, case_id): [round rows sorted by round]}; a re-run of the same pair keeps only the latest run_id."""
     runs = defaultdict(list)
-    for r in rows:
-        runs[(r["model"], r["case_id"], r["run_id"])].append(r)
-    latest = {}
-    for (model, case_id, run_id), rounds in sorted(runs.items(), key=lambda kv: kv[0][2]):
-        latest[(model, case_id)] = sorted(rounds, key=lambda r: r["round"])
-    return latest
+    last_position = {}
+    for position, r in enumerate(rows):
+        key = (r["model"], r["case_id"], r["run_id"])
+        runs[key].append(r)
+        last_position[key] = position
+    latest_keys = {}
+    for key in runs:
+        pair = key[:2]
+        if pair not in latest_keys or last_position[key] > last_position[latest_keys[pair]]:
+            latest_keys[pair] = key
+    return {pair: sorted(runs[key], key=lambda r: r["round"]) for pair, key in latest_keys.items()}
 
 
 def fmt(value, digits=1):
@@ -46,6 +53,12 @@ def fmt(value, digits=1):
 def mean(values):
     values = [v for v in values if v is not None]
     return sum(values) / len(values) if values else None
+
+
+def round_llm_seconds(row):
+    """Per-round LLM latency, accepting both the explicit and legacy field names."""
+    explicit = row.get("llm_seconds")
+    return row.get("seconds") if explicit is None else explicit
 
 
 def names(items, limit=4):
@@ -72,6 +85,9 @@ def summarize(exp_dir):
     if experiment:
         keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
         out += [f"- **{k}**: {experiment[k]}" for k in keys if experiment.get(k) not in (None, "", [])]
+        wall_seconds = experiment.get("wall_seconds", experiment.get("seconds"))
+        if wall_seconds is not None:
+            out.insert(3, f"- **wall-clock seconds**: {wall_seconds}")
         for model, error in experiment.get("errors", {}).items():
             out.append(f"- **error** {model}: {error}")
         out.append("")
@@ -95,7 +111,8 @@ def summarize(exp_dir):
         rows.append(row)
     out += ["## 1. Outcome per case (rN = rounds used)", "", table(header, rows), ""]
 
-    # 2. per model
+    # 2. per model; total s = wall-clock time of the whole pipeline (experiment.json), LLM s = response time only
+    model_times = experiment.get("model_times", {})
     rows = []
     for m in models:
         mine = [(c, rs) for (mm, c), rs in runs.items() if mm == m]
@@ -107,16 +124,20 @@ def summarize(exp_dir):
         all_rounds = [r for _, rs in mine for r in rs]
         syntax = [r["syntax_valid"] for r in all_rounds if r.get("syntax_valid") is not None]
         tokens = sum((r["completion_tokens"] or 0) for r in all_rounds)
-        seconds = sum((r["seconds"] or 0) for r in all_rounds)
+        seconds = sum((round_llm_seconds(r) or 0) for r in all_rounds)
+        problem_llm_seconds = [sum((round_llm_seconds(r) or 0) for r in rs) for _, rs in mine]
+        model_time = model_times.get(m, {})
+        batch_seconds = model_time.get("batch_seconds", model_time.get("seconds"))
         rows.append([m, f"{len(solved)}/{len(sol)}", len(sol) - len(solved), first_round, avg_rounds,
                      f"{sum(rs[-1]['outcome'] == 'unsolvable_correct' for rs in uns)}/{len(uns)}",
                      sum(rs[-1]["outcome"] == "unsolvable_wrong" for rs in sol),
                      f"{sum(syntax)}/{len(syntax)}" if syntax else "-",
                      tokens, fmt(mean([r.get("total_tokens") for r in all_rounds]), 0),
-                     round(seconds), fmt(mean([r["seconds"] for r in all_rounds]))])
+                     fmt(batch_seconds, 0), round(seconds), fmt(mean(problem_llm_seconds)),
+                     fmt(mean([round_llm_seconds(r) for r in all_rounds]))])
     header = ["model", "solved", "unsolved", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
               "gave up on solvable", "syntax valid rounds", "completion tokens", "avg tokens/round",
-              "seconds", "avg response s/round"]
+              "model batch e2e s", "model LLM s", "avg problem LLM s", "avg LLM response s/round"]
     out += ["## 2. Per model", "", table(header, rows), ""]
 
     # 3. violations per round and most frequent rules
@@ -148,20 +169,37 @@ def summarize(exp_dir):
                 rows.append([m, c, r["round"], fmt(r.get("syntax_valid")),
                              "UNSOLVABLE" if r["unsolvable"] else fmt(r["n_violations"]),
                              names(r.get("fixed_violations")), names(r.get("new_violations")),
-                             fmt(r["prompt_tokens"]), fmt(r["completion_tokens"]), fmt(r["seconds"])])
+                             fmt(r["prompt_tokens"]), fmt(r["completion_tokens"]), fmt(round_llm_seconds(r))])
     header = ["model", "case", "round", "syntax valid", "violations", "fixed", "new",
-              "prompt tokens", "completion tokens", "response s"]
+              "prompt tokens", "completion tokens", "LLM response s"]
     out += ["## 4. Per round", "", table(header, rows), ""]
-    return "\n".join(out)
+
+    # 5. per-problem timing. LLM time is recoverable from legacy rows; end-to-end time is new.
+    rows = []
+    for m in models:
+        for c in cases:
+            rounds = runs.get((m, c))
+            if not rounds:
+                continue
+            llm_seconds = sum((round_llm_seconds(r) or 0) for r in rounds)
+            rows.append([m, c, len(rounds), fmt(llm_seconds), fmt(rounds[-1].get("problem_seconds"))])
+    out += ["## 5. Per problem timing", "",
+            table(["model", "case", "rounds", "LLM s", "problem e2e s"], rows), ""]
+    return "\n".join(out).rstrip()
 
 
-def write_summary(exp_dir):
+def write_summary(exp_dir, output_file=None):
+    """Generate a summary, optionally writing it outside the source experiment folder."""
     text = summarize(exp_dir)
-    (Path(exp_dir) / "summary.md").write_text(text + "\n", encoding="utf-8")
+    output_file = Path(output_file) if output_file else Path(exp_dir) / "summary.md"
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    output_file.write_text(text + "\n", encoding="utf-8")
     return text
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python loop_pipeline/summarize.py <experiment folder>")
-    print(write_summary(sys.argv[1]))
+    parser = argparse.ArgumentParser(description="Generate an experiment summary.")
+    parser.add_argument("experiment_dir", help="folder containing experiment.json and stats.jsonl")
+    parser.add_argument("--output", help="optional output path; default: <experiment_dir>/summary.md")
+    args = parser.parse_args()
+    print(write_summary(args.experiment_dir, args.output))
