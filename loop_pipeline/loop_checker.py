@@ -82,8 +82,13 @@ def extract_turtle(text):
 
 
 def is_unsolvable_answer(text):
-    """Rule 8: the reply starts with the word UNSOLVABLE (Markdown like ** or ``` before it is ignored)."""
-    return re.match(r"\W*UNSOLVABLE\b", text.strip(), flags=re.IGNORECASE) is not None
+    """Leading UNSOLVABLE keyword, ignoring an optional Markdown fence and emphasis.
+
+    Synonyms and misspellings are not silently reclassified. This same predicate
+    controls stopping for every variant, including self-review before evaluation.
+    """
+    text = re.sub(r"\A\s*```[A-Za-z0-9_-]*\s*", "", text.strip())
+    return re.match(r"\W*UNSOLVABLE\b", text, flags=re.IGNORECASE) is not None
 
 
 def parse_turtle(turtle):

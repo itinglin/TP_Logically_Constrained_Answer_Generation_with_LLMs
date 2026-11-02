@@ -1,0 +1,192 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# --- Topics and Hierarchy (Rule 9) ---
+:Genetics a :Topic ;
+    :ParentTopic :Biology .
+
+:Optics a :Topic ;
+    :ParentTopic :Physics .
+
+:OrganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+
+:Biology a :Topic .
+
+:Chemistry a :Topic .
+
+:Physics a :Topic .
+
+# --- Series ---
+:Series1 a :Series .
+:Series2 a :Series .
+
+# --- Books ---
+# B1: Genetics, Large, Not Rare. Must go on Oversized shelf.
+# B2: Optics, Normal, Rare. Must go on Special shelf.
+# B3: Genetics, Normal, Not Rare.
+# B4: OrganicChemistry, Large, Rare, Series2. Must go on Oversized AND Special shelf.
+# B5: Biology, Normal, Rare. Must go on Special shelf.
+# B6: OrganicChemistry, Normal, Not Rare, Series2. Must go with B4.
+# B7: Physics, Normal, Not Rare.
+# B8: Optics, Series1. Must go with B11.
+# B9: Genetics, Not Rare.
+# B10: Genetics, Not Rare.
+# B11: Physics, Normal, Not Rare, Series1. Must go with B8.
+# B12: Genetics, Normal, Not Rare.
+# B13: Chemistry, Series2. Must go with B4, B6.
+
+# Analysis of Constraints:
+# 1. Rare books (B2, B4, B5) need Special shelves.
+#    Available Special shelves: S1 (Cap 2), S4 (Cap 3, Oversized).
+# 2. Large books (B1, B4) need Oversized shelves.
+#    Available Oversized shelves: S4 (Cap 3, Special), S5 (Cap 2, General), S6 (Cap 4, General).
+# 3. Series constraints:
+#    Series2 (B4, B6, B13) must be together.
+#    B4 is Large and Rare. So the shelf for Series2 must be Oversized AND Special.
+#    Only S4 fits this (Oversized, Special).
+#    So B4, B6, B13 go to S4.
+#    S4 Capacity is 3. It is now full.
+# 4. Series1 (B8, B11) must be together.
+#    B8 topic Optics, B11 topic Physics.
+#    Top-level topics: Optics->Physics, Physics->Physics. They share parent Physics. Compatible.
+#    They need a shelf.
+#    Remaining Special shelves: S1 (Cap 2, General collection? No, S1 is Special collection).
+#    Wait, S1 is Special collection. S4 is Special collection.
+#    Are there other Special shelves? No.
+#    So Rare books B2 and B5 must go to Special shelves.
+#    S4 is full (B4, B6, B13).
+#    So B2 and B5 must go to S1.
+#    S1 Capacity is 2. So B2 and B5 fit exactly.
+#    B2 Topic: Optics. B5 Topic: Biology.
+#    Top-level topics: Optics->Physics. Biology->Biology.
+#    Are they compatible? No. Optics is Physics. Biology is Biology. Different top-level topics.
+#    Rule 3: All books on the same shelf must have the same top-level topic.
+#    B2 (Optics/Physics) and B5 (Biology) cannot be on the same shelf.
+#    Therefore, S1 cannot hold both B2 and B5.
+#    Since S4 is full, there is no other Special shelf for the second rare book.
+#    Thus, it is impossible to place both B2 and B5 on valid Special shelves with compatible topics.
+
+:BookShelfOntology a owl:Ontology ;
+    rdfs:label "Bookshelf ontology" ;
+    rdfs:comment "Vocabulary for assigning books to library shelves, shared by all difficulty levels (Easy, Medium, Hard). Placement rules that OWL cannot express (Rules 3-7) are checked with SHACL." .
+
+# ---------------------------------------------------------------- classes
+
+:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book that must be stored on exactly one shelf." ;
+    # Rule 1: every book has exactly one topic
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :bookTopic ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Topic
+    ] ;
+    # Rule 2: every book is stored on exactly one shelf
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :storedOn ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Shelf
+    ] .
+
+:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf without a topic. All books on it must have the same top-level topic (Rule 3). It may have a size and a collection." ;
+    # every shelf has exactly one capacity
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :capacity ;
+        owl:cardinality "1"^^xsd:nonNegativeInteger
+    ] .
+
+:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "The subject of a book. Topics can form a hierarchy via :ParentTopic." .
+
+:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A group of books that must be stored together on one shelf (Rule 7). A shelf holding a series book only holds series books. Series books follow the topic rule (Rule 3) like all other books." .
+
+:BookSize a owl:Class ;
+    rdfs:label "Book size" .
+
+:ShelfSize a owl:Class ;
+    rdfs:label "Shelf size" .
+
+:Collection a owl:Class ;
+    rdfs:label "Collection" .
+
+# ---------------------------------------------------------------- individuals
+
+:Normal a :BookSize, :ShelfSize ;
+    rdfs:comment "Default size of books and shelves when no size is given (Rule 5)." .
+
+:Large a :BookSize ;
+    rdfs:comment "A large book; must be stored on an :Oversized shelf (Rule 5)." .
+
+:Oversized a :ShelfSize ;
+    rdfs:comment "A shelf that can hold :Large books (Rule 5)." .
+
+:General a :Collection ;
+    rdfs:comment "Default collection of a shelf when none is given (Rule 6)." .
+
+:Special a :Collection ;
+    rdfs:comment "Collection for rare books (Rule 6)." .
+
+# ---------------------------------------------------------------- object properties
+
+:bookTopic a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book topic" ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic .
+
+:storedOn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "stored on" ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf .
+
+:ParentTopic a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Links a topic to its parent topic (Rule 9, Hard only). Transitive, so it also reaches every ancestor topic; topics with a common ancestor have the same top-level topic (Rule 3)." ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic .
+
+:bookSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book size" ;
+    rdfs:comment "Optional. If missing, the book counts as :Normal." ;
+    rdfs:domain :Book ;
+    rdfs:range :BookSize .
+
+:series a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "series" ;
+    rdfs:comment "Optional. A book belongs to at most one series (functional property, so this is not repeated in the rules text)." ;
+    rdfs:domain :Book ;
+    rdfs:range :Series .
+
+:shelfSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Oversized." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :ShelfSize .
+
+:collection a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "collection" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Special." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+# ---------------------------------------------------------------- datatype properties
+
+:capacity a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Maximum number of books on the shelf; a non-negative integer (Rule 4)." ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:integer .
+
+:isRare a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Optional. If true, the book must be stored on a :Special shelf (Rule 6)." ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean .

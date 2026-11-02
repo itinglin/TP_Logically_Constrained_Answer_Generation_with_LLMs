@@ -1,7 +1,7 @@
 # Experiment 2026-10-18_2232_stats_sample
 
-- **started**: 2026-10-18T22:32:39
-- **finished**: 2026-10-18T22:36:03
+- **started**: 2026-10-18T22:32:39+02:00
+- **finished**: 2026-10-18T22:36:03+02:00
 - **max_rounds**: 3
 - **temperature**: 0.7
 - **feedback_mode**: detailed
