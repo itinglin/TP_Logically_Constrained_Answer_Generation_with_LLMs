@@ -13,12 +13,18 @@ Reads all result folders of one E4 group (loop_pipeline/results/*_e4_b{block}_{c
         e4_mode_effects.csv       BTSR difference between the feedback modes
         e4_difficulty.csv         success per difficulty
         e4_anytime.csv            BTSR when only a fraction of the reference time is allowed
+        e4_checker_value.csv      blind (no checker) vs minimal / detailed: value of the checker signal
         e4_btsr_vs_reference.png  e4_correction_rates.png  e4_anytime_curve.png  e4_outcome_types.png
 
 The source result folders are only read. Task-level metrics (BTSR, recovery, logical correction,
 syntax recovery, false UNSOLVABLE, persistent failure, new-violation rounds) are computed with the
 functions of Liu Xi's baseline analysis (analyze_baseline.py), so E4 and the model categories use
 exactly the same definitions.
+
+Blind runs (no checker inside the loop, see e4_time_budget.py) are scored on the answer in hand at the
+deadline: the last round that finished within the budget. Two offline selections are added for them:
+majority vote over the placements of those rounds (no checker needed, only a Turtle parser) and the
+oracle best-of-k (success if any of those rounds was valid, i.e. what a checker could have selected).
 
 Run from the repository root:
     python loop_pipeline/experiments/e4_analysis.py                     # latest E4 group
@@ -51,9 +57,12 @@ RESULTS_DIR = LOOP_PIPELINE / "results"
 ANALYSIS_DIR = LOOP_PIPELINE / "analysis"
 LIU_XI_ANALYSIS = ANALYSIS_DIR / "2026-10-25_0118_baseline_model_comparison" / "analyze_baseline.py"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
-MODE_ORDER = ("detailed", "raw", "minimal")
-MODE_LABELS = {"detailed": "detailed (Ours)", "raw": "raw pySHACL (B2)", "minimal": "minimal (retry only)"}
-MODE_PAIRS = (("detailed", "minimal"), ("raw", "minimal"), ("detailed", "raw"))
+MODE_ORDER = ("detailed", "raw", "minimal", "blind")
+MODE_LABELS = {"detailed": "detailed (Ours)", "raw": "raw pySHACL (B2)", "minimal": "minimal (retry only)",
+               "blind": "blind (no checker)"}
+MODE_PAIRS = (("detailed", "minimal"), ("raw", "minimal"), ("detailed", "raw"),
+              ("minimal", "blind"), ("detailed", "blind"))   # x - blind = value of the checker signal
+CHECKER_FREE_MODES = ("blind",)   # the checker neither stops the loop nor selects the answer
 # Rescoring: an answer that the checker counted as invalid Turtle, but that starts with an UNSOLVABLE-like word
 # (UNSATISFIABLE, misspellings such as UNSOVABLE, or UNSOLVABLE inside an opening ```turtle fence) is treated as
 # an UNSOLVABLE answer. The loop would have ended there (Rule 8), so the run is cut at that round.
@@ -72,8 +81,8 @@ TEXT_PRIMARY = "#0b0b0b"
 TEXT_SECONDARY = "#52514e"
 GRID = "#e4e3df"
 REFERENCE_INK = "#52514e"
-MODE_COLORS = {"detailed": "#2a78d6", "raw": "#eb6834", "minimal": "#1baf7a"}
-MODE_LINESTYLES = {"detailed": "-", "raw": (0, (5, 2)), "minimal": (0, (1, 1.5))}   # second channel besides color
+MODE_COLORS = {"detailed": "#2a78d6", "raw": "#eb6834", "minimal": "#1baf7a", "blind": "#eda100"}
+MODE_LINESTYLES = {"detailed": "-", "raw": (0, (5, 2)), "minimal": (0, (1, 1.5)), "blind": (0, (4, 1.5, 1, 1.5))}   # second channel besides color
 OUTCOME_TYPES = (
     ("round1_success", "correct in round 1", "#2a78d6"),
     ("logical_correction", "recovered: logical correction", "#eb6834"),
@@ -158,6 +167,75 @@ def rescore_rounds(rounds, answers_dir):
     return rounds, None
 
 
+def round_success(row):
+    """Task success of one round (any round, also a non-final one)."""
+    return LX.is_round_success(row)
+
+
+def deadline_rounds(rounds):
+    """Blind runs: keep the rounds that finished within the budget; the last of them is the scored answer.
+
+    Without a checker the loop only stops on UNSOLVABLE, max_rounds or the budget. The round that used up
+    the budget usually finished after it, so the answer in hand at the deadline is the last round that
+    finished in time. If even round 1 was late, round 1 is kept: it then fails the strict budget check.
+    """
+    first = rounds[0]
+    budget = first.get("time_budget_s")
+    if budget is None:
+        return rounds
+    basis = first.get("time_budget_basis") or "problem"
+    kept = [r for r in rounds if used_time(r, basis) <= budget + 1e-9] or rounds[:1]
+    if len(kept) == len(rounds):
+        return rounds
+    last = dict(kept[-1])
+    outcome = last.get("round_outcome")
+    solvable = last["expected_solvable"]
+    last.update(final=True, outcome=outcome, total_rounds=last["round"], stopped_by_budget=True,
+                stop_reason="time_budget", deadline_cut=True,
+                problem_seconds=used_time(last, "problem"),
+                unsolvable_identified=None if solvable else int(outcome == "unsolvable_correct"),
+                unsolved=int(outcome != "solved") if solvable else None)
+    return kept[:-1] + [last]
+
+
+def answer_key(row, answers_dir):
+    """Checker-free identity of an answer for the majority vote.
+
+    "UNSOLVABLE" for an UNSOLVABLE answer, else the set of (book, shelf) placements (ex:storedOn) of the
+    parsed Turtle; None if the answer cannot be parsed or places no book. Only a Turtle parser is used,
+    no SHACL shapes and no problem facts.
+    """
+    if row.get("unsolvable"):
+        return "UNSOLVABLE"
+    path = Path(answers_dir) / (row.get("answer_file") or "")
+    if not row.get("answer_file") or not path.is_file():
+        return None
+    from loop_pipeline.loop_checker import EX, extract_turtle, is_unsolvable_answer, parse_turtle, short
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if is_unsolvable_answer(text):
+        return "UNSOLVABLE"
+    try:
+        graph = parse_turtle(extract_turtle(text))
+    except Exception:
+        return None
+    placements = frozenset((short(book), short(shelf)) for book, shelf in graph.subject_objects(EX.storedOn))
+    return placements or None
+
+
+def majority_success(rounds, answers_dir):
+    """Success of the most frequent answer among the rounds (ties: the most recent answer wins)."""
+    keyed = [(answer_key(r, answers_dir), r) for r in rounds]
+    keyed = [(k, r) for k, r in keyed if k is not None]
+    if not keyed:
+        return False
+    counts = defaultdict(int)
+    for key, _ in keyed:
+        counts[key] += 1
+    best = max(counts.values())
+    latest = next(r for k, r in reversed(keyed) if counts[k] == best)
+    return round_success(latest)
+
+
 def load_group(results_dir, group_id, scoring="original"):
     """{"reference": {(block, case): final row}, "challenger": {(block, mode, model, case): rounds}, ...}
 
@@ -171,7 +249,7 @@ def load_group(results_dir, group_id, scoring="original"):
     if group_id not in groups:
         raise SystemExit(f"E4 group {group_id} not found. Known groups: {', '.join(sorted(groups)) or '-'}")
     data = {"group_id": group_id, "scoring": scoring, "folders": [], "reference": {}, "challenger": {},
-            "incomplete": [], "errors": {}, "rescored": []}
+            "incomplete": [], "errors": {}, "rescored": [], "answers_dir": {}}
     for folder, experiment in groups[group_id]:
         e4 = experiment["e4"]
         data["folders"].append({"dir": folder, "experiment": experiment})
@@ -184,6 +262,10 @@ def load_group(results_dir, group_id, scoring="original"):
             if not complete(rounds):
                 data["incomplete"].append(f"b{e4['block']}/{e4['condition']}/{model}/{case}")
                 continue
+            key = (e4["block"], e4["condition"], model, case)
+            if e4["condition"] in CHECKER_FREE_MODES:
+                rounds = deadline_rounds(rounds)
+            data["answers_dir"][key] = folder / "answers"
             if scoring == "rescored":
                 rounds, word = rescore_rounds(rounds, folder / "answers")
                 if word:
@@ -359,6 +441,14 @@ def run_rows(data):
         reference_e2e = reference.get("problem_seconds") or LX.llm_seconds(reference)
         e2e = last.get("problem_seconds") or used_time(last, "problem")
         correction = correction_fields(rounds, success_budget)
+        if mode in CHECKER_FREE_MODES:
+            # rounds were already cut at the deadline (deadline_rounds), so all of them count
+            in_time = [r for r in rounds if budget is None or used_time(r, basis) <= budget + 1e-9]
+            oracle = any(round_success(r) for r in in_time)
+            majority = majority_success(in_time, data["answers_dir"][(block, mode, model, case)])
+            valid_rounds = sum(round_success(r) for r in in_time)
+        else:   # the checker stops the loop at the first valid answer, so it already selects that answer
+            oracle, majority, valid_rounds = success_budget, None, None
         rows.append({
             "block": block, "case_id": case, "difficulty": first["difficulty"],
             "expected_solvable": bool(first["expected_solvable"]), "model": model,
@@ -374,6 +464,11 @@ def run_rows(data):
             "reference_completion_tokens": int(reference.get("completion_tokens") or 0),
             "time_ratio": round(e2e / reference_e2e, 4) if reference_e2e else None,
             **correction,
+            "checker_in_loop": mode not in CHECKER_FREE_MODES,
+            "oracle_within_budget": oracle,          # any round within the budget was valid (best-of-k)
+            "majority_within_budget": majority,      # blind only: majority vote over those rounds
+            "lost_correct": bool(oracle and not success_budget),   # a valid answer existed but was not kept
+            "valid_rounds_within_budget": valid_rounds,
             "_rounds": rounds,
         })
     return rows
@@ -557,6 +652,80 @@ def difficulty_rows(runs):
                                       if r["feedback_mode"] in MODE_ORDER else -1, order[r["difficulty"]]))
 
 
+def _answer_at(row, fraction):
+    if row["budget_s"] is None:
+        return False
+    done = [r for r in row["_rounds"] if used_time(r, row["budget_basis"]) <= fraction * row["budget_s"] + 1e-9]
+    return bool(done) and round_success(done[-1])
+
+
+def checker_value_rows(runs, effects):
+    """Per challenger: blind (no checker) next to minimal / detailed, with the selection metrics."""
+    by_condition = defaultdict(list)
+    for row in runs:
+        by_condition[(row["model"], row["feedback_mode"])].append(row)
+    effect = {(e["model"], e["comparison"]): e for e in effects}
+    out = []
+    for model in dict.fromkeys(r["model"] for r in runs):
+        blind = by_condition.get((model, "blind"))
+        if not blind:
+            continue
+        solvable = [r for r in blind if r["expected_solvable"]]
+        row = {"model": model, "category": blind[0]["category"], "runs": len(blind),
+               "btsr_reference": balanced(reference_rows(blind), "success"),
+               "btsr_blind_last": balanced(blind, "success_within_budget"),
+               "btsr_blind_majority": balanced(blind, "majority_within_budget"),
+               "btsr_blind_oracle": balanced(blind, "oracle_within_budget"),
+               "btsr_minimal": balanced(by_condition.get((model, "minimal"), []), "success_within_budget"),
+               "btsr_detailed": balanced(by_condition.get((model, "detailed"), []), "success_within_budget"),
+               "lost_correct": sum(r["lost_correct"] for r in blind),
+               "lost_correct_solvable": sum(r["lost_correct"] for r in solvable),
+               "oracle_successes": sum(r["oracle_within_budget"] for r in blind),
+               "solvable_solved_last": sum(r["success_within_budget"] for r in solvable),
+               "solvable_solved_oracle": sum(r["oracle_within_budget"] for r in solvable),
+               "solvable_n": len(solvable),
+               "mean_rounds": statistics.mean(r["rounds"] for r in blind)}
+        for other in ("minimal", "detailed"):
+            e = effect.get((model, f"{other} - blind"))
+            row[f"{other}_minus_blind"] = e["btsr_budget_difference"] if e else None
+            row[f"{other}_minus_blind_ci_low"] = e["ci_low"] if e else None
+            row[f"{other}_minus_blind_ci_high"] = e["ci_high"] if e else None
+        out.append(row)
+    return out
+
+
+def checker_value_lines(checker):
+    """Report section: is the checker needed, or is retrying enough?"""
+    if not checker:
+        return []
+    signed = lambda v: "N/A" if v is None else f"{v:+.3f}"  # noqa: E731
+    lines = ["### 2.2 Checker value: blind retry without a checker", "",
+             "`blind` sends the same neutral self-review instruction every round and never calls the checker in the "
+             "loop, so nothing tells the model whether an answer is valid and nothing selects an answer. The run is "
+             "scored on the answer in hand at the deadline (last round finished within the reference time). "
+             "*Majority* votes over the book placements of those rounds (Turtle parser only, no SHACL). "
+             "*Oracle* counts a success if any of those rounds was valid: what a checker could have selected. "
+             "**minimal - blind** isolates the checker signal (stop + keep the valid answer) from the extra rounds; "
+             "**oracle - last** is the selection value; *lost correct* = runs with a valid answer that the model "
+             "later overwrote.", ""]
+    rows = [[f"`{c['model']}` ({c['category']})", fmt(c["btsr_reference"]), fmt(c["btsr_blind_last"]),
+             fmt(c["btsr_blind_majority"]), fmt(c["btsr_blind_oracle"]), fmt(c["btsr_minimal"]),
+             fmt(c["btsr_detailed"]),
+             f"{signed(c['minimal_minus_blind'])} {fmt_ci(c['minimal_minus_blind_ci_low'], c['minimal_minus_blind_ci_high'])}",
+             signed(None if c["btsr_blind_oracle"] is None or c["btsr_blind_last"] is None
+                    else c["btsr_blind_oracle"] - c["btsr_blind_last"]),
+             f"{c['lost_correct']}/{c['runs']}",
+             f"{c['solvable_solved_last']} / {c['solvable_solved_oracle']} of {c['solvable_n']}",
+             fmt(c["mean_rounds"], 2)] for c in checker]
+    lines += [table(["Challenger", "BTSR ref", "Blind (last)", "Blind (majority)", "Blind (oracle)", "Minimal",
+                     "Detailed", "Minimal - blind (95% CI)", "Oracle - last", "Lost correct",
+                     "Solvable solved: last / oracle", "Mean rounds"], rows), "",
+              "Reading: if minimal clearly beats blind, the checker signal matters even without any explanation, "
+              "so a checker is needed wherever no ground truth exists (the case for generating SHACL shapes "
+              "automatically). If blind (majority) is as good as minimal, plain resampling would suffice.", ""]
+    return lines
+
+
 def anytime_rows(runs):
     out = []
     by_condition = defaultdict(list)
@@ -564,8 +733,11 @@ def anytime_rows(runs):
         by_condition[(row["model"], row["feedback_mode"])].append(row)
     for (model, mode), rows in by_condition.items():
         for fraction in ANYTIME_FRACTIONS:
-            marked = [dict(r, _ok=r["success_within_k"] and r["budget_s"] is not None
-                           and r["finish_s"] <= fraction * r["budget_s"] + 1e-9) for r in rows]
+            if mode in CHECKER_FREE_MODES:   # the answer in hand at that time: the last round finished by then
+                marked = [dict(r, _ok=_answer_at(r, fraction)) for r in rows]
+            else:
+                marked = [dict(r, _ok=r["success_within_k"] and r["budget_s"] is not None
+                               and r["finish_s"] <= fraction * r["budget_s"] + 1e-9) for r in rows]
             out.append({"model": model, "feedback_mode": mode, "fraction_of_reference_time": fraction,
                         "btsr": balanced(marked, "_ok")})
     return out
@@ -816,7 +988,7 @@ def scoring_check_lines(conditions, corrections, rescored, plots):
 
 
 def write_report(data, runs, conditions, effects, difficulty, corrections, correction_effects, rules, out_dir,
-                 plots, rescored=None):
+                 plots, rescored=None, checker=None):
     s = data["settings"]
     lines = [f"# E4 - Time-matched feedback loop ({data['group_id']})", "",
              "Can a smaller (C/D) model with the logic-constrained feedback loop match the single answer of "
@@ -826,7 +998,8 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
              "- Challengers (Liu Xi category): " + ", ".join(
                  f"`{m}` ({s['categories'].get(m) or next((r['category'] for r in runs if r['model'] == m), None)})"
                  for m in s["challenger_models"]),
-             f"- Feedback modes: {', '.join(s['feedback_modes'])}; at most {s['max_rounds']} rounds; budget = "
+             f"- Feedback modes: {', '.join(m for m in MODE_ORDER if any(r['feedback_mode'] == m for r in runs))}; "
+             f"at most {s['max_rounds']} rounds; budget = "
              f"reference {s['time_budget_basis']} time on the same problem in the same block",
              f"- Held-out cases ({len(data['case_ids'])}, seed {s['case_seed']}): {', '.join(data['case_ids'])}",
              "- Blocks: " + ", ".join(f"{b} ({data['block_status'].get(b)})" for b in data["blocks"]),
@@ -858,6 +1031,7 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
         lines += ["![BTSR vs reference](e4_btsr_vs_reference.png)", ""]
     if rescored is not None:
         lines += scoring_check_lines(conditions, corrections, rescored, plots)
+    lines += checker_value_lines(checker)
 
     lines += ["## 3. Logical correction and syntax recovery (focus of E4)", "",
               "Definitions follow Liu Xi's baseline analysis. **Logical correction**: solvable problem, round 1 is "
@@ -882,7 +1056,7 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
               "violations than in round 1.", ""]
     if plots:
         lines += ["![Corrections](e4_correction_rates.png)", ""]
-    lines += ["### 3.2 Constraint information vs retrying (detailed - minimal)", "",
+    lines += ["### 3.2 Constraint information vs retrying (mode pairs)", "",
               "Differences of the within-budget rates. A positive logical-correction difference means the named "
               "violations helped beyond simply being told to try again.", ""]
     lines += [table(["Challenger", "Comparison", "Logical correction difference", "counts", "Syntax recovery difference",
@@ -974,9 +1148,11 @@ def compute(data):
     """All tables of one scoring."""
     runs = run_rows(data)
     corrections = correction_rows(runs)
-    return {"data": data, "runs": runs, "conditions": condition_rows(runs), "effects": mode_effect_rows(runs),
+    effects = mode_effect_rows(runs)
+    return {"data": data, "runs": runs, "conditions": condition_rows(runs), "effects": effects,
             "difficulty": difficulty_rows(runs), "anytime": anytime_rows(runs), "corrections": corrections,
-            "correction_effects": correction_effect_rows(corrections), "rules": rule_rows(runs)}
+            "correction_effects": correction_effect_rows(corrections), "rules": rule_rows(runs),
+            "checker_value": checker_value_rows(runs, effects)}
 
 
 def analyse(results_dir=RESULTS_DIR, group_id=None, analysis_dir=ANALYSIS_DIR, plots=True):
@@ -990,7 +1166,9 @@ def analyse(results_dir=RESULTS_DIR, group_id=None, analysis_dir=ANALYSIS_DIR, p
     for scoring, r in results.items():
         suffix = "" if scoring == "original" else "_rescored"
         for name in ("runs", "conditions", "effects", "difficulty", "anytime", "corrections", "correction_effects",
-                     "rules"):
+                     "rules", "checker_value"):
+            if name == "checker_value" and not r[name]:
+                continue   # no blind runs in this group
             file_name = "mode_effects" if name == "effects" else name
             write_csv(r[name], out_dir / f"e4_{file_name}{suffix}.csv")
     write_csv(results["rescored"]["data"]["rescored"], out_dir / "e4_rescored_rounds.csv")
@@ -1003,7 +1181,8 @@ def analyse(results_dir=RESULTS_DIR, group_id=None, analysis_dir=ANALYSIS_DIR, p
         plot_outcomes(r["runs"], r["conditions"], out_dir / "e4_outcome_types.png")
         plot_corrections(r["corrections"], out_dir / "e4_correction_rates.png")
     write_report(r["data"], r["runs"], r["conditions"], r["effects"], r["difficulty"], r["corrections"],
-                 r["correction_effects"], r["rules"], out_dir, plots, rescored=results["rescored"])
+                 r["correction_effects"], r["rules"], out_dir, plots, rescored=results["rescored"],
+                 checker=r["checker_value"])
     print(f"E4 analysis of group {original['group_id']} written to {out_dir}")
     return out_dir
 

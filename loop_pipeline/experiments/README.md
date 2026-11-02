@@ -22,7 +22,7 @@ syntax recovery, and does the constraint information help beyond simply retrying
 |---|---|
 | Reference | `qwen3.5-122b-thinking`, 1 round (category B) |
 | Challengers | `qwen3.8-flash-next`, `gemma4-12b` (C); `ministral-3-14b`, `qwen3.6-36b` (D). A/B models are excluded because they already match the reference without feedback |
-| Feedback modes | `detailed` (verbalized violations) and `minimal` ("not valid yet" only, retry control); the model sees its previous answers in both |
+| Feedback modes | `detailed` (verbalized violations) and `minimal` ("not valid yet" only, retry control); the model sees its previous answers in both. Optional `blind` (no-checker control, see below) |
 | Rounds | at most 10; no new round once the time budget is used up |
 | Time budget | the reference's end-to-end time on the same problem in the same block; strict scoring (a success must finish within the budget) |
 | Reference timeout | 900 s per request, counted as a reference failure |
@@ -40,8 +40,29 @@ python loop_pipeline/experiments/e4_time_budget.py --dry-run          # plan, he
 python loop_pipeline/experiments/e4_time_budget.py                     # 3 blocks in one command
 python loop_pipeline/experiments/e4_time_budget.py --blocks 2 3 --group <group_id>                  # continue later
 python loop_pipeline/experiments/e4_time_budget.py --group <group_id> --reuse-reference --models <model>   # add a challenger
+python loop_pipeline/experiments/e4_time_budget.py --group <group_id> --reuse-reference --modes blind   # add the no-checker control
 python loop_pipeline/experiments/e4_analysis.py --group <group_id>     # add --no-plots without matplotlib
 ```
+
+### Blind control (no checker)
+
+**Question.** Is the checker itself needed, or would retrying alone be enough? `minimal` still uses the
+checker: it decides when to stop and which answer is kept. `blind` removes both.
+
+| Element | Choice |
+|---|---|
+| Feedback | the same neutral instruction every round ("Please review your previous answer and correct any mistakes you identify."), independent of the answer |
+| Checker | not called inside the loop; every answer is checked after the run, for scoring only |
+| Stop | leading UNSOLVABLE (Rule 8, as in the other modes), max rounds, or the time budget; a valid answer does not stop the loop |
+| Scored answer | the answer in hand at the deadline: the last round that finished within the reference time |
+| Offline selections | *majority*: most frequent book placement (`ex:storedOn`) among those rounds, Turtle parser only; *oracle*: success if any of those rounds was valid (what a checker could have selected) |
+
+Report section 2.2 and `e4_checker_value.csv` compare blind (last / majority / oracle) with minimal and
+detailed. **minimal - blind** is the value of the checker signal without any explanation; **oracle - last**
+is the value of selecting the valid answer; *lost correct* counts runs where a valid answer existed but the
+model overwrote it. With `--reuse-reference` the budgets come from the stored reference runs of the group
+(another day, so server load may differ); for a strictly same-day comparison run a new group with
+`--modes detailed minimal blind`.
 
 ### Output
 
@@ -66,6 +87,7 @@ Task metrics reuse the functions of `analysis/2026-10-25_0118_baseline_model_com
 
 ### Shared-code changes
 
-- `verbalizer.py`: feedback mode `minimal`.
+- `verbalizer.py`: feedback modes `minimal` and `blind` (same neutral text as `self`).
+- `answer_generation.run_loop`: `blind` evaluates answers after the run like `self`, but accepts a time budget (`self` still refuses one).
 - `answer_generation.run_loop`: optional `run["time_budget_s"]` / `run["time_budget_basis"]`; per-round `elapsed_seconds`, `llm_seconds_total`, `stopped_by_budget`.
 - `summarize.py`: outcome `llm_timeout`.

@@ -22,7 +22,7 @@ from loop_pipeline.answer_generation import load_config, problem_from_text, run_
 from loop_pipeline.experiments import e4_analysis, e4_time_budget as e4  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, solution_to_turtle  # noqa: E402
 from loop_pipeline.loop_checker import check  # noqa: E402
-from loop_pipeline.verbalizer import verbalize  # noqa: E402
+from loop_pipeline.verbalizer import SELF_REVIEW, verbalize  # noqa: E402
 
 INPUT = ROOT / "loop_pipeline" / "pipeline_input"
 RULES = {d: (INPUT / f"rules_{d.lower()}.txt").read_text(encoding="utf-8") for d in ("Easy", "Medium", "Hard")}
@@ -37,7 +37,8 @@ def instances():
 class FakeLLM:
     """Reference: always correct (optionally slow or timing out).
     qwen3.8-flash-next: invalid Turtle in round 1, correct after detailed/raw feedback (syntax recovery),
-                        never correct after minimal feedback.
+                        never correct after minimal feedback; blind: correct in round 2 only, invalid
+                        Turtle again from round 3 on (a correct answer that is later overwritten).
     qwen3.6-36b:        solvable: parseable Turtle that breaks rules (all books on one shelf) in round 1, correct
                         after detailed/raw feedback (logical correction), unchanged after minimal feedback;
                         unsolvable: always "UNSATISFIABLE: ..." (counted as invalid Turtle by the checker).
@@ -74,6 +75,8 @@ class FakeLLM:
             content = self.correct(instance, text)
         elif model == "minicpm5-2b":
             content = "UNSOLVABLE: too hard."
+        elif model == "qwen3.8-flash-next" and messages[-1]["content"] == SELF_REVIEW:
+            content = self.correct(instance, text) if len(messages) == 4 else "this is not turtle :("
         elif model == "qwen3.6-36b" and not instance["solvable"]:
             content = "UNSATISFIABLE: no shelf can hold the books."   # right idea, wrong keyword (seen in E4)
         elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"] == MINIMAL):
@@ -137,6 +140,68 @@ def test_run_loop_without_budget_logs_no_budget_fields(tmp_path):
              {"expected_solvable": True}, client=client)
     row = json.loads((tmp_path / "stats.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert row["outcome"] == "solved" and row["time_budget_s"] is None and row["stopped_by_budget"] is False
+
+
+def blind_setup(tmp_path, answers, budget=None, mode="blind", rounds=4):
+    """run_loop with a client that returns answers[i] in round i+1 (the last one repeats)."""
+    instance = next(i for i in instances() if i["difficulty"] == "Easy" and i["solvable"])
+    text = instance_to_problem_text(instance)
+    problem = problem_from_text(text, RULES["Easy"])
+    contents = [solution_to_turtle(problem, instance["solution"]) if a == "correct" else a for a in answers]
+    seen = []
+
+    def create(**kwargs):
+        seen.append(kwargs["messages"][-1]["content"])
+        content = contents[min(len(seen) - 1, len(contents) - 1)]
+        usage = SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content),
+                                                        finish_reason="stop")], usage=usage)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    cfg = load_config(run_batch.BASE_DIR / "configs" / "full_loop.toml")
+    cfg["run"].update(answer_file=None, check=True, max_rounds=rounds, time_budget_s=budget)
+    cfg["feedback"]["mode"] = mode
+    cfg["output"].update(dir=tmp_path, log_file=tmp_path / "stats.jsonl")
+    summary = run_loop(cfg, text, problem, RULES["Easy"], (INPUT / "Ontology.ttl").read_text(encoding="utf-8"),
+                       {"expected_solvable": True}, client=client)
+    rows = [json.loads(line) for line in (tmp_path / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
+    return summary, rows, seen
+
+
+def test_blind_feedback_is_neutral_and_independent_of_the_check():
+    for result in ({"conforms": True, "violations": [], "raw_report": ""},
+                   {"conforms": False, "violations": [], "raw_report": ""}):
+        assert verbalize(result, "blind") == SELF_REVIEW
+
+
+def test_blind_loop_does_not_stop_on_a_valid_answer_and_scores_the_last(tmp_path):
+    summary, rows, seen = blind_setup(tmp_path, ["not turtle", "correct", "not turtle"], budget=900.0)
+    assert summary["rounds"] == 4 and summary["outcome"] == "failed"      # no checker: the valid round 2 is lost
+    assert [r["round_outcome"] for r in rows] == ["failed", "solved", "failed", "failed"]
+    assert all(r["evaluation_deferred"] for r in rows) and rows[-1]["stop_reason"] == "max_rounds"
+    assert all(message == SELF_REVIEW for message in seen[1:])            # same neutral text every round
+
+
+def test_blind_loop_stops_on_the_budget_and_self_still_refuses_one(tmp_path):
+    summary, rows, _ = blind_setup(tmp_path / "blind", ["correct"], budget=0.0001)
+    assert summary["rounds"] == 1 and rows[0]["stopped_by_budget"] is True
+    with pytest.raises(ValueError):
+        blind_setup(tmp_path / "self", ["correct"], budget=10.0, mode="self")
+
+
+def test_deadline_rounds_keep_the_answer_in_hand_at_the_budget():
+    base = {"expected_solvable": True, "time_budget_s": 10.0, "time_budget_basis": "problem"}
+    rounds = [dict(base, round=1, elapsed_seconds=3.0, conforms=True, unsolvable=False, round_outcome="solved",
+                   final=False, outcome=None),
+              dict(base, round=2, elapsed_seconds=8.0, conforms=False, unsolvable=False, round_outcome="failed",
+                   final=False, outcome=None),
+              dict(base, round=3, elapsed_seconds=12.0, conforms=True, unsolvable=False, round_outcome="solved",
+                   final=True, outcome="solved")]
+    kept = e4_analysis.deadline_rounds(rounds)
+    assert [r["round"] for r in kept] == [1, 2]
+    assert kept[-1]["final"] and kept[-1]["outcome"] == "failed" and kept[-1]["stopped_by_budget"]
+    late = e4_analysis.deadline_rounds([dict(rounds[2], round=1, elapsed_seconds=11.0)])
+    assert len(late) == 1 and late[0]["elapsed_seconds"] == 11.0          # fails the strict budget check later
 
 
 # ---------------------------------------------------------------- design
@@ -352,3 +417,34 @@ def test_add_a_challenger_reusing_the_reference(e4_run, tmp_path):
     with pytest.raises(SystemExit):   # adding the same model twice is refused
         e4.main(["--blocks", "1", "--group", group, "--reuse-reference", "--results-dir", str(results),
                  "--cases", *CASES, "--models", "gemma4-12b", "--skip-model-check"], client_factory=lambda *a: fake)
+
+
+def test_blind_control_reuses_the_reference_and_reports_the_checker_value(e4_run, tmp_path):
+    import shutil
+    results = tmp_path / "results"
+    shutil.copytree(e4_run["results"], results)
+    group = e4_run["group_id"]
+    fake = FakeLLM()
+    new = e4.main(["--blocks", "1", "2", "--group", group, "--reuse-reference", "--modes", "blind",
+                   "--results-dir", str(results), "--cases", *CASES, "--models", *MODELS, "--skip-model-check"],
+                  client_factory=lambda *a: fake)   # same models as detailed/minimal: another mode never blocks
+    assert sorted(f.name.split("_e4_")[1] for f in new) == ["b1_blind_add", "b2_blind_add"]
+    assert not any(call[0] == e4.REFERENCE_MODEL for call in fake.calls)
+    data = e4_analysis.load_group(results, group)
+    runs = [r for r in e4_analysis.run_rows(data) if r["feedback_mode"] == "blind"]
+    assert len(runs) == 2 * len(CASES) * len(MODELS) and not any(r["checker_in_loop"] for r in runs)
+    flash = [r for r in runs if r["model"] == "qwen3.8-flash-next"]
+    solvable = [r for r in flash if r["expected_solvable"]]
+    # valid in round 2, overwritten later: last answer fails, oracle and majority (only parseable answer) succeed
+    assert not any(r["success_within_budget"] for r in solvable)
+    assert all(r["oracle_within_budget"] and r["majority_within_budget"] and r["lost_correct"] for r in solvable)
+    assert all(r["success_within_budget"] for r in flash if not r["expected_solvable"])   # UNSOLVABLE in round 2
+    effects = e4_analysis.mode_effect_rows(e4_analysis.run_rows(data))
+    checker = {c["model"]: c for c in e4_analysis.checker_value_rows(e4_analysis.run_rows(data), effects)}
+    assert checker["qwen3.8-flash-next"]["btsr_blind_last"] == pytest.approx(0.5)
+    assert checker["qwen3.8-flash-next"]["btsr_blind_oracle"] == pytest.approx(1.0)
+    assert checker["qwen3.8-flash-next"]["lost_correct_solvable"] == 4
+    assert checker["minicpm5-2b"]["minimal_minus_blind"] == pytest.approx(0)   # UNSOLVABLE in round 1 everywhere
+    out_dir = e4_analysis.analyse(results, group, tmp_path / "analysis", plots=False)
+    assert (out_dir / "e4_checker_value.csv").is_file()
+    assert "### 2.2 Checker value" in (out_dir / "report.md").read_text(encoding="utf-8")

@@ -14,6 +14,11 @@ Design (details and reasoning: loop_pipeline/experiments/README.md):
                control without constraint information). The comparison of feedback types is done
                by another team; E4 uses the pair to attribute logical corrections and syntax
                recoveries to the constraint information (--modes detailed raw minimal adds the pySHACL report).
+               blind (--modes blind) is the "no checker" control: every round gets the same neutral
+               self-review instruction, the checker is not called inside the loop, so it neither stops
+               the loop nor selects the answer. The loop ends on UNSOLVABLE, max_rounds or the budget,
+               and the answer in hand at the deadline (the last round finished within the budget) is
+               scored. minimal - blind measures the value of the checker signal itself.
   rounds       at most 10, and no new round is started once the per-problem time budget is used up
   budget       the reference model's end-to-end time on the same problem in the same block
   problems     12 held-out cases (2 solvable + 2 unsolvable per difficulty, all pass the precheck)
@@ -29,7 +34,7 @@ Output (same layout as run_models.py; one folder per block and condition, so run
         answers/          {case_id}_{model}_round{n}.txt
         problems/         {case_id}.txt
         summary.md        written at the end of the block (summarize.py)
-condition = reference | detailed | minimal (| raw with --modes). All folders of one E4 run share a group_id.
+condition = reference | detailed | minimal (| raw | blind with --modes). All folders of one E4 run share a group_id.
 --reuse-reference adds challengers to a finished group: folders {YYYY-MM-DD_HHMM}_e4_b{block}_{mode}_add/.
 
 Run from the repository root (MAKI_API_KEY must be set, except for --dry-run):
@@ -37,6 +42,7 @@ Run from the repository root (MAKI_API_KEY must be set, except for --dry-run):
     python loop_pipeline/experiments/e4_time_budget.py --blocks 1
     python loop_pipeline/experiments/e4_time_budget.py --blocks 2 3 --group 2026-10-28_1500_e4
     python loop_pipeline/experiments/e4_time_budget.py --group 2026-10-28_1500_e4 --reuse-reference --models gemma4-12b
+    python loop_pipeline/experiments/e4_time_budget.py --group 2026-10-28_1500_e4 --reuse-reference --modes blind
     python loop_pipeline/experiments/e4_analysis.py --group 2026-10-28_1500_e4
 """
 
@@ -65,13 +71,13 @@ from loop_pipeline import run_batch  # noqa: E402
 from loop_pipeline.answer_generation import (LLM_FIELDS, append_log, final_stats, round_stats,  # noqa: E402
                                              run_loop)
 from loop_pipeline.summarize import group_runs, load_rows, write_summary  # noqa: E402
-from loop_pipeline.verbalizer import MODES  # noqa: E402
 
 # ---------------------------------------------------------------- design constants
 
 REFERENCE_MODEL = "qwen3.5-122b-thinking"
 CHALLENGER_MODELS = ("qwen3.8-flash-next", "gemma4-12b", "ministral-3-14b", "qwen3.6-36b")
 FEEDBACK_MODES = ("detailed", "minimal")
+E4_MODES = ("detailed", "raw", "minimal", "blind")   # allowed with --modes ("self" refuses a time budget)
 MAX_ROUNDS = 10                 # the time budget, not the round limit, should end most unsuccessful runs
 REFERENCE_TIMEOUT_S = 900.0     # per LLM request; a reference timeout counts as a reference failure
 REFERENCE_ATTEMPTS = 3          # connection/server errors (not timeouts) are retried from scratch
@@ -233,6 +239,7 @@ def create_block_folders(results_dir, block, started, group_id, cases, settings,
                 "reference_model": settings["reference_model"],
                 "challenger_models": list(settings["challenger_models"]),
                 "feedback_modes": list(settings["feedback_modes"]),
+                "checker_in_loop": condition not in ("blind",),   # blind: answers are checked after the run
                 "max_rounds": settings["max_rounds"],
                 "time_budget_basis": settings["time_budget_basis"],
                 "reference_timeout_s": settings["reference_timeout_s"],
@@ -522,8 +529,9 @@ def baseline_estimate(settings, results_dir=RESULTS_DIR):
 
     detailed: the baseline trajectory; a run that failed after 5 rounds is extended to max_rounds with
               the model's mean round time. minimal: upper bound, every run that does not end in round 1
-              continues to max_rounds. Both are capped by the reference's round-1 time on the same case
-              (the budget). None if the baseline is missing.
+              continues to max_rounds. blind: like minimal, but a valid round 1 does not stop the loop
+              either (only UNSOLVABLE does). All are capped by the reference's round-1 time on the same
+              case (the budget). None if the baseline is missing.
     """
     stats_file = Path(results_dir) / BASELINE_DIR.name / "stats.jsonl"
     if not stats_file.is_file():
@@ -541,7 +549,7 @@ def baseline_estimate(settings, results_dir=RESULTS_DIR):
         if not mine:
             continue
         round_s = sum(seconds(r) for rs in mine.values() for r in rs) / sum(len(rs) for rs in mine.values())
-        times = {mode: [] for mode in ("detailed", "minimal")}
+        times = {mode: [] for mode in ("detailed", "minimal", "blind")}
         capped = {mode: 0 for mode in times}
         for case, rounds in mine.items():
             first, last = rounds[0], rounds[-1]
@@ -550,7 +558,8 @@ def baseline_estimate(settings, results_dir=RESULTS_DIR):
                 detailed += max(k - len(rounds), 0) * (round_s + CHECK_SECONDS)
             ends_in_round1 = bool(first.get("conforms") or first.get("unsolvable"))
             minimal = seconds(first) + CHECK_SECONDS if ends_in_round1 else k * (round_s + CHECK_SECONDS)
-            for mode, value in (("detailed", detailed), ("minimal", minimal)):
+            blind = seconds(first) if first.get("unsolvable") else k * round_s
+            for mode, value in (("detailed", detailed), ("minimal", minimal), ("blind", blind)):
                 if value > reference[case]:
                     capped[mode] += 1
                     value = reference[case]
@@ -558,9 +567,10 @@ def baseline_estimate(settings, results_dir=RESULTS_DIR):
         estimate["challengers"][model] = {
             "round_s": round_s, "cases": len(mine),
             "detailed_s": sum(times["detailed"]) / len(mine), "minimal_s": sum(times["minimal"]) / len(mine),
-            "detailed_capped": capped["detailed"], "minimal_capped": capped["minimal"]}
+            "blind_s": sum(times["blind"]) / len(mine), "detailed_capped": capped["detailed"],
+            "minimal_capped": capped["minimal"], "blind_capped": capped["blind"]}
     n_cases = settings["n_cases"]
-    per_mode = {mode: n_cases * sum(v[f"{'minimal' if mode == 'minimal' else 'detailed'}_s"]
+    per_mode = {mode: n_cases * sum(v[f"{mode if mode in ('minimal', 'blind') else 'detailed'}_s"]
                                     for v in estimate["challengers"].values()) / 60
                 for mode in settings["feedback_modes"]}
     estimate["mode_minutes"] = per_mode
@@ -569,7 +579,7 @@ def baseline_estimate(settings, results_dir=RESULTS_DIR):
     return estimate
 
 
-def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, estimate):
+def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, estimate, reuse_reference=False):
     print(f"E4 group: {group_id}   blocks: {list(blocks)}")
     print(f"Reference: {settings['reference_model']} (category {categories.get(settings['reference_model'])}), "
           f"1 round, request timeout {settings['reference_timeout_s']} s")
@@ -588,15 +598,20 @@ def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, e
         for model, value in estimate["challengers"].items():
             print(f"  {model:22} {value['round_s']:5.1f} s/round; detailed {value['detailed_s']:5.1f} s/problem "
                   f"(budget stops {value['detailed_capped']}/{value['cases']}), minimal <= {value['minimal_s']:5.1f} "
-                  f"s/problem (budget stops {value['minimal_capped']}/{value['cases']})")
+                  f"s/problem (budget stops {value['minimal_capped']}/{value['cases']}), blind <= "
+                  f"{value['blind_s']:5.1f} s/problem (budget stops {value['blind_capped']}/{value['cases']})")
         for mode, minutes in estimate["mode_minutes"].items():
             print(f"  all challengers, {mode}: {minutes:.0f} min per block")
-        print(f"  => about {estimate['block_minutes']:.0f} min per block, "
-              f"{estimate['block_minutes'] * len(blocks) / 60:.1f} h for {len(blocks)} block(s) "
+        # with --reuse-reference the reference is not run again
+        block_minutes = estimate["block_minutes"] - (estimate["reference_minutes"] if reuse_reference else 0)
+        print(f"  => about {block_minutes:.0f} min per block, "
+              f"{block_minutes * len(blocks) / 60:.1f} h for {len(blocks)} block(s) "
               f"(a day with a 2x slower server roughly doubles this)")
+    extra = (" --reuse-reference" if reuse_reference else "") + (
+        "" if settings["feedback_modes"] == list(FEEDBACK_MODES) else " --modes " + " ".join(settings["feedback_modes"]))
     print("\nCommand:")
     print(f"  python loop_pipeline/experiments/e4_time_budget.py --blocks {' '.join(map(str, blocks))} "
-          f"--group {group_id}")
+          f"--group {group_id}{extra}")
 
 
 # ---------------------------------------------------------------- main
@@ -620,7 +635,8 @@ def parse_args(argv=None):
                         help="block numbers to run in this session (default: 1 2 3)")
     parser.add_argument("--group", default=None, help="add blocks to an existing E4 group (id printed by a run)")
     parser.add_argument("--models", nargs="+", default=list(CHALLENGER_MODELS), help="challenger models")
-    parser.add_argument("--modes", nargs="+", default=list(FEEDBACK_MODES), choices=MODES, help="feedback modes")
+    parser.add_argument("--modes", nargs="+", default=list(FEEDBACK_MODES), choices=E4_MODES,
+                        help="feedback modes; blind = no-checker control (neutral retry, answers checked afterwards)")
     parser.add_argument("--max-rounds", type=int, default=MAX_ROUNDS)
     parser.add_argument("--budget-basis", choices=BUDGET_BASES, default="problem",
                         help="problem: end-to-end time (LLM + checks); llm: LLM response time only")
@@ -690,7 +706,8 @@ def main(argv=None, client_factory=None, now=None):
             raise SystemExit(f"Group {group_id} uses other cases: {existing[0][1]['case_ids']}")
         for folder, experiment in existing:
             e4 = experiment["e4"]
-            if e4["role"] != "challenger" or e4["block"] not in blocks or args.allow_repeat_block:
+            if (e4["role"] != "challenger" or e4["block"] not in blocks or args.allow_repeat_block
+                    or e4["condition"] not in settings["feedback_modes"]):   # another mode never blocks a rerun
                 continue
             # only finished runs count: a folder left by an aborted call (no rows yet) does not block a rerun
             stats_file = folder / "stats.jsonl"
@@ -704,7 +721,7 @@ def main(argv=None, client_factory=None, now=None):
 
     if args.dry_run:
         print_plan(group_id, blocks, cases, instances_by_id, settings, categories,
-                   baseline_estimate(settings, results_dir))
+                   baseline_estimate(settings, results_dir), reuse_reference=args.reuse_reference)
         return []
 
     if client_factory is None:
