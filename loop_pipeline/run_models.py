@@ -77,9 +77,10 @@ def main():
         "started": started.isoformat(timespec="seconds"),
         "finished": None,
         "seconds": None,          # wall-clock time of the whole experiment (all models)
+        "wall_seconds": None,     # explicit alias; keep seconds for older readers
         "config": Path(args.config).name,
         "models": args.models,
-        "model_times": {},        # per model: started, finished, seconds (total), llm_seconds
+        "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
         "case_ids": args.case_ids,
         "limit_per_difficulty": args.limit,
         "max_rounds": args.max_rounds,
@@ -119,6 +120,7 @@ def main():
 
     experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
     experiment["seconds"] = round(time.perf_counter() - start, 1)
+    experiment["wall_seconds"] = experiment["seconds"]
     run_batch.write_experiment(exp_file, experiment)
     summary = write_summary(exp_dir)
     print("\n\n" + summary)

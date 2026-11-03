@@ -2,6 +2,9 @@
 
 Modes (the variable we compare in the evaluation), from least to most informative:
     self      neutral self-review instruction, independent of any check result
+    blind     the same neutral instruction as self, used as the "no checker" control of E4: the
+              answers are checked only after the run (answer_generation.run_loop), so the checker
+              neither stops the loop nor selects the answer; unlike self it allows a time budget
     minimal   only says that the answer is not valid (no rule, book or shelf is named);
               used as the "retry only" control of experiment E4
     raw       the unchanged pySHACL report; parse/compare problems are listed above it,
@@ -11,7 +14,8 @@ Modes (the variable we compare in the evaluation), from least to most informativ
 External-feedback modes use the same header and footer. Self-review uses neither.
 """
 
-MODES = ("minimal", "raw", "detailed", "self")
+MODES = ("minimal", "raw", "detailed", "self", "blind")
+DEFERRED_MODES = ("self", "blind")   # modes that never call the checker inside the loop
 
 SELF_REVIEW = "Please review your previous answer and correct any mistakes you identify."
 
@@ -36,7 +40,7 @@ def describe(v):
 
 def verbalize(result, mode="detailed", max_items=20):
     # Deliberately independent of result, including pass/fail and violation counts.
-    if mode == "self":
+    if mode in DEFERRED_MODES:
         return SELF_REVIEW
     if result["conforms"]:
         return "Your solution satisfies all rules."

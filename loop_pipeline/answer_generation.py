@@ -5,7 +5,10 @@ import os
 import re
 import sys
 import time
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +18,7 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
-from loop_pipeline.verbalizer import MODES, verbalize
+from loop_pipeline.verbalizer import DEFERRED_MODES, MODES, verbalize
 from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
@@ -298,10 +301,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     Every round logs elapsed_seconds (end-to-end time so far) and llm_seconds_total (LLM time so
     far), so the time at which a round finished can be compared with a budget afterwards.
 
-    feedback.mode = "self": do not invoke the checker until all generations finish.
-    Only a leading UNSOLVABLE keyword or max_rounds can stop self-review. Intermediate
-    generation records are retained separately if a later request fails.
-             "llm_seconds": LLM response time of all rounds}.
+    feedback.mode = "self" or "blind": do not invoke the checker until all generations finish.
+    Only a leading UNSOLVABLE keyword, max_rounds or (blind only) the time budget can stop the
+    loop; every round receives the same neutral instruction, and the LAST answer is the run's
+    outcome. Intermediate generation records are retained separately if a later request fails.
+    "self" (component ablation) refuses a time budget; "blind" (E4 no-checker control) accepts one.
     """
     problem_start = time.perf_counter()
     run, llm = cfg["run"], cfg["llm"]
@@ -319,12 +323,14 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     ]
     previous_keys = None
     result = None
-    self_review = cfg["feedback"]["mode"] == "self"
+    self_review = cfg["feedback"]["mode"] in DEFERRED_MODES
     deferred_rounds = []
     llm_seconds = 0.0
     time_budget = run.get("time_budget_s")
-    if self_review and (not run["check"] or time_budget is not None):
-        raise ValueError("self mode requires deferred evaluation (check=true) and no time budget")
+    if self_review and not run["check"]:
+        raise ValueError("self/blind mode requires deferred evaluation (check=true)")
+    if cfg["feedback"]["mode"] == "self" and time_budget is not None:
+        raise ValueError("self mode allows no time budget (use blind for the time-matched E4 control)")
     budget_basis = run.get("time_budget_basis") or "problem"
     if budget_basis not in ("problem", "llm"):
         raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")

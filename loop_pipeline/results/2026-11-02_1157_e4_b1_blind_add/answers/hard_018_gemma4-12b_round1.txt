@@ -1,0 +1,223 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :ParentTopic :Biology .
+:Genetics a :Topic ; :ParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :ParentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :ParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ; :ParentTopic :Physics .
+:Optics a :Topic ; :ParentTopic :Physics .
+
+:Series1 a :Series .
+:Series2 a :Series .
+
+:B1 a :Book ; :bookTopic :Mechanics ; :bookSize :Normal ; :isRare false .
+:B2 a :Book ; :bookTopic :Physics ; :isRare false .
+:B3 a :Book ; :bookTopic :InorganicChemistry ; :isRare false ; :series :Series1 .
+:B4 a :Book ; :bookTopic :InorganicChemistry ; :bookSize :Large ; :series :Series1 .
+:B5 a :Book ; :bookTopic :InorganicChemistry ; :bookSize :Normal .
+:B6 a :Book ; :bookTopic :Optics ; :bookSize :Normal ; :isRare false .
+:B7 a :Book ; :bookTopic :Biology ; :bookSize :Normal ; :isRare false .
+:B8 a :Book ; :bookTopic :OrganicChemistry ; :bookSize :Large ; :isRare true .
+:B9 a :Book ; :bookTopic :MolecularBiology ; :bookSize :Normal ; :isRare true ; :series :Series2 .
+:B10 a :Book ; :bookTopic :InorganicChemistry .
+:B11 a :Book ; :bookTopic :Mechanics ; :bookSize :Normal ; :isRare false .
+:B12 a :Book ; :bookTopic :Genetics ; :bookSize :Normal ; :isRare false .
+:B13 a :Book ; :bookTopic :Biology ; :bookSize :Normal ; :isRare true ; :series :Series2 .
+
+:S1 a :Shelf ; :capacity 2 ; :shelfSize :Oversized .
+:S2 a :Shelf ; :capacity 3 ; :shelfSize :Oversized ; :collection :General .
+:S3 a :Shelf ; :capacity 4 ; :shelfSize :Normal .
+:S4 a :Shelf ; :capacity 3 ; :shelfSize :Oversized ; :collection :Special .
+:S5 a :Shelf ; :capacity 2 ; :shelfSize :Normal ; :collection :Special .
+:S6 a :Shelf ; :capacity 2 ; :shelfSize :Normal ; :collection :General .
+
+:B1 :storedOn :S2 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S4 .
+
+# Wait, checking constraints:
+# S2: B1(Mech), B2(Phys), B6(Opt), B11(Mech). Capacity is 3. B11 must move.
+# S2: B1, B2, B6. (Topic: Physics/Mechanics/Optics - All same top-level Physics).
+# S1: B3, B4. (Topic: InorganicChemistry). Size Oversized. Capacity 2. OK.
+# S3: B5, B7, B10, B12. (Topic: InorganicChemistry, Biology, Genetics).
+# Rule 3: B5(InorganicChem), B7(Biology), B10(InorganicChem), B12(Genetics).
+# Biology and Genetics share parent Biology. InorganicChemistry is Chemistry.
+# Rule 3 says: "All books on the same shelf must have the same top-level topic."
+# Biology's top-level is Biology. Chemistry's top-level is Chemistry.
+# So B5, B10 (Chemistry) cannot be with B7, B12 (Biology).
+# Let's re-assign.
+
+# S1 (Oversized, Cap 2): B3, B4 (Series1, InorganicChemistry)
+# S2 (Oversized, Cap 3): B1, B2, B6 (Physics/Mechanics/Optics)
+# S3 (Normal, Cap 4): B5, B10 (InorganicChemistry)
+# S4 (Oversized, Special, Cap 3): B8, B9, B13 (Rare, Series2/OrganicChem/Biology)
+# Rule 3 check for S4: B8 (OrganicChem - Chemistry), B9 (MolecularBio - Biology), B13 (Biology).
+# Rule 3 Violation: B8 (Chemistry) and B9/B13 (Biology) are different top-levels.
+# B8 must be alone or with Chemistry. B9/B13 must be together (Series2).
+# S5 (Normal, Special, Cap 2): B13, B9 (Series2, Biology).
+# S4 (Oversized, Special, Cap 3): B8 (Rare, Large, OrganicChem).
+# S3 (Normal, Cap 4): B5, B10 (InorganicChemistry) - Wait, B12 is Genetics (Biology).
+# Let's put B12 on a Biology shelf.
+# S6 (Normal, Cap 2): B7, B12 (Biology).
+
+# Final Check:
+# S1: B3, B4 (InorganicChemistry, Series1). Cap 2/2. Oversized. OK.
+# S2: B1, B2, B6 (Physics/Mechanics/Optics). Cap 3/3. Oversized. OK.
+# S3: B5, B10 (InorganicChemistry). Cap 2/4. Normal. OK.
+# S4: B8 (OrganicChemistry, Rare, Large). Cap 1/3. Oversized/Special. OK.
+# S5: B9, B13 (MolecularBiology/Biology, Rare, Series2). Cap 2/2. Special. OK.
+# S6: B7, B12 (Biology, Genetics). Cap 2/2. Normal. OK.
+# Wait, B11 (Mechanics) is missing.
+# S2 is full. B11 must go somewhere.
+# S2: B1, B2, B11. B6 moves to S1? No, S1 is Series1 only.
+# S2: B1, B11, B2 (All Physics top-level). B6 moves to S3? No, S3 is Chemistry.
+# Let's put B6 on S2 and B11 on S2? That's 4 books. Capacity 3.
+# S1: B3, B4 (Series1)
+# S2: B1, B2, B11 (Physics)
+# S3: B5, B10 (InorganicChemistry)
+# S4: B8 (OrganicChemistry, Rare, Large)
+# S5: B9, B13 (Series2, Biology)
+# S6: B7, B12 (Biology)
+# Where is B6 (Optics)? Optics is Physics.
+# If B6 is on S2, B1 or B11 or B2 must move.
+# Is there another Physics shelf? No.
+# Let's check S3 capacity again: 4.
+# Let's check S1 capacity: 2.
+# Let's check S2 capacity: 3.
+# Let's check S4 capacity: 3.
+# Let's check S5 capacity: 2.
+# Let's check S6 capacity: 2.
+# Total books: 13. Total capacity: 2+3+4+3+2+2 = 16.
+# B1(Mech), B2(Phys), B6(Opt), B11(Mech) are all Physics top-level.
+# They need 4 slots. Only S2 has 3 slots.
+# Wait, S1 is Oversized. Can it hold Physics? Yes.
+# But S1 holds Series1 (B3, B4). Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+# B1, B2, B6, B11 are not in a series.
+# So they cannot go on S1.
+# This means B1, B2, B6, B11 (4 books) must fit on shelves that don't have series.
+# Shelves without series: S2 (Cap 3), S3 (Cap 4), S4 (Cap 3), S5 (Cap 2), S6 (Cap 2).
+# But S3, S4, S5, S6 are occupied by other topics.
+# Let's re-allocate:
+# S1: B3, B4 (Series1)
+# S2: B1, B2, B11 (Physics)
+# S3: B5, B10 (InorganicChemistry)
+# S4: B8 (OrganicChemistry, Rare, Large)
+# S5: B9, B13 (Series2, Biology)
+# S6: B7, B12 (Biology)
+# Still B6 (Optics) is left. B6 is Physics. It needs a slot in a Physics shelf.
+# S2 is the only Physics shelf and it is full.
+# Can B6 go to S3? No, S3 is Chemistry.
+# Can B6 go to S1? No, S1 is Series1 only.
+# Is there any other way?
+# What if S3 holds B5, B10 AND B6? No, different top-levels.
+# What if S2 holds B1, B2, B6 and B11 goes elsewhere?
+# B11 is Mechanics (Physics). It must be on a Physics shelf.
+# There are no other Physics shelves.
+# Therefore, B1, B2, B6, B11 (4 books) must fit on S2 (Cap 3).
+# This is impossible.
+
+# Let me double check the topics.
+# Mechanics: parent Physics.
+# Optics: parent Physics.
+# Physics: top level.
+# All 4 are Physics top-level.
+# They must be on a shelf where all books are Physics top-level.
+# S1: Series1 (InorganicChemistry - Chemistry).
+# S2: Capacity 3.
+# S3: Capacity 4.
+# S4: Capacity 3.
+# S5: Capacity 2.
+# S6: Capacity 2.
+# If we put B1, B2, B6, B11 on S2, we need capacity 4. S2 has 3.
+# If we put B1, B2, B6 on S2, B11 must go to another Physics shelf.
+# There are no other Physics shelves.
+# Is there any other shelf that can be a Physics shelf?
+# A shelf is a Physics shelf if all books on it are Physics top-level.
+# S3, S4, S5, S6 are currently used for other topics.
+# Can we move others?
+# B5, B10 (InorganicChemistry) -> S3.
+# B8 (OrganicChemistry) -> S4.
+# B9, B13 (Series2, Biology) -> S5.
+# B7, B12 (Biology) -> S6.
+# This leaves S2 for B1, B2, B6, B11. Still 4 books for 3 slots.
+# What if B11 and B1 are on S2, and B2 and B6 are... somewhere else?
+# No, they all must be on a Physics shelf.
+# Is there any other shelf? S1, S2, S3, S4, S5, S6.
+# S1 is Series1 only.
+# S2, S3, S4, S5, S6 are available.
+# To have 4 Physics books, we need a shelf with capacity >= 4.
+# S3 has capacity 4.
+# Can S3 be a Physics shelf?
+# Yes, if we put B1, B2, B6, B11 on S3.
+# Then B5, B10 (InorganicChemistry) must go somewhere else.
+# S6 has capacity 2. B5, B10 can go on S6.
+# B7, B12 (Biology) must go somewhere else.
+# S2 has capacity 3. B7, B12 can go on S2.
+# B8 (OrganicChemistry) must go somewhere else.
+# S4 has capacity 3. B8 can go on S4.
+# B9, B13 (Series2) must go somewhere else.
+# S5 has capacity 2. B9, B13 can go on S5.
+# Let's check:
+# S1: B3, B4 (Series1, InorganicChemistry) - Cap 2/2. OK.
+# S2: B7, B12 (Biology) - Cap 2/3. OK.
+# S3: B1, B2, B6, B11 (Physics) - Cap 4/4. OK.
+# S4: B8 (OrganicChemistry, Rare, Large) - Cap 1/3. Oversized/Special. OK.
+# S5: B9, B13 (Series2, Biology) - Cap 2/2. Special. OK.
+# S6: B5, B10 (InorganicChemistry) - Cap 2/2. OK.
+# All rules checked:
+# 1. Topics: All have one.
+# 2. Stored: All have one.
+# 3. Compatible: S1(Chem), S2(Bio), S3(Phys), S4(Chem), S5(Bio), S6(Chem). OK.
+# 4. Capacity: S1(2/2), S2(2/3), S3(4/4), S4(1/3), S5(2/2), S6(2/2). OK.
+# 5. Large: B4(S1-Oversized), B8(S4-Oversized). OK.
+# 6. Rare: B8(S4-Special), B9(S5-Special), B13(S5-Special). OK.
+# 7. Series: Series1(S1), Series2(S5). S1 and S5 only have series books. OK.
+# 8. Solvable: Yes.
+# 9. Topics: Correct.
+
+# Final Assignment:
+# B1:S3, B2:S3, B3:S1, B4:S1, B5:S6, B6:S3, B7:S2, B8:S4, B9:S5, B10:S6, B11:S3, B12:S2, B13:S5.
+
+# Wait, B13 is Series2. B9 is Series2. Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+# S5 holds B9, B13. Both are Series2. OK.
+# S1 holds B3, B4. Both are Series1. OK.
+# S2 holds B7, B12. Neither is a series. OK.
+# S3 holds B1, B2, B6, B11. Neither is a series. OK.
+# S4 holds B8. Not a series. OK.
+# S6 holds B5, B10. Neither is a series. OK.
+
+# One more check: B8 is Large. S4 is Oversized. OK.
+# B8 is Rare. S4 is Special. OK.
+# B9 is Rare. S5 is Special. OK.
+# B13 is Rare. S5 is Special. OK.
+# All good.
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S3 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S2 .
+:B13 :storedOn :S5 .

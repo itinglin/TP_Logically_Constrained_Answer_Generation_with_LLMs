@@ -28,6 +28,10 @@ import json
 import os
 import re
 import sys
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 import time
 import tomllib
 from collections import Counter
