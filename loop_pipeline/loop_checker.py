@@ -110,7 +110,9 @@ def parse_turtle(turtle):
         return Graph().parse(data=DEFAULT_PREFIXES + turtle, format="turtle")
 
 
-FENCE = re.compile(r"```(?:turtle|ttl)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
+# Opening fence with an optional language tag. Any tag (```text, ```rdf, ```n3) is dropped when it
+# ends the fence line; turtle/ttl also when the Turtle starts on the same line ("```turtle @prefix").
+FENCE = re.compile(r"```(?:[\w+-]+[ \t]*(?=\r?\n)|turtle|ttl)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
 
 
 def extract_graph(text, problem):
@@ -120,24 +122,32 @@ def extract_graph(text, problem):
     graph. Taking only the first block (extract_turtle) then checks the wrong graph and reports
     books or shelves as missing although they are in the answer.
     Ties go to the later block (the model's final version). Without any fenced block the old
-    behaviour is kept (the whole text, with a stray fence line removed). Raises the last parse
-    error if no block is valid Turtle.
+    behaviour is kept (the whole text, with a stray fence line removed).
+    Blocks without triples (only comments, or the empty block of an inline ```turtle``` mention)
+    are never chosen over a parse error: if no block has triples, the last parse error is raised,
+    so the feedback names the syntax error instead of "No resource uses the namespace".
+    An empty graph is returned only if every block is empty and none fails to parse.
     """
     blocks = [b.strip() for b in FENCE.findall(text)] or [extract_turtle(text)]
     ids = {EX[i] for i in (*problem["books"], *problem["shelves"])}
-    best, best_score, error = None, -1, None
+    best, best_score, error, empty = None, -1, None, None
     for block in blocks:
         try:
             graph = parse_turtle(block)
         except Exception as exc:  # keep the last parse error for the feedback
             error = exc
             continue
+        if not len(graph):
+            empty = graph
+            continue
         score = len(ids & set(graph.subjects()))
         if score >= best_score:
             best, best_score = graph, score
-    if best is None:
+    if best is not None:
+        return best
+    if error is not None:
         raise error
-    return best
+    return empty
 
 
 # ---------------------------------------------------------------- checks

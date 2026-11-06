@@ -81,6 +81,52 @@ def test_extract_graph_prefers_block_with_more_problem_ids():
     assert len(graph) > 5
 
 
+@pytest.mark.parametrize("tag", ["", "turtle", "TTL", "text", "rdf", "n3", "turtle-rdf"])
+def test_any_language_tag_is_dropped(tag):
+    problem, answer = problem_and_answer("Easy")
+    result = check(f"Solution:\n```{tag}\n{answer}```\n", problem, SHACL, ONTOLOGY)
+    assert result["conforms"], result["violations"]
+
+
+def test_turtle_on_the_fence_line_still_works():
+    problem, answer = problem_and_answer("Easy")
+    result = check(f"```turtle {answer}```", problem, SHACL, ONTOLOGY)
+    assert result["conforms"], result["violations"]
+
+
+def parse_errors(result):
+    return [v for v in result["violations"] if v["source"] == "parse"]
+
+
+def test_inline_mention_before_broken_block_reports_the_syntax_error():
+    """The empty block of an inline ```turtle``` mention must not hide the parse error."""
+    problem, _ = problem_and_answer("Easy")
+    text = "I answer in ```turtle``` format:\n```turtle\n:B1 a :Book\n:B2 a :Book .\n```"
+    result = check(text, problem, SHACL, ONTOLOGY)
+    assert len(parse_errors(result)) == 1, result["violations"]
+
+
+def test_comment_only_block_does_not_hide_the_syntax_error():
+    """Regression (hard_001_qwen3.8-27b_round4): a comment-only block won over a broken block."""
+    problem, _ = problem_and_answer("Hard")
+    text = "Let me reason first.\n```\nUNSOLVABLE\n# reason...\n```\nSo:\n```\n# UNSOLVABLE: reason\n```"
+    result = check(text, problem, SHACL, ONTOLOGY)
+    assert len(parse_errors(result)) == 1, result["violations"]
+
+
+def test_empty_block_does_not_beat_the_full_graph():
+    problem, answer = problem_and_answer("Medium")
+    text = f"```turtle\n{answer}```\nDone.\n```turtle\n# all rules satisfied\n```"
+    assert check(text, problem, SHACL, ONTOLOGY)["conforms"]
+
+
+def test_only_empty_blocks_give_the_namespace_violation():
+    problem, _ = problem_and_answer("Easy")
+    result = check("```turtle\n# nothing here\n```", problem, SHACL, ONTOLOGY)
+    assert not parse_errors(result)
+    assert any("namespace" in v["message"] for v in result["violations"])
+
+
 # ---------------------------------------------------------------- consistency switch
 
 @pytest.mark.parametrize("difficulty", gen.DIFFICULTIES)
