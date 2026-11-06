@@ -3,8 +3,18 @@
 Same checks as checker.py, but the problem, ontology and SHACL shapes come from the run config
 (configs/*.toml, read with answer_generation.load_config).
 
-    from max_checker import check
-    result = check(response_text, problem, shacl_file, ontology_file)
+    from loop_checker import check
+    result = check(response_text, problem, shacl_file, ontology_file, consistency="python")
+
+consistency (config key [input] consistency, default "python"):
+    "python"  given facts are compared in Python (compare_with_problem); only the rule shapes
+              (Rules 1-9) of shacl.ttl are used. Same behaviour as all experiments before the
+              SHACL consistency migration, so results stay comparable.
+    "shacl"   given facts are checked by the problem: shapes of shacl.ttl; the expected graph
+              (expected_graph.py) is merged into the answer graph first.
+
+Turtle extraction: every fenced block is parsed and the one that covers most books/shelves of
+the problem is checked (ties: the later block), see extract_graph.
 
 result = {
     "conforms":   True / False,
@@ -31,6 +41,7 @@ from expected_graph import build_expected_graph
 EX = Namespace("http://example.org/bookshelf#")
 SH = Namespace("http://www.w3.org/ns/shacl#")
 PROBLEM = Namespace("http://example.org/problem#")
+CONSISTENCY_MODES = ("python", "shacl")
 
 # Prepended when a model forgets the @prefix lines (later declarations in the answer still win).
 DEFAULT_PREFIXES = (
@@ -97,6 +108,36 @@ def parse_turtle(turtle):
         return Graph().parse(data=turtle, format="turtle")
     except Exception:
         return Graph().parse(data=DEFAULT_PREFIXES + turtle, format="turtle")
+
+
+FENCE = re.compile(r"```(?:turtle|ttl)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
+
+
+def extract_graph(text, problem):
+    """Parse every fenced block and keep the one that covers most books/shelves of the problem.
+
+    Models often quote a small snippet or an earlier draft in a fenced block before the final
+    graph. Taking only the first block (extract_turtle) then checks the wrong graph and reports
+    books or shelves as missing although they are in the answer.
+    Ties go to the later block (the model's final version). Without any fenced block the old
+    behaviour is kept (the whole text, with a stray fence line removed). Raises the last parse
+    error if no block is valid Turtle.
+    """
+    blocks = [b.strip() for b in FENCE.findall(text)] or [extract_turtle(text)]
+    ids = {EX[i] for i in (*problem["books"], *problem["shelves"])}
+    best, best_score, error = None, -1, None
+    for block in blocks:
+        try:
+            graph = parse_turtle(block)
+        except Exception as exc:  # keep the last parse error for the feedback
+            error = exc
+            continue
+        score = len(ids & set(graph.subjects()))
+        if score >= best_score:
+            best, best_score = graph, score
+    if best is None:
+        raise error
+    return best
 
 
 # ---------------------------------------------------------------- checks
@@ -238,10 +279,31 @@ def compare_with_problem(graph, problem):
     return found
 
 
-def shacl_check(graph, shacl_file, ontology_file):
+@lru_cache
+def rule_shapes(path):
+    """The SHACL shapes without the problem: consistency shapes (only Rules 1-9).
+
+    The problem: shapes need the expected graph in the data graph. Without it they report
+    every book and shelf as invented, so they are removed for consistency = "python".
+    """
+    shapes = Graph()
+    for triple in load_graph(path):
+        shapes.add(triple)
+    for shape in {s for s in shapes.subjects() if str(s).startswith(str(PROBLEM))}:
+        for triple in list(shapes.cbd(shape)):
+            shapes.remove(triple)
+    return shapes
+
+
+def has_consistency_shapes(path):
+    return any(str(s).startswith(str(PROBLEM)) for s in load_graph(path).subjects())
+
+
+def shacl_check(graph, shacl_file, ontology_file, consistency="python"):
     """Validate with the team's SHACL shapes. Returns (violations, report_text)."""
+    shapes = load_graph(shacl_file) if consistency == "shacl" else rule_shapes(shacl_file)
     conforms, report, report_text = validate(
-        graph, shacl_graph=load_graph(shacl_file), ont_graph=load_graph(ontology_file), inference="rdfs")
+        graph, shacl_graph=shapes, ont_graph=load_graph(ontology_file), inference="rdfs")
     found = []
     for result in report.subjects(RDF.type, SH.ValidationResult):
         focus = report.value(result, SH.focusNode)
@@ -255,8 +317,12 @@ def shacl_check(graph, shacl_file, ontology_file):
     return found, report_text
 
 
-def check(response_text, problem, shacl_file, ontology_file):
+def check(response_text, problem, shacl_file, ontology_file, consistency="python"):
     """Full check of one LLM answer for one problem (see module docstring for the result)."""
+    if consistency not in CONSISTENCY_MODES:
+        raise ValueError(f"Unknown consistency mode: {consistency!r} (use one of {CONSISTENCY_MODES})")
+    if consistency == "shacl" and not has_consistency_shapes(shacl_file):
+        raise ValueError(f"consistency = \"shacl\" needs the problem: shapes, but {shacl_file} has none")
     result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": ""}
 
     if is_unsolvable_answer(response_text):
@@ -264,27 +330,26 @@ def check(response_text, problem, shacl_file, ontology_file):
         return result
 
     try:
-        graph = parse_turtle(extract_turtle(response_text))
+        graph = extract_graph(response_text, problem)
     except Exception as exc:
         error = " ".join(str(exc).split())[:300]
         result["violations"].append(violation("parse", "Turtle syntax", None,
                                               f"Your answer is not valid Turtle: {error}"))
         return result
 
-    # Build the expected graph from the original problem.
-    expected_graph = build_expected_graph(problem)
-
-    # Combine the answer graph and expected graph
-    combined_graph = Graph()
-    for triple in graph:
-        combined_graph.add(triple)
-    for triple in expected_graph:
-        combined_graph.add(triple)
-
-    shacl_violations, result["raw_report"] = shacl_check(combined_graph, shacl_file, ontology_file)
-    result["violations"] = shacl_violations
-
-    # result["violations"] = compare_with_problem(graph, problem) + shacl_violations
+    if consistency == "python":
+        # Given facts in Python, Rules 1-9 in SHACL (the setup of all earlier experiments)
+        shacl_violations, result["raw_report"] = shacl_check(graph, shacl_file, ontology_file)
+        result["violations"] = compare_with_problem(graph, problem) + shacl_violations
+    else:
+        # Given facts in SHACL: merge the expected graph built from the problem into the answer
+        combined_graph = Graph()
+        for triple in graph:
+            combined_graph.add(triple)
+        for triple in build_expected_graph(problem):
+            combined_graph.add(triple)
+        result["violations"], result["raw_report"] = shacl_check(
+            combined_graph, shacl_file, ontology_file, consistency="shacl")
     result["conforms"] = not result["violations"]
     return result
 
@@ -309,5 +374,6 @@ if __name__ == "__main__":
     answer_file = (Path(sys.argv[1]) if len(sys.argv) > 1
                    else cfg["output"]["dir"] / f"{cfg['llm']['model']}_raw.txt")
     problem = load_problem(inp)
-    res = check(answer_file.read_text(encoding="utf-8"), problem, inp["shacl_file"], inp["ontology_file"])
+    res = check(answer_file.read_text(encoding="utf-8"), problem, inp["shacl_file"], inp["ontology_file"],
+                inp.get("consistency", "python"))
     print_result(res, answer_file.name)

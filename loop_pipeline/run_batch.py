@@ -33,7 +33,6 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib
 import time
-import tomllib
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -45,7 +44,7 @@ for path in (BASE_DIR, BASE_DIR.parent):   # loop_pipeline/ (for loop_checker) a
 
 from openai import OpenAI  # noqa: E402
 
-from loop_pipeline.answer_generation import is_solvable, problem_from_text, run_loop  # noqa: E402
+from loop_pipeline.answer_generation import check_consistency_mode, is_solvable, problem_from_text, run_loop  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
 from loop_pipeline.verbalizer import MODES  # noqa: E402
@@ -85,6 +84,7 @@ def load_batch_config(path):
         raise ValueError(f"{path}: precheck must be true or false")
     if cfg["feedback"]["mode"] not in MODES:
         raise ValueError(f"{path}: feedback mode must be one of {MODES}")
+    check_consistency_mode(inp, path)
     models = cfg["llm"]["model"]
     if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
         raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')
@@ -194,6 +194,7 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                 "expected_solvable": instance["solvable"],
                 "precheck": run["precheck"],
                 "feedback_mode": cfg["feedback"]["mode"],
+                "consistency": cfg["input"]["consistency"],
                 "max_rounds": run["max_rounds"],
                 **(extra_info or {}),
             }
@@ -278,6 +279,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "precheck": run["precheck"],
         "temperature": cfg["llm"]["temperature"],
         "feedback_mode": cfg["feedback"]["mode"],
+        "consistency": cfg["input"]["consistency"],
         "errors": {},
     }
     experiment_file = experiment_dir / "experiment.json"

@@ -73,7 +73,15 @@ def load_config(path):
         raise ValueError(f"{path}: answer_file not found: {run['answer_file']}")
     if cfg["feedback"]["mode"] not in MODES:
         raise ValueError(f"{path}: feedback mode must be one of {MODES}")
+    check_consistency_mode(cfg["input"], path)
     return cfg
+
+
+def check_consistency_mode(inp, path):
+    """[input] consistency: "python" (default, as in all earlier experiments) or "shacl"."""
+    inp.setdefault("consistency", "python")
+    if inp["consistency"] not in ("python", "shacl"):
+        raise ValueError(f"{path}: consistency must be \"python\" or \"shacl\"")
 
 
 # ---------------------------------------------------------------- inputs
@@ -379,7 +387,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print(f"Response saved in {output_file}")
 
         inp = cfg["input"]
-        result = (check(output, problem, inp["shacl_file"], inp["ontology_file"])
+        result = (check(output, problem, inp["shacl_file"], inp["ontology_file"], inp.get("consistency", "python"))
                   if run["check"] and not self_review else None)
         if result:
             print()
@@ -450,7 +458,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if self_review:
         previous_keys = None
         for answer, record in deferred_rounds:
-            result = check(answer, problem, inp["shacl_file"], inp["ontology_file"])
+            result = check(answer, problem, inp["shacl_file"], inp["ontology_file"],
+                           inp.get("consistency", "python"))
             evaluated_outcome = outcome(result, expected_solvable)
             record.update(round_stats(result, previous_keys),
                           round_outcome=evaluated_outcome, violations=result["violations"],
