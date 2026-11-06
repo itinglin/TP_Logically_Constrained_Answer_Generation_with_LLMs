@@ -16,9 +16,18 @@ consistency (config key [input] consistency, default "python"):
 Turtle extraction: every fenced block is parsed and the one that covers most books/shelves of
 the problem is checked (ties: the later block), see extract_graph.
 
+UNSOLVABLE (Rule 8): an answer that starts with UNSOLVABLE counts as UNSOLVABLE unless it also
+contains a graph that conforms. Models without a reasoning phase sometimes commit to UNSOLVABLE in
+the first word, then find a solution while writing the reason and append it; such an answer is
+graded as that solution. A graph with violations does not override the UNSOLVABLE claim (an
+answer to an unsolvable problem may show a failed attempt).
+
 result = {
     "conforms":   True / False,
-    "unsolvable": True if the model's reply starts with "UNSOLVABLE" (Rule 8),
+    "unsolvable": True if the model's reply starts with "UNSOLVABLE" (Rule 8) and contains no
+                  conforming graph,
+    "unsolvable_claimed": True if the reply starts with "UNSOLVABLE" (also when a conforming
+                  graph overrides it),
     "violations": [{"source": "parse" | "compare" | "shacl", "rule": ..., "focus": ..., "message": ..., "values": [...]}],
     "raw_report": pySHACL report text ("" if SHACL did not run),
 }
@@ -95,8 +104,9 @@ def extract_turtle(text):
 def is_unsolvable_answer(text):
     """Leading UNSOLVABLE keyword, ignoring an optional Markdown fence and emphasis.
 
-    Synonyms and misspellings are not silently reclassified. This same predicate
-    controls stopping for every variant, including self-review before evaluation.
+    Synonyms and misspellings are not silently reclassified. This is the UNSOLVABLE claim only:
+    check() still grades a conforming graph in the same answer as a solution. Self-review modes
+    (no check inside the loop) stop on this predicate alone.
     """
     text = re.sub(r"\A\s*```[A-Za-z0-9_-]*\s*", "", text.strip())
     return re.match(r"\W*UNSOLVABLE\b", text, flags=re.IGNORECASE) is not None
@@ -333,12 +343,20 @@ def check(response_text, problem, shacl_file, ontology_file, consistency="python
         raise ValueError(f"Unknown consistency mode: {consistency!r} (use one of {CONSISTENCY_MODES})")
     if consistency == "shacl" and not has_consistency_shapes(shacl_file):
         raise ValueError(f"consistency = \"shacl\" needs the problem: shapes, but {shacl_file} has none")
-    result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": ""}
-
     if is_unsolvable_answer(response_text):
-        result["unsolvable"] = True
-        return result
+        # Rule 8 claim: graded as a solution only if the answer contains a conforming graph
+        graph_result = check_graph(response_text, problem, shacl_file, ontology_file, consistency)
+        if graph_result["conforms"]:
+            return {**graph_result, "unsolvable_claimed": True}
+        return {"conforms": False, "unsolvable": True, "unsolvable_claimed": True,
+                "violations": [], "raw_report": ""}
+    return {**check_graph(response_text, problem, shacl_file, ontology_file, consistency),
+            "unsolvable_claimed": False}
 
+
+def check_graph(response_text, problem, shacl_file, ontology_file, consistency="python"):
+    """Check the Turtle graph of an answer (extraction, given facts, SHACL), ignoring UNSOLVABLE."""
+    result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": ""}
     try:
         graph = extract_graph(response_text, problem)
     except Exception as exc:
@@ -370,7 +388,8 @@ def print_result(res, answer_name):
     if res["unsolvable"]:
         print("The model answered UNSOLVABLE.")
     elif res["conforms"]:
-        print("valid solution")
+        print("valid solution" + (" (the answer starts with UNSOLVABLE, but its graph conforms)"
+                                  if res.get("unsolvable_claimed") else ""))
     else:
         print(f"invalid solution ({len(res['violations'])} violation(s)):")
         for v in res["violations"]:

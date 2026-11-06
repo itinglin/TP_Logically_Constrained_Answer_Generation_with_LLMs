@@ -201,7 +201,7 @@ def build_system_prompt(rules, ontology):
 
 # ---------------------------------------------------------------- statistics
 
-CHECK_FIELDS = ("conforms", "syntax_valid", "unsolvable", "n_violations", "by_rule", "by_source",
+CHECK_FIELDS = ("conforms", "syntax_valid", "unsolvable", "unsolvable_claimed", "n_violations", "by_rule", "by_source",
                 "fixed", "persisting", "new", "fixed_violations", "new_violations")
 LLM_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens", "seconds", "llm_seconds", "finish_reason")
 FINAL_FIELDS = ("total_rounds", "unsolvable_identified", "unsolved")
@@ -232,6 +232,7 @@ def round_stats(result, previous_keys):
         conforms=result["conforms"],
         syntax_valid=int(not any(v["source"] == "parse" for v in result["violations"])),
         unsolvable=result["unsolvable"],
+        unsolvable_claimed=result.get("unsolvable_claimed"),
         n_violations=len(result["violations"]),
         by_rule=dict(Counter(v["rule"] for v in result["violations"])),
         by_source=dict(Counter(v["source"] for v in result["violations"])),
@@ -393,8 +394,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print()
             print_result(result, output_file.name)
 
-        # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent)
-        unsolvable = is_unsolvable_answer(output)
+        # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent).
+        # With a check, the checker decides: a leading UNSOLVABLE with a conforming graph is graded
+        # as that solution (stop_reason "conforms"). Self-review modes never check inside the
+        # loop, so there the keyword alone stops the run; the deferred evaluation grades the graph.
+        unsolvable = result["unsolvable"] if result is not None else is_unsolvable_answer(output)
         elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
         elapsed_seconds = round(elapsed, 2)
         used = elapsed if budget_basis == "problem" else llm_seconds

@@ -21,6 +21,7 @@ Run from the repository root:
     python loop_pipeline/run_batch.py                                    # configs/batch_loop.toml, MAKI
     python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --tag my_test --limit 2
     python loop_pipeline/run_batch.py --difficulty Easy --limit 1 --note "quick check"
+    python loop_pipeline/run_batch.py loop_pipeline/configs/example_batch_loop.toml --model qwen3.8-27b
 """
 
 import argparse
@@ -125,9 +126,16 @@ def prepare(instance, cfg):
     return problem_text, problem, rules
 
 
-def load_selection(config_path, limit=None, difficulty=None):
-    """Batch config with the command-line filters applied, and the instances it selects."""
+def load_selection(config_path, limit=None, difficulty=None, models=None):
+    """Batch config with the command-line filters applied, and the instances it selects.
+
+    models: list of model names that replaces [llm] model of the config (None = keep the config's).
+    """
     cfg = load_batch_config(config_path)
+    if models:
+        if not all(isinstance(m, str) and m.strip() for m in models):
+            raise ValueError(f"--model needs model names, got {models!r}")
+        cfg["llm"]["model"] = list(dict.fromkeys(m.strip() for m in models))   # keep order, drop duplicates
     if limit is not None:
         cfg["run"]["limit"] = limit
     if difficulty:
@@ -136,15 +144,16 @@ def load_selection(config_path, limit=None, difficulty=None):
 
 
 def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None,
-         on_model_done=None):
+         on_model_done=None, models=None):
     """Run all selected instances.
 
     extra_info      fields added to every log line (e.g. experiment_id)
     experiment_dir  write answers, problems and stats.jsonl into this folder instead of the [output] paths
     on_model_done   called as on_model_done(model, timing) after each model (also after an error), with
                     timing = {"started", "finished", "seconds", "batch_seconds", "llm_seconds"}
+    models          list of model names that replaces [llm] model of the config (None = keep it)
     """
-    cfg, instances = load_selection(config_path, limit, difficulty)
+    cfg, instances = load_selection(config_path, limit, difficulty, models)
     run, llm = cfg["run"], cfg["llm"]
     if experiment_dir:
         cfg["output"].update(dir=experiment_dir / "answers", problem_dir=experiment_dir / "problems",
@@ -247,9 +256,9 @@ def write_experiment(path, experiment):
     Path(path).write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None):
+def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None, models=None):
     """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md."""
-    cfg, instances = load_selection(config_path, limit, difficulty)
+    cfg, instances = load_selection(config_path, limit, difficulty, models)
     if not instances:   # checked before the folder is created, so no empty experiment is left behind
         print("No instances selected.")
         return None
@@ -271,6 +280,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "wall_seconds": None,     # explicit alias; keep seconds for older readers
         "config": Path(config_path).name,
         "models": model_list(cfg["llm"]),
+        "models_from": "--model" if models else "config",   # --model replaced [llm] model of the config
         "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
         "case_ids": sorted({i["case_id"] for i in instances}),
         "difficulties": run["difficulties"],
@@ -291,7 +301,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
 
     try:
         main(config_path, limit=limit, difficulty=difficulty, extra_info={"experiment_id": experiment_id},
-             experiment_dir=experiment_dir, on_model_done=model_done)
+             experiment_dir=experiment_dir, on_model_done=model_done, models=models)
     except Exception as e:   # keep what was logged so far; the summary is still written below
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
@@ -313,5 +323,8 @@ if __name__ == "__main__":
     parser.add_argument("--difficulty", choices=DIFFICULTIES, default=None, help="only this difficulty")
     parser.add_argument("--tag", default="batch", help="short name of the experiment, used in the folder name")
     parser.add_argument("--note", default="", help="free text stored in experiment.json (what you are testing)")
+    parser.add_argument("--model", nargs="+", default=None, metavar="NAME",
+                        help="run only these models instead of [llm] model of the config, e.g. --model qwen3.8-27b")
     args = parser.parse_args()
-    run_experiment(args.config, tag=args.tag, note=args.note, limit=args.limit, difficulty=args.difficulty)
+    run_experiment(args.config, tag=args.tag, note=args.note, limit=args.limit, difficulty=args.difficulty,
+                   models=args.model)
