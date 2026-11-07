@@ -42,7 +42,8 @@ class FakeLLM:
     qwen3.6-36b:        solvable: parseable Turtle that breaks rules (all books on one shelf) in round 1, correct
                         after detailed/raw feedback (logical correction), unchanged after minimal feedback;
                         unsolvable: always "UNSATISFIABLE: ..." (counted as invalid Turtle by the checker).
-    minicpm5-2b:        answers UNSOLVABLE in round 1 (Rule 8 ends the loop)."""
+    minicpm5-2b:        answers UNSOLVABLE in every round (Rule 8: confirmed in round 2 ends the loop).
+    UNSOLVABLE answers use the final-answer format: the reason, then a last line UNSOLVABLE."""
 
     def __init__(self, timeout_cases=(), reference_delay=0.0):
         self.by_text = {instance_to_problem_text(i): i for i in instances()}
@@ -55,7 +56,7 @@ class FakeLLM:
 
     def correct(self, instance, text):
         if not instance["solvable"]:
-            return "UNSOLVABLE: the books cannot be stored without breaking a rule."
+            return "The books cannot be stored without breaking a rule.\nUNSOLVABLE"
         problem = problem_from_text(text, RULES[instance["difficulty"]])
         return solution_to_turtle(problem, instance["solution"])
 
@@ -74,14 +75,14 @@ class FakeLLM:
             time.sleep(self.reference_delay)
             content = self.correct(instance, text)
         elif model == "minicpm5-2b":
-            content = "UNSOLVABLE: too hard."
+            content = "Too hard.\nUNSOLVABLE"
         elif model == "qwen3.8-flash-next" and messages[-1]["content"] == SELF_REVIEW:
             content = self.correct(instance, text) if len(messages) == 4 else "this is not turtle :("
         elif model == "qwen3.6-36b" and not instance["solvable"]:
             content = "UNSATISFIABLE: no shelf can hold the books."   # right idea, wrong keyword (seen in E4)
-        elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"] == MINIMAL):
+        elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL)):
             content = self.wrong(instance, text)
-        elif len(messages) == 2 or messages[-1]["content"] == MINIMAL:
+        elif len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL):
             content = "this is not turtle :("
         else:
             content = self.correct(instance, text)
@@ -298,10 +299,13 @@ def test_feedback_modes_reach_the_model(e4_run):
     by_name = {f.name.split("_e4_")[1]: f for f in e4_run["folders"]}
     detailed = [r for r in rows_of(by_name["b1_detailed"]) if r["model"] == "qwen3.8-flash-next" and r["final"]]
     minimal = [r for r in rows_of(by_name["b1_minimal"]) if r["model"] == "qwen3.8-flash-next" and r["final"]]
-    assert all(r["round"] == 2 and r["outcome"] in ("solved", "unsolvable_correct") for r in detailed)
+    # solvable: correct after feedback in round 2; unsolvable: UNSOLVABLE in round 2, confirmed in round 3
+    assert all((r["round"], r["outcome"]) in ((2, "solved"), (3, "unsolvable_correct")) for r in detailed)
     assert all(r["round"] == 10 and r["outcome"] == "failed" for r in minimal)
     minicpm = [r for r in rows_of(by_name["b1_detailed"]) if r["model"] == "minicpm5-2b"]
-    assert all(r["round"] == 1 and r["final"] for r in minicpm)
+    # UNSOLVABLE in round 1 asks for a confirmation; the second UNSOLVABLE ends the run
+    assert [(r["round"], r["confirmation_requested"], r["final"]) for r in minicpm] == \
+        [(1, True, False), (2, False, True)] * len(CASES)
 
 
 def test_a_block_cannot_be_repeated_in_a_group(e4_run):
@@ -332,7 +336,8 @@ def test_analysis_outputs_and_numbers(e4_run):
     assert flash_detailed["matched_reference"] and flash_detailed["wins"] == 2
     assert conditions[("qwen3.8-flash-next", "minimal")]["btsr_within_budget"] == 0
     minicpm = conditions[("minicpm5-2b", "detailed")]
-    assert minicpm["btsr_within_budget"] == pytest.approx(0.5) and minicpm["feedback_rounds"] == 0
+    # the confirmation round after each UNSOLVABLE counts as a feedback round: 2 blocks x 4 cases
+    assert minicpm["btsr_within_budget"] == pytest.approx(0.5) and minicpm["feedback_rounds"] == 2 * len(CASES)
     effects = {(e["model"], e["comparison"]): e for e in e4_analysis.mode_effect_rows(runs)}
     assert effects[("qwen3.8-flash-next", "detailed - minimal")]["btsr_budget_difference"] == pytest.approx(1)
     assert effects[("qwen3.8-flash-next", "detailed - minimal")]["round1_difference"] == pytest.approx(0)

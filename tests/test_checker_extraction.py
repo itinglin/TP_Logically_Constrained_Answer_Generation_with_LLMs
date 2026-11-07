@@ -170,34 +170,4 @@ def test_shacl_mode_needs_problem_shapes(tmp_path):
         check(answer, problem, rules_only, ONTOLOGY, consistency="shacl")
 
 
-# ---------------------------------------------------------------- UNSOLVABLE with a graph
-
-def test_unsolvable_with_conforming_graph_is_graded_as_the_solution():
-    """Regression (2026-11-07 smoke run, easy_001 round 2): UNSOLVABLE first, then a valid graph."""
-    problem, answer = problem_and_answer("Easy")
-    text = f"UNSOLVABLE\nThe capacity looks too small. Let's re-evaluate.\n```turtle\n{answer}```\n"
-    result = check(text, problem, SHACL, ONTOLOGY)
-    assert result["conforms"] and not result["unsolvable"] and result["unsolvable_claimed"]
-
-
-def test_unsolvable_with_invalid_graph_stays_unsolvable():
-    """A failed attempt shown as the reason must not turn an UNSOLVABLE answer into a wrong solution."""
-    problem, answer = problem_and_answer("Easy")
-    shelf = next(iter(problem["shelves"]))
-    attempt = answer.replace(f":capacity {problem['shelves'][shelf]['capacity']}", ":capacity 0", 1)
-    text = f"UNSOLVABLE\nEven this attempt breaks Rule 4:\n```turtle\n{attempt}```\n"
-    result = check(text, problem, SHACL, ONTOLOGY)
-    assert result["unsolvable"] and result["unsolvable_claimed"] and not result["conforms"]
-    assert result["violations"] == []
-
-
-def test_unsolvable_without_graph_stays_unsolvable():
-    problem, _ = problem_and_answer("Hard")
-    result = check("UNSOLVABLE\nB2 fits on no shelf.", problem, SHACL, ONTOLOGY)
-    assert result["unsolvable"] and result["unsolvable_claimed"] and not result["conforms"]
-
-
-def test_normal_answer_is_not_an_unsolvable_claim():
-    problem, answer = problem_and_answer("Medium")
-    result = check(answer, problem, SHACL, ONTOLOGY)
-    assert result["conforms"] and result["unsolvable_claimed"] is False
+# UNSOLVABLE and the final-answer format: tests/test_final_answer_format.py

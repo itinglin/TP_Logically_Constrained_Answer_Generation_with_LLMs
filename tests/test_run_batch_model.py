@@ -62,6 +62,7 @@ def test_experiment_records_the_model_override(tmp_path, monkeypatch):
     assert seen["models"] == ["ministral-3-14b"]
     assert experiment["models"] == ["ministral-3-14b"]
     assert experiment["models_from"] == "--model"
+    assert experiment["prompt_version"] == run_batch.PROMPT_VERSION
 
 
 def test_command_line_help_lists_model():

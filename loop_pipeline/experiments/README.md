@@ -53,7 +53,7 @@ checker: it decides when to stop and which answer is kept. `blind` removes both.
 |---|---|
 | Feedback | the same neutral instruction every round ("Please review your previous answer and correct any mistakes you identify."), independent of the answer |
 | Checker | not called inside the loop; every answer is checked after the run, for scoring only |
-| Stop | leading UNSOLVABLE (Rule 8, as in the other modes), max rounds, or the time budget; a valid answer does not stop the loop |
+| Stop | UNSOLVABLE (Rule 8, as in the other modes; since 2026-11-07 a last-line UNSOLVABLE that is confirmed by a second one, before: a leading UNSOLVABLE), max rounds, or the time budget; a valid answer does not stop the loop |
 | Scored answer | the answer in hand at the deadline: the last round that finished within the reference time |
 | Offline selections | *majority*: most frequent book placement (`ex:storedOn`) among those rounds, Turtle parser only; *oracle*: success if any of those rounds was valid (what a checker could have selected) |
 

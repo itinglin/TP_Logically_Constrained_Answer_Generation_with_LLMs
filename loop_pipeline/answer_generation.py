@@ -18,7 +18,7 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
-from loop_pipeline.verbalizer import DEFERRED_MODES, MODES, verbalize
+from loop_pipeline.verbalizer import CONFIRMATION, DEFERRED_MODES, MODES, verbalize
 from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
@@ -34,6 +34,11 @@ TOPIC_LINE = re.compile(r"-\s*(\w+)\s*(?::\s*parents?\s+(\w+(?:\s*,\s*\w+)*))?",
 BOOK_KEYS = ("topic", "size", "rare", "series")
 SHELF_KEYS = ("capacity", "size", "collection")
 
+# Version of OUTPUT_FORMAT + Rule 8 of the rules files, logged in stats.jsonl and experiment.json.
+# Increase it whenever one of them changes. The previous format ("return only Turtle", UNSOLVABLE
+# first) is the git tag turtle-only-format.
+PROMPT_VERSION = "final_answer_v1"
+
 OUTPUT_FORMAT = """Return a complete RDF graph in Turtle syntax.
 Use the namespace http://example.org/bookshelf# with the prefix ":", and only the classes and properties of the ontology.
 Include every book and every shelf of the problem with exactly the IDs and values given:
@@ -43,9 +48,18 @@ Include every book and every shelf of the problem with exactly the IDs and value
 - series: every series of the problem (if any) as a :Series.
 Do not add properties that the problem does not give.
 Assign every book to a shelf with :storedOn.
-Do not explain your answer; return only Turtle RDF.
-If there is no valid solution (Rule 8), start your reply with the word UNSOLVABLE instead and give the reason why. If your answer is UNSOLVABLE, put the word "UNSOLVABLE" first.
-Do not repeat the ontology; return only the books, shelves, topics and series.
+Do not repeat the ontology; the graph contains only the books, shelves, topics and series.
+
+Work step by step before you answer:
+1. Assign every book to a shelf.
+2. Check your assignment, shelf by shelf, against every rule.
+3. If a rule is broken, change the assignment and check again.
+4. Only if no assignment can satisfy all rules, the problem is unsolvable.
+
+End your reply with your final answer, in exactly one of two forms:
+- If there is a solution: the complete Turtle graph in one block that starts with a line ```turtle and ends with a line ```. Nothing may follow this block.
+- If there is no solution (Rule 8): explain why, then end with a last line that contains only the word UNSOLVABLE.
+Only the final answer is evaluated. Earlier drafts in your reply are ignored.
 """
 
 
@@ -201,8 +215,8 @@ def build_system_prompt(rules, ontology):
 
 # ---------------------------------------------------------------- statistics
 
-CHECK_FIELDS = ("conforms", "syntax_valid", "unsolvable", "unsolvable_claimed", "n_violations", "by_rule", "by_source",
-                "fixed", "persisting", "new", "fixed_violations", "new_violations")
+CHECK_FIELDS = ("conforms", "syntax_valid", "unsolvable", "format_followed", "graded_block", "n_violations",
+                "by_rule", "by_source", "fixed", "persisting", "new", "fixed_violations", "new_violations")
 LLM_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens", "seconds", "llm_seconds", "finish_reason")
 FINAL_FIELDS = ("total_rounds", "unsolvable_identified", "unsolved")
 
@@ -232,7 +246,8 @@ def round_stats(result, previous_keys):
         conforms=result["conforms"],
         syntax_valid=int(not any(v["source"] == "parse" for v in result["violations"])),
         unsolvable=result["unsolvable"],
-        unsolvable_claimed=result.get("unsolvable_claimed"),
+        format_followed=result.get("format_followed"),
+        graded_block=result.get("graded_block"),
         n_violations=len(result["violations"]),
         by_rule=dict(Counter(v["rule"] for v in result["violations"])),
         by_source=dict(Counter(v["source"] for v in result["violations"])),
@@ -310,10 +325,15 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     Every round logs elapsed_seconds (end-to-end time so far) and llm_seconds_total (LLM time so
     far), so the time at which a round finished can be compared with a budget afterwards.
 
+    UNSOLVABLE (Rule 8) must be confirmed: when the final answer of round r < max_rounds is
+    UNSOLVABLE, the loop sends verbalizer.CONFIRMATION instead of the feedback. Two consecutive
+    UNSOLVABLE answers end the run as UNSOLVABLE; so does an UNSOLVABLE in the last round
+    (max_rounds, also max_rounds = 1) or one that is final because the time budget is used up.
+
     feedback.mode = "self" or "blind": do not invoke the checker until all generations finish.
-    Only a leading UNSOLVABLE keyword, max_rounds or (blind only) the time budget can stop the
-    loop; every round receives the same neutral instruction, and the LAST answer is the run's
-    outcome. Intermediate generation records are retained separately if a later request fails.
+    Only a confirmed UNSOLVABLE (claims_unsolvable), max_rounds or (blind only) the time budget
+    can stop the loop; every round receives the same neutral instruction (or the neutral
+    confirmation after an UNSOLVABLE), and the LAST answer is the run's outcome. Intermediate generation records are retained separately if a later request fails.
     "self" (component ablation) refuses a time budget; "blind" (E4 no-checker control) accepts one.
     """
     problem_start = time.perf_counter()
@@ -324,13 +344,14 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     expected_solvable = run_info.get("expected_solvable")
 
     # imported here, not at the top: loop_checker imports from this file
-    from loop_pipeline.loop_checker import check, is_unsolvable_answer, print_result
+    from loop_pipeline.loop_checker import check, claims_unsolvable, print_result
 
     messages = [
         {"role": "system", "content": build_system_prompt(rules, ontology)},
         {"role": "user", "content": problem_text},
     ]
     previous_keys = None
+    previous_unsolvable = False   # the previous round's final answer was UNSOLVABLE (for the confirmation)
     result = None
     self_review = cfg["feedback"]["mode"] in DEFERRED_MODES
     deferred_rounds = []
@@ -394,16 +415,16 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print()
             print_result(result, output_file.name)
 
-        # Rule 8: an answer starting with UNSOLVABLE ends the run (no feedback is sent).
-        # With a check, the checker decides: a leading UNSOLVABLE with a conforming graph is graded
-        # as that solution (stop_reason "conforms"). Self-review modes never check inside the
-        # loop, so there the keyword alone stops the run; the deferred evaluation grades the graph.
-        unsolvable = result["unsolvable"] if result is not None else is_unsolvable_answer(output)
+        # Rule 8: the final answer is UNSOLVABLE. Self-review modes never check inside the loop, so
+        # there the same predicate as in check() decides. An UNSOLVABLE counts once it is confirmed
+        # (two consecutive rounds) or when no round is left to confirm it.
+        unsolvable = result["unsolvable"] if result is not None else claims_unsolvable(output)
+        confirmed = unsolvable and (previous_unsolvable or round_no == max_rounds)
         elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
         elapsed_seconds = round(elapsed, 2)
         used = elapsed if budget_basis == "problem" else llm_seconds
         over_budget = time_budget is not None and used >= time_budget
-        stopped_regularly = (unsolvable or round_no == max_rounds
+        stopped_regularly = (confirmed or round_no == max_rounds
                              or (not self_review and (result is None or result["conforms"])))
         final = stopped_regularly or over_budget
         run_outcome = outcome(result, expected_solvable) if final else None
@@ -427,7 +448,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "time_budget_s": time_budget,
             "time_budget_basis": budget_basis if time_budget is not None else None,
             "stopped_by_budget": bool(final and over_budget and not stopped_regularly),
-            "stop_reason": ("unsolvable" if unsolvable else
+            "prompt_version": PROMPT_VERSION,
+            "confirmation_requested": unsolvable and not final,   # this UNSOLVABLE gets the confirmation
+            "unsolvable_confirmed": unsolvable and previous_unsolvable,
+            "stop_reason": ("unsolvable_confirmed" if confirmed and previous_unsolvable else
+                            "unsolvable_last_round" if confirmed else
                             "conforms" if result and result["conforms"] else
                             "max_rounds" if round_no == max_rounds else
                             "time_budget" if over_budget else
@@ -445,12 +470,15 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         else:
             append_log(log_file, record)
         if unsolvable:
-            print(f"\nThe model answered UNSOLVABLE in round {round_no}:\n{output.strip()}")
+            status = ("confirmed" if previous_unsolvable else "last round" if confirmed else
+                      "time budget used up" if final else "asking for confirmation")
+            print(f"\nThe model answered UNSOLVABLE in round {round_no} ({status}):\n{output.strip()}")
         if final:
             break
 
         previous_keys = violation_keys(result) if result is not None else None
-        feedback = verbalize(result, cfg["feedback"]["mode"])
+        previous_unsolvable = unsolvable
+        feedback = CONFIRMATION if unsolvable else verbalize(result, cfg["feedback"]["mode"])
         print(f"\nFeedback for round {round_no + 1}:\n{feedback}")
         messages += [
             {"role": "assistant", "content": output},

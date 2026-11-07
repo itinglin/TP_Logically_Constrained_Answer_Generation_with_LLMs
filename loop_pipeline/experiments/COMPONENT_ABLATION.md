@@ -50,6 +50,8 @@ Every variant stops on a leading `UNSOLVABLE` keyword, case-insensitively, inclu
 Markdown emphasis or a fenced answer. False UNSOLVABLE predictions also stop immediately.
 Synonyms such as `UNSATISFIABLE` and misspellings are not silently rescored.
 
+> **Answer format changed on 2026-11-07** (git tag `turtle-only-format` = last old version). The runs documented here used the old rule: a leading `UNSOLVABLE` keyword stops the loop immediately. The current code grades the last line (`UNSOLVABLE`) or the last complete fenced graph, and an `UNSOLVABLE` before the last round must be confirmed by a second one. Rerun from the tag to reproduce these results.
+
 S1's only follow-up is: “Please review your previous answer and correct any mistakes you
 identify.” The checker is not called until generation ends. Earlier valid answers do
 not stop S1 and do not replace its final answer. Five generations means four revisions.

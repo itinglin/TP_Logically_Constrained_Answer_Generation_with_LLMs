@@ -12,6 +12,12 @@ Modes (the variable we compare in the evaluation), from least to most informativ
     detailed  one numbered line per violation, naming the book / shelf / values
 
 External-feedback modes use the same header and footer. Self-review uses neither.
+
+Two texts do not depend on the mode:
+    CONFIRMATION  sent instead of the feedback after an unconfirmed UNSOLVABLE answer (all modes,
+                  including self/blind: it is neutral and contains no check result)
+    FORMAT_HINT   first line of the feedback when the reply did not end with a final answer
+                  (no fenced block, no final UNSOLVABLE line); not in self/blind
 """
 
 MODES = ("minimal", "raw", "detailed", "self", "blind")
@@ -20,7 +26,15 @@ DEFERRED_MODES = ("self", "blind")   # modes that never call the checker inside 
 SELF_REVIEW = "Please review your previous answer and correct any mistakes you identify."
 
 HEADER = "Your solution is not valid yet."
-FOOTER = "Fix all problems and return the complete corrected Turtle graph."
+FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, before you answer. End your reply with "
+          "the complete corrected graph in a ```turtle block, or with a last line containing only UNSOLVABLE "
+          "if no assignment can satisfy all rules.")
+FORMAT_HINT = ("Your reply did not end with a final answer. The last part of your reply must be the complete "
+               "graph in a block that starts with ```turtle and ends with ```, or a last line containing only "
+               "UNSOLVABLE.")
+CONFIRMATION = ("Are you sure? Check again for a valid answer. If there is one, end your reply with the complete "
+                "graph in a ```turtle block. If there is none, end your reply with a last line containing only "
+                "UNSOLVABLE.")
 
 
 def describe(v):
@@ -44,20 +58,21 @@ def verbalize(result, mode="detailed", max_items=20):
         return SELF_REVIEW
     if result["conforms"]:
         return "Your solution satisfies all rules."
+    hint = f"{FORMAT_HINT}\n" if result.get("format_followed") is False else ""
 
     if mode == "minimal":
-        return f"{HEADER}\n{FOOTER}"
+        return f"{hint}{HEADER}\n{FOOTER}"
 
     if mode == "raw":
         lines = [v["message"] for v in result["violations"] if v["source"] != "shacl"]
         body = "\n".join(lines + [result["raw_report"].strip()]).strip()
-        return f"{HEADER}\n{body}\n{FOOTER}"
+        return f"{hint}{HEADER}\n{body}\n{FOOTER}"
 
     if mode == "detailed":
         sentences = list(dict.fromkeys(describe(v) for v in result["violations"]))  # unique, keep order
         lines = [f"{i}. {s}" for i, s in enumerate(sentences[:max_items], 1)]
         if len(sentences) > max_items:
             lines.append(f"... and {len(sentences) - max_items} more problems of the same kind.")
-        return "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, FOOTER])
+        return hint + "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, FOOTER])
 
     raise ValueError(f"Unknown mode: {mode!r} (use one of {MODES})")

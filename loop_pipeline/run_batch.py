@@ -45,7 +45,8 @@ for path in (BASE_DIR, BASE_DIR.parent):   # loop_pipeline/ (for loop_checker) a
 
 from openai import OpenAI  # noqa: E402
 
-from loop_pipeline.answer_generation import check_consistency_mode, is_solvable, problem_from_text, run_loop  # noqa: E402
+from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, is_solvable,  # noqa: E402
+                                             problem_from_text, run_loop)
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
 from loop_pipeline.verbalizer import MODES  # noqa: E402
@@ -290,6 +291,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "temperature": cfg["llm"]["temperature"],
         "feedback_mode": cfg["feedback"]["mode"],
         "consistency": cfg["input"]["consistency"],
+        "prompt_version": PROMPT_VERSION,   # output format + Rule 8, see answer_generation.PROMPT_VERSION
         "errors": {},
     }
     experiment_file = experiment_dir / "experiment.json"

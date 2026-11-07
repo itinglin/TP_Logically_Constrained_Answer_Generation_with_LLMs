@@ -113,7 +113,7 @@ def provenance(settings):
         "dataset_sha256": settings["manifest"]["csv_sha256"],
         "cases": settings["manifest"]["cases"],
         "variants": {v: {"feedback_mode": m, "max_rounds": k} for v, (m, k) in VARIANTS.items()},
-        "evaluation": {"answer": "last", "unsolvable": "leading UNSOLVABLE keyword, case-insensitive; optional Markdown fence/emphasis",
+        "evaluation": {"answer": "last", "unsolvable": "last non-empty line is exactly UNSOLVABLE (case-insensitive; Markdown emphasis, trailing period and fence-only lines ignored); confirmed by a second consecutive UNSOLVABLE or in the last round",
                        "error_policy": "failures stay in denominators; incomplete reports require opt-in",
                        "udr_r": settings["manifest"]["udr_r_status"]},
         "packages": {p: version(p) for p in ("openai", "rdflib", "pyshacl", "owlrl")},
