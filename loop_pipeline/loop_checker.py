@@ -39,6 +39,7 @@ Command line (checks the given file, or the latest saved answer of the config's 
 
 import re
 import sys
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -366,8 +367,21 @@ def shacl_check(graph, shacl_file, ontology_file, consistency="python"):
     return found, report_text
 
 
+CHECK_LOCK = threading.Lock()
+
+
 def check(response_text, problem, shacl_file, ontology_file, consistency="python"):
-    """Full check of one LLM answer for one problem (see module docstring for the result)."""
+    """Full check of one LLM answer for one problem (see module docstring for the result).
+
+    Thread-safe: run_batch --parallel checks answers of several models at the same time, and the
+    shapes and ontology graphs are cached and shared (load_graph). Checks run one at a time; at
+    about 0.3 s per answer this costs nothing compared with the LLM calls.
+    """
+    with CHECK_LOCK:
+        return _check(response_text, problem, shacl_file, ontology_file, consistency)
+
+
+def _check(response_text, problem, shacl_file, ontology_file, consistency):
     if consistency not in CONSISTENCY_MODES:
         raise ValueError(f"Unknown consistency mode: {consistency!r} (use one of {CONSISTENCY_MODES})")
     if consistency == "shacl" and not has_consistency_shapes(shacl_file):

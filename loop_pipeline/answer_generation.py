@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 try:
     import tomllib
@@ -297,11 +298,16 @@ def final_stats(run_outcome, expected_solvable, round_no, final):
     return stats
 
 
+LOG_LOCK = threading.Lock()   # run_batch --parallel: several models append to the same stats.jsonl
+
+
 def append_log(log_file, record):
     """Append one round as one JSON line; the file is created on first use."""
-    log_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_file, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with LOG_LOCK:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(line)
 
 
 # ---------------------------------------------------------------- runtime
