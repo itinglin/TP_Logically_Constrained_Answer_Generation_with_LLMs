@@ -1,0 +1,314 @@
+### Step 1: Analyze Validation Errors
+
+1.  **Topic Compatibility Error (S6)**:
+    -   **Error**: Shelf S6 holds B2 (Optics) and B5/B6 (Mechanics). The validator claims they don't share a top-level topic.
+    -   **Reasoning**: My previous analysis assumed `Optics` and `Mechanics` share `Physics` as a top-level topic. Rule 9 states:
+        -   `Mechanics`: parent `Physics`
+        -   `Optics`: parent `Physics`
+        -   `Physics` is a root topic.
+        -   Therefore, `Optics` -> `Physics` and `Mechanics` -> `Physics`. They share `Physics`.
+    -   **Why the error?** The SHACL query checks for `?topic1 :ParentTopic* ?commonTopic`.
+        -   If `Optics` -> `Physics` and `Mechanics` -> `Physics`, then `Physics` is the common topic.
+        -   However, the validator also reported missing `:ParentTopic` links for `Optics`, `Genetics`, and `MolecularBiology`.
+        -   **Crucial Finding**: The validator says "Topic Optics has the parent topic(s) Physics ... but your answer leaves them out."
+        -   **My Mistake**: I defined `:Optics` but **did not** add the `:ParentTopic :Physics` triple to the graph. I only added it for `Mechanics`, `InorganicChemistry`, and `OrganicChemistry`.
+        -   **Correction**: I must add `:Optics :ParentTopic :Physics .` to the graph.
+        -   **Re-evaluating Compatibility**: Once `:Optics :ParentTopic :Physics` is added, `Optics` and `Mechanics` both link to `Physics`. The SHACL check `?topic1 :ParentTopic* ?commonTopic` will find `Physics` as the common ancestor. The assignment of B2, B5, B6 to S6 should be valid *once the missing triple is added*.
+
+2.  **Missing Topic Hierarchy Errors**:
+    -   **Error**: Missing `Genetics :ParentTopic :Biology`.
+    -   **Error**: Missing `MolecularBiology :ParentTopic :Biology`.
+    -   **Error**: Missing `Optics :ParentTopic :Physics`.
+    -   **Reasoning**: Rule 9 lists all these topics. The instructions say: "include every topic of Rule 9 with its :ParentTopic links". Even though no books have these specific topics, the ontology definition requires them to be present in the graph for the SHACL checks to pass (specifically the `problem:TopicHierarchyShape` which seems to expect all Rule 9 topics to be defined).
+    -   **Correction**: Add `:Biology`, `:Genetics`, `:MolecularBiology`, and the missing `:ParentTopic` links for `Optics`, `Genetics`, and `MolecularBiology`.
+
+### Step 2: Re-Verify the Assignment with Corrected Ontology
+
+**Books**:
+-   **Chemistry Group** (Top-level: Chemistry):
+    -   B1 (Chemistry)
+    -   B3 (InorganicChemistry -> Chemistry)
+    -   B4 (OrganicChemistry -> Chemistry)
+    -   B7 (InorganicChemistry -> Chemistry)
+    -   B8 (InorganicChemistry -> Chemistry)
+    -   B9 (Chemistry) - **Large**
+-   **Physics Group** (Top-level: Physics):
+    -   B2 (Optics -> Physics) - **Rare**
+    -   B5 (Mechanics -> Physics)
+    -   B6 (Mechanics -> Physics)
+    -   B10 (Physics)
+    -   B11 (Optics -> Physics)
+
+**Shelves**:
+-   S1: Cap 2, Normal, Special
+-   S2: Cap 1, Oversized, Special
+-   S3: Cap 1, Oversized, General
+-   S4: Cap 1, Normal (default), Special
+-   S5: Cap 3, Normal (default), Special
+-   S6: Cap 3, Normal (default), Special
+
+**Assignment Logic**:
+1.  **B9 (Large)**: Must be on Oversized (S2 or S3).
+    -   If S2 (Special): S2 is Chemistry.
+    -   If S3 (General): S3 is Chemistry.
+2.  **B2 (Rare)**: Must be on Special.
+3.  **Topic Separation**: Chemistry vs Physics.
+
+**Revised Assignment Plan**:
+-   **S3** (Oversized, General, Cap 1): **B9** (Chemistry).
+    -   Why S3? If we use S2 for B9, S2 (Special) is taken by Chemistry.
+    -   If we use S3, S2 (Special) is free for Physics.
+-   **Chemistry Books (Remaining 5)**: B1, B3, B4, B7, B8.
+    -   Need 5 slots on Special shelves (since S3 is General and full).
+    -   Available Special Shelves: S1 (2), S2 (1), S4 (1), S5 (3), S6 (3).
+    -   We need to fit 5 Chemistry books.
+    -   Let's use **S5** (3) and **S1** (2). Total 5.
+    -   S5: B1, B3, B4.
+    -   S1: B7, B8.
+-   **Physics Books (5)**: B2, B5, B6, B10, B11.
+    -   B2 is Rare -> Must be Special.
+    -   Available Special Shelves: S2 (1), S4 (1), S6 (3). (S1 and S5 are taken by Chemistry).
+    -   Total Capacity: 1 + 1 + 3 = 5.
+    -   Perfect fit.
+    -   S6 (3): B2, B5, B6.
+        -   Topics: Optics, Mechanics, Mechanics.
+        -   With `:Optics :ParentTopic :Physics` added, all share top-level `Physics`. Valid.
+    -   S2 (1): B10.
+    -   S4 (1): B11.
+
+**Check Constraints**:
+-   **Rule 3 (Topics)**:
+    -   S3: B9 (Chemistry). OK.
+    -   S5: B1, B3, B4 (Chemistry group). OK.
+    -   S1: B7, B8 (Chemistry group). OK.
+    -   S6: B2, B5, B6 (Physics group). OK (with fixed ontology).
+    -   S2: B10 (Physics). OK.
+    -   S4: B11 (Physics). OK.
+-   **Rule 4 (Capacity)**: All within limits.
+-   **Rule 5 (Large)**: B9 on S3 (Oversized). OK.
+-   **Rule 6 (Rare)**: B2 on S6 (Special). OK.
+-   **Rule 7 (Series)**: None.
+-   **Rule 9 (Hierarchy)**: All topics and parents included.
+
+### Step 3: Construct Final Graph
+
+-   Include all topics from Rule 9: Biology, MolecularBiology, Genetics, Chemistry, OrganicChemistry, InorganicChemistry, Physics, Mechanics, Optics.
+-   Include all `:ParentTopic` links.
+-   Assign books as planned.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics and Hierarchy (Rule 9)
+:Biology a :Topic .
+:Chemistry a :Topic .
+:Physics a :Topic .
+
+:MolecularBiology a :Topic ;
+    :ParentTopic :Biology .
+
+:Genetics a :Topic ;
+    :ParentTopic :Biology .
+
+:OrganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+
+:InorganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+
+:Mechanics a :Topic ;
+    :ParentTopic :Physics .
+
+:Optics a :Topic ;
+    :ParentTopic :Physics .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S2 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity 1 ;
+    :collection :Special .
+
+:S5 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+# Books
+:B1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :S5 .
+
+:B2 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:B3 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S5 .
+
+:B4 a :Book ;
+    :bookTopic :OrganicChemistry ;
+    :storedOn :S5 .
+
+:B5 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :storedOn :S6 .
+
+:B6 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :storedOn :S6 .
+
+:B7 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S1 .
+
+:B8 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S1 .
+
+:B9 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :storedOn :S3 .
+
+:B10 a :Book ;
+    :bookTopic :Physics ;
+    :bookSize :Normal ;
+    :storedOn :S2 .
+
+:B11 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Biology a :Topic .
+:Chemistry a :Topic .
+:Physics a :Topic .
+
+:MolecularBiology a :Topic ;
+    :ParentTopic :Biology .
+
+:Genetics a :Topic ;
+    :ParentTopic :Biology .
+
+:OrganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+
+:InorganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+
+:Mechanics a :Topic ;
+    :ParentTopic :Physics .
+
+:Optics a :Topic ;
+    :ParentTopic :Physics .
+
+:S1 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S2 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity 1 ;
+    :collection :Special .
+
+:S5 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:B1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :S5 .
+
+:B2 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:B3 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S5 .
+
+:B4 a :Book ;
+    :bookTopic :OrganicChemistry ;
+    :storedOn :S5 .
+
+:B5 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :storedOn :S6 .
+
+:B6 a :Book ;
+    :bookTopic :Mechanics ;
+    :bookSize :Normal ;
+    :storedOn :S6 .
+
+:B7 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S1 .
+
+:B8 a :Book ;
+    :bookTopic :InorganicChemistry ;
+    :storedOn :S1 .
+
+:B9 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :storedOn :S3 .
+
+:B10 a :Book ;
+    :bookTopic :Physics ;
+    :bookSize :Normal ;
+    :storedOn :S2 .
+
+:B11 a :Book ;
+    :bookTopic :Optics ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+```

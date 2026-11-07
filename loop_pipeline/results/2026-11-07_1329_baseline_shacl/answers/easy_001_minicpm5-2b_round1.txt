@@ -1,0 +1,208 @@
+
+
+We need to assign each book to exactly one shelf, with the constraints:
+- Each shelf can hold at most its capacity.
+- All books on a shelf must have the same topic.
+
+Books:
+- B1: Chemistry
+- B2: Chemistry
+- B3: Biology
+- B4: Physics
+- B5: Chemistry
+- B6: Chemistry
+
+Shelves:
+- S1: capacity 1
+- S2: capacity 1
+- S3: capacity 3
+- S4: capacity 1
+
+We have 4 Chemistry books, 1 Biology, 1 Physics. S3 can hold up to 3 books, so we can put 3 Chemistry books on S3. The remaining Chemistry book must go on a shelf of capacity 1. Biology and Physics each need a shelf of capacity 1.
+
+Possible assignment:
+- S3: B1, B2, B5 (3 Chemistry books)
+- S1: B6 (Chemistry)
+- S2: B3 (Biology)
+- S4: B4 (Physics)
+
+Check rules:
+- Rule 1: Each book has one topic. ✓
+- Rule 2: Each book stored once. ✓
+- Rule 3: Each shelf has one topic. ✓
+- Rule 4: Book counts ≤ capacity. ✓
+
+Now we create the RDF graph.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book that must be stored on exactly one shelf." ;
+    # Rule 1: every book has exactly one topic
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :bookTopic ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Topic
+    ] ;
+    # Rule 2: every book is stored on exactly one shelf
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :storedOn ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Shelf
+    ] .
+
+:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf without a topic. All books on it must have the same top-level topic (Rule 3). It may have a size and a collection." ;
+    # every shelf has exactly one capacity
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :capacity ;
+        owl:cardinality "1"^^xsd:nonNegativeInteger
+    ] .
+
+:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "The subject of a book. Topics can form a hierarchy via :ParentTopic." .
+
+:Normal a :BookSize, :ShelfSize ;
+    rdfs:comment "Default size of books and shelves when no size is given (Rule 5)." .
+
+:Large a :BookSize ;
+    rdfs:comment "A large book; must be stored on an :Oversized shelf (Rule 5)." .
+
+:Oversized a :ShelfSize ;
+    rdfs:comment "A shelf that can hold :Large books (Rule 5)." .
+
+:General a :Collection ;
+    rdfs:comment "Default collection of a shelf when none is given (Rule 6)." .
+
+:Special a :Collection ;
+    rdfs:comment "Collection for rare books (Rule 6)." .
+
+:BookSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book size" ;
+    rdfs:domain :Book ;
+    rdfs:range :BookSize .
+
+:ShelfSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "shelf size" ;
+    rdfs:domain :Shelf ;
+    rdfs:range :ShelfSize .
+
+:Collection a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "collection" ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+:Book a :BookSize, :ShelfSize ;
+    rdfs:comment "Default size of books and shelves when no size is given (Rule 5)." .
+
+:Large a :BookSize ;
+    rdfs:comment "A large book; must be stored on an :Oversized shelf (Rule 5)." .
+
+:Oversized a :ShelfSize ;
+    rdfs:comment "A shelf that can hold :Large books (Rule 5)." .
+
+:General a :Collection ;
+    rdfs:comment "Default collection of a shelf when none is given (Rule 6)." .
+
+:Special a :Collection ;
+    rdfs:comment "Collection for rare books (Rule 6)." .
+
+:bookTopic a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book topic" ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic .
+
+:storedOn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "stored on" ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf .
+
+:ParentTopic a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Links a topic to its parent topic (Rule 9, Hard only). Transitive, so it also reaches every ancestor topic; topics with a common ancestor have the same top-level topic (Rule 3)." ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic .
+
+:bookSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book size" ;
+    rdfs:comment "Optional. If missing, the book counts as :Normal." ;
+    rdfs:domain :Book ;
+    rdfs:range :BookSize .
+
+:series a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "series" ;
+    rdfs:comment "Optional. A book belongs to at most one series (functional property, so this is not repeated in the rules text)." ;
+    rdfs:domain :Book ;
+    rdfs:range :Series .
+
+:shelfSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Oversized." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :ShelfSize .
+
+:collection a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "collection" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Special." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+:capacity a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Maximum number of books on the shelf; a non-negative integer (Rule 4)." ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:integer .
+
+:isRare a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Optional. If true, the book must be stored on a :Special shelf (Rule 6)." ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean .
+
+# Topics
+:Chemistry a :Topic .
+:Biology a :Topic .
+:Physics a :Topic .
+
+# Books and their topics
+:B1 a :Book ;
+    :bookTopic :Chemistry .
+:B2 a :Book ;
+    :bookTopic :Chemistry .
+:B3 a :Book ;
+    :bookTopic :Biology .
+:B4 a :Book ;
+    :bookTopic :Physics .
+:B5 a :Book ;
+    :bookTopic :Chemistry .
+:B6 a :Book ;
+    :bookTopic :Chemistry .
+
+# Shelves and capacities
+:S1 a :Shelf ;
+    :capacity 1 .
+:S2 a :Shelf ;
+    :capacity 1 .
+:S3 a :Shelf ;
+    :capacity 3 .
+:S4 a :Shelf ;
+    :capacity 1 .
+
+# Assignments
+:B1 :storedOn S3 .
+:B2 :storedOn S3 .
+:B5 :storedOn S3 .
+:B6 :storedOn S1 .
+:B3 :storedOn S2 .
+:B4 :storedOn S4 .
+```
