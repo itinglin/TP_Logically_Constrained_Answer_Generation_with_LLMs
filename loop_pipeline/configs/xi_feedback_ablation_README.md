@@ -1,8 +1,9 @@
 # Xi feedback ablation
 
-Prepared on Max's `Answer_Improvements` code at `cc3e756`. The shared Hard-5 files
-are copied byte-for-byte from the published `experiment/shared-hard-5` commit
-`ce294b8`; the dataset itself is unchanged.
+Prepared on Max's `Answer_Improvements` code at `cc3e756`. The shared Hard-5 problem
+data comes from commit `ce294b8` and is now included directly on
+`Answer_Improvements`. Both teammates should use that shared branch and the same
+commit; the frozen CSV and problem IDs are unchanged.
 
 | Setting | Value |
 |---|---|

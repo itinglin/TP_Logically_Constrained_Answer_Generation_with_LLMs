@@ -56,7 +56,8 @@ problems. The shared setup uses `run_batch.py` to avoid that override.
 
 ## Commands for the team
 
-Both computers should use the same `experiment/shared-hard-5` commit. From an
+Both computers should use the same `Answer_Improvements` commit. The shared set
+and configuration live directly on that branch. From an
 existing repository clone, fetch the branch and switch to it; keep local work
 saved before switching. Install the repository requirements with Python 3.11+.
 
