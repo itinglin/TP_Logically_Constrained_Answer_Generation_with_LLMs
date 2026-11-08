@@ -41,7 +41,7 @@ class FakeLLM:
                         Turtle again from round 3 on (a correct answer that is later overwritten).
     qwen3.6-36b:        solvable: parseable Turtle that breaks rules (all books on one shelf) in round 1, correct
                         after detailed/raw feedback (logical correction), unchanged after minimal feedback;
-                        unsolvable: always "UNSATISFIABLE: ..." (counted as invalid Turtle by the checker).
+                        unsolvable: the reason, then a last line UNSATISFIABLE (invalid Turtle for the checker).
     minicpm5-2b:        answers UNSOLVABLE in every round (Rule 8: confirmed in round 2 ends the loop).
     UNSOLVABLE answers use the final-answer format: the reason, then a last line UNSOLVABLE."""
 
@@ -79,7 +79,7 @@ class FakeLLM:
         elif model == "qwen3.8-flash-next" and messages[-1]["content"] == SELF_REVIEW:
             content = self.correct(instance, text) if len(messages) == 4 else "this is not turtle :("
         elif model == "qwen3.6-36b" and not instance["solvable"]:
-            content = "UNSATISFIABLE: no shelf can hold the books."   # right idea, wrong keyword (seen in E4)
+            content = "No shelf can hold the books.\n\nUNSATISFIABLE"   # right idea, wrong keyword (seen in E4)
         elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL)):
             content = self.wrong(instance, text)
         elif len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL):
@@ -203,6 +203,20 @@ def test_deadline_rounds_keep_the_answer_in_hand_at_the_budget():
     assert kept[-1]["final"] and kept[-1]["outcome"] == "failed" and kept[-1]["stopped_by_budget"]
     late = e4_analysis.deadline_rounds([dict(rounds[2], round=1, elapsed_seconds=11.0)])
     assert len(late) == 1 and late[0]["elapsed_seconds"] == 11.0          # fails the strict budget check later
+
+
+def test_empty_truncated_reply_counts_as_no_answer_not_as_violations(tmp_path):
+    (tmp_path / "empty.txt").write_text("", encoding="utf-8")
+    (tmp_path / "cut.txt").write_text("@prefix ex: <http://example.org/> .\nex:B1 ex:storedOn", encoding="utf-8")
+    base = {"expected_solvable": True, "conforms": False, "unsolvable": False, "syntax_valid": 1,
+            "n_violations": 8, "by_rule": {"Book Consistency": 1}}
+    rounds = [dict(base, round=1, finish_reason="length", answer_file="empty.txt"),    # empty: marked
+              dict(base, round=2, finish_reason="length", answer_file="cut.txt"),      # text kept: graded as is
+              dict(base, round=3, finish_reason="stop", answer_file="empty.txt")]      # not truncated
+    out, marked = e4_analysis.mark_truncated(rounds, tmp_path)
+    assert marked == 1
+    assert out[0]["syntax_valid"] == 0 and out[0]["by_rule"] == {} and out[0]["truncated_empty"]
+    assert out[1] == rounds[1] and out[2] == rounds[2]
 
 
 # ---------------------------------------------------------------- design
@@ -397,6 +411,16 @@ def test_rescoring_accepts_unsolvable_variants(e4_run):
     for name in ("e4_conditions_rescored.csv", "e4_corrections_rescored.csv", "e4_rescored_rounds.csv"):
         assert (out_dir / name).is_file(), name
     assert "### 2.1 Scoring check" in (out_dir / "report.md").read_text(encoding="utf-8")
+
+
+def test_rescoring_final_answer_format_reads_last_line():
+    variant = e4_analysis.unsolvable_variant
+    assert variant("No shelf fits B7.\n\nUNSOLEVABLE\n", final_answer=True) == "UNSOLEVABLE"
+    assert variant("Reasoning...\n**UNSATISFIABLE.**", final_answer=True) == "UNSATISFIABLE"
+    assert variant("Reasoning...\n```text\nUNSOVLABLE\n```", final_answer=True) == "UNSOVLABLE"
+    assert variant("UNSATISFIABLE at first sight\n```turtle\n:B1 :storedOn :S1 .\n```", final_answer=True) is None
+    assert variant("Reasoning...\nThe problem is UNSATISFIABLE", final_answer=True) is None
+    assert variant("UNSATISFIABLE: B7 has no shelf", final_answer=True) is None   # first word: previous format only
 
 
 def test_add_a_challenger_reusing_the_reference(e4_run, tmp_path):

@@ -187,8 +187,9 @@ def check_group(results_dir, group_id, blocks, cases, settings, allow_repeat_blo
     first = existing[0][1]
     if sorted(first["case_ids"]) != sorted(cases):
         raise SystemExit(f"Group {group_id} uses other cases: {first['case_ids']}")
-    for key in ("max_rounds", "time_budget_basis", "reference_model"):
-        old = first["e4"].get(key, first.get(key))
+    for key in ("max_rounds", "time_budget_basis", "reference_model", "consistency"):
+        # groups from before the consistency setting was recorded were all checked with "python"
+        old = first["e4"].get(key, first.get(key, "python" if key == "consistency" else None))
         if old != settings[key]:
             raise SystemExit(f"Group {group_id} was run with {key} = {old!r}, not {settings[key]!r}")
     done = sorted({e["e4"]["block"] for _, e in existing})
@@ -242,6 +243,7 @@ def create_block_folders(results_dir, block, started, group_id, cases, settings,
                 "checker_in_loop": condition not in ("blind",),   # blind: answers are checked after the run
                 "max_rounds": settings["max_rounds"],
                 "time_budget_basis": settings["time_budget_basis"],
+                "consistency": settings["consistency"],   # checker mode of every check in this group
                 "reference_timeout_s": settings["reference_timeout_s"],
                 "case_seed": settings["case_seed"],
                 "cases_per_cell": settings["cases_per_cell"],
@@ -327,6 +329,7 @@ def run_info_for(instance, cfg, settings, folder, model, mode, run_id, role, blo
         "expected_solvable": instance["solvable"],
         "precheck": False,
         "feedback_mode": mode,
+        "consistency": cfg["input"]["consistency"],
         "max_rounds": cfg["run"]["max_rounds"],
         "experiment_id": experiment["experiment_id"],
         "e4_group": experiment["e4"]["group_id"],
@@ -585,7 +588,8 @@ def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, e
           f"1 round, request timeout {settings['reference_timeout_s']} s")
     print("Challengers: " + ", ".join(f"{m} ({categories.get(m)})" for m in settings["challenger_models"]))
     print(f"Feedback modes: {', '.join(settings['feedback_modes'])}   max rounds: {settings['max_rounds']}   "
-          f"budget basis: {settings['time_budget_basis']} time of the reference")
+          f"budget basis: {settings['time_budget_basis']} time of the reference   "
+          f"consistency: {settings['consistency']}")
     print(f"Excluded (baseline) cases: {', '.join(settings['excluded_case_ids'])}")
     print(f"\nHeld-out cases (seed {settings['case_seed']}):")
     for case_id in cases:
@@ -607,7 +611,8 @@ def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, e
         print(f"  => about {block_minutes:.0f} min per block, "
               f"{block_minutes * len(blocks) / 60:.1f} h for {len(blocks)} block(s) "
               f"(a day with a 2x slower server roughly doubles this)")
-    extra = (" --reuse-reference" if reuse_reference else "") + (
+    extra = ("" if Path(settings["config"]).resolve() == Path(DEFAULT_CONFIG).resolve()
+             else f" --config {settings['config']}") + (" --reuse-reference" if reuse_reference else "") + (
         "" if settings["feedback_modes"] == list(FEEDBACK_MODES) else " --modes " + " ".join(settings["feedback_modes"]))
     print("\nCommand:")
     print(f"  python loop_pipeline/experiments/e4_time_budget.py --blocks {' '.join(map(str, blocks))} "
@@ -686,6 +691,7 @@ def main(argv=None, client_factory=None, now=None):
         "feedback_modes": list(dict.fromkeys(args.modes)),
         "max_rounds": args.max_rounds,
         "time_budget_basis": args.budget_basis,
+        "consistency": base_cfg["input"]["consistency"],
         "reference_timeout_s": args.reference_timeout,
         "case_seed": args.case_seed,
         "cases_per_cell": args.cases_per_cell,
@@ -704,6 +710,10 @@ def main(argv=None, client_factory=None, now=None):
             raise SystemExit(f"Group {group_id} not found in {results_dir}")
         if sorted(existing[0][1]["case_ids"]) != sorted(cases):
             raise SystemExit(f"Group {group_id} uses other cases: {existing[0][1]['case_ids']}")
+        old_consistency = existing[0][1]["e4"].get("consistency", "python")
+        if old_consistency != settings["consistency"]:
+            raise SystemExit(f"Group {group_id} was run with consistency = {old_consistency!r}, "
+                             f"not {settings['consistency']!r}")
         for folder, experiment in existing:
             e4 = experiment["e4"]
             if (e4["role"] != "challenger" or e4["block"] not in blocks or args.allow_repeat_block

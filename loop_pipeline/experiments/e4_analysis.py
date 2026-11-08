@@ -1,3 +1,5 @@
+
+
 #!/usr/bin/env python3
 """Analysis of experiment E4 (time-matched feedback loop, see README.md in this folder).
 
@@ -167,6 +169,29 @@ def rescore_rounds(rounds, answers_dir):
     return rounds, None
 
 
+def mark_truncated(rounds, answers_dir):
+    """Mark rounds whose reply hit the output-token limit and came back empty as "no answer".
+
+    The checker parses an empty reply as an empty (valid) Turtle graph and reports every book, shelf and
+    :ParentTopic link as missing, so such a round looks like a parseable answer with rule violations
+    (a logical-correction opportunity). It is a truncation: the row becomes syntax-invalid without
+    violations. The outcome does not change (the round was a failure either way).
+
+    Returns (rounds, number of marked rounds).
+    """
+    marked, out = 0, []
+    for row in rounds:
+        if row.get("finish_reason") == "length" and not row.get("conforms") and not row.get("unsolvable"):
+            path = Path(answers_dir) / (row.get("answer_file") or "")
+            if row.get("answer_file") and path.is_file() and not path.read_text(encoding="utf-8",
+                                                                                 errors="replace").strip():
+                row = dict(row, syntax_valid=0, n_violations=None, by_rule={}, by_source={}, violations=[],
+                           truncated_empty=True)
+                marked += 1
+        out.append(row)
+    return out, marked
+
+
 def round_success(row):
     """Task success of one round (any round, also a non-final one)."""
     return LX.is_round_success(row)
@@ -249,7 +274,7 @@ def load_group(results_dir, group_id, scoring="original"):
     if group_id not in groups:
         raise SystemExit(f"E4 group {group_id} not found. Known groups: {', '.join(sorted(groups)) or '-'}")
     data = {"group_id": group_id, "scoring": scoring, "folders": [], "reference": {}, "challenger": {},
-            "incomplete": [], "errors": {}, "rescored": [], "answers_dir": {}}
+            "incomplete": [], "errors": {}, "rescored": [], "truncated": [], "answers_dir": {}}
     for folder, experiment in groups[group_id]:
         e4 = experiment["e4"]
         data["folders"].append({"dir": folder, "experiment": experiment})
@@ -263,6 +288,10 @@ def load_group(results_dir, group_id, scoring="original"):
                 data["incomplete"].append(f"b{e4['block']}/{e4['condition']}/{model}/{case}")
                 continue
             key = (e4["block"], e4["condition"], model, case)
+            rounds, marked = mark_truncated(rounds, folder / "answers")
+            if marked:
+                data["truncated"].append({"block": e4["block"], "condition": e4["condition"], "model": model,
+                                          "case_id": case, "rounds": marked})
             if e4["condition"] in CHECKER_FREE_MODES:
                 rounds = deadline_rounds(rounds)
             data["answers_dir"][key] = folder / "answers"
@@ -1007,6 +1036,19 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
              f"incomplete runs left out: {len(data['incomplete'])}; logged errors: {len(data['errors'])}", ""]
     if data["errors"]:
         lines += ["Errors:", ""] + [f"- {k}: {v}" for k, v in sorted(data["errors"].items())] + [""]
+    if data["truncated"]:
+        per = defaultdict(lambda: [0, 0])
+        for t in data["truncated"]:
+            per[(t["model"], t["condition"])][0] += t["rounds"]
+            per[(t["model"], t["condition"])][1] += 1
+        lines += ["**Truncated empty replies.** These rounds hit the output-token limit (`finish_reason = length`) "
+                  "and returned no text. The checker reads an empty reply as an empty graph and reports every "
+                  "book, shelf and `:ParentTopic` link as missing; this analysis counts such a round as *no "
+                  "parseable answer* instead (syntax-invalid, no rule violations). Outcomes are unchanged, but "
+                  "these runs are syntax-recovery rather than logical-correction opportunities, and in the loop "
+                  "the model received feedback about an answer it never gave.", "",
+                  table(["Model", "Condition", "Empty truncated rounds", "Runs affected"],
+                        [[f"`{m}`", c, n, r] for (m, c), (n, r) in sorted(per.items())]), ""]
 
     lines += ["## 2. Main result: within the reference time", "",
               "BTSR = 0.5 x (solvable solved rate + unsolvable identified rate), as in Liu Xi's baseline analysis. "
@@ -1172,6 +1214,7 @@ def analyse(results_dir=RESULTS_DIR, group_id=None, analysis_dir=ANALYSIS_DIR, p
             file_name = "mode_effects" if name == "effects" else name
             write_csv(r[name], out_dir / f"e4_{file_name}{suffix}.csv")
     write_csv(results["rescored"]["data"]["rescored"], out_dir / "e4_rescored_rounds.csv")
+    write_csv(results["original"]["data"]["truncated"], out_dir / "e4_truncated_rounds.csv")
     r = results["original"]
     if plots:
         plot_btsr(r["conditions"], out_dir / "e4_btsr_vs_reference.png")
