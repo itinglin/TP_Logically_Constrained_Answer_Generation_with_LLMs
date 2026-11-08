@@ -1,0 +1,46 @@
+# E4-H: hard-only follow-up of E4 (copy of e4_shacl.toml; differs in the instance file and [llm] max_tokens).
+# 30 new Hard instances (15 solvable, 15 unsolvable), disjoint from all earlier instances:
+#   python Problem_instance_generator/generate_hard_holdout.py
+# Run (one block, detailed feedback only, consistency = "shacl"):
+#   python loop_pipeline/experiments/e4_time_budget.py --config loop_pipeline/configs/e4_hard_holdout.toml --modes detailed --blocks 1 --difficulties Hard --cases-per-cell 15
+# Analysis:
+#   python loop_pipeline/experiments/e4_analysis.py --group <group_id>
+#   python loop_pipeline/experiments/e4_gain_sources.py --group <group_id>
+# All paths are relative to loop_pipeline/.
+
+[input]
+instances_files = [
+    "../Problem_instance_generator/generated_data/hard_holdout_instances.csv",
+]
+ontology_file = "pipeline_input/Ontology.ttl"
+shacl_file    = "shacl.ttl"
+consistency   = "shacl"    # required for E4-H: given facts checked by the problem: shapes (expected graph merged in)
+
+[input.rules_files]   # system prompt per difficulty
+Easy   = "pipeline_input/rules_easy.txt"
+Medium = "pipeline_input/rules_medium.txt"
+Hard   = "pipeline_input/rules_hard.txt"
+
+[run]
+difficulties = []      # [] = all; e.g. ["Easy"]
+case_ids     = []      # [] = all; e.g. ["easy_001", "hard_004"]
+limit        = 0       # at most this many instances per CSV file; 0 = all
+check        = true
+max_rounds   = 3       # 1 = one-shot baseline; > 1 = feedback loop
+precheck     = false   # false: unsolvable instances are sent to the LLM too (needed to evaluate Rule 8)
+
+[llm]
+model       = "qwen3.5-122b"   # one model, or several: ["qwen3.5-122b", "llama-3.3-70b", "gemma4-26b"]
+temperature = 0.7
+max_tokens  = 32768   # E4-H: output-token limit for every model (reference too). Without it MAKI stops
+                      # qwen3.8-flash-next at 4096 (empty replies in 65% of its Hard rounds in E4); 16384 would
+                      # cut the reference, which used up to 21314 completion tokens in earlier runs (p95 16146)
+base_url    = "https://maki.uni-mannheim.de/v1"   # API key: environment variable MAKI_API_KEY
+
+[feedback]
+mode = "detailed"   # "detailed" or "raw"
+
+[output]   # not used by run_batch.py / run_models.py: they write to results/{date_time}_{tag}/
+dir         = "runs/batch"            # answers: {case_id}_{model}_round{n}.txt
+problem_dir = "runs/batch/problems"   # problem text sent to the LLM, one {case_id}.txt per instance ("" = do not write)
+log_file    = "stats.jsonl"           # one JSON line per round, appended across runs

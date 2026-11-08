@@ -239,6 +239,7 @@ The LLM models are prompted to answer in a way that fulfils several criteria: an
 % Author: Xi Liu
 % ========================================================================
 \section{Model Categorization and Selection}
+\label{sec:model_cat}
 
 To support subsequent experiments, we adopted a two-stage model selection approach that considers both overall performance and behavioral diversity. The aim was to obtain a representative set of models with different capabilities and failure patterns.
 
@@ -344,7 +345,7 @@ Across the baseline results, larger models in categories A and B reach high SSR 
 
 The component ablation (Section~\ref{sec:ablation}) quantifies the contribution of the checker signal: adding pass/fail feedback raises SSR by 20.0\,pp for the pooled five-model set. However, this gain is not uniform across model sizes. Models near the ceiling (e.g., \texttt{qwen3.8-27b-thinking}) already achieve close to 100\% SSR in the single-round baseline, leaving no room for the feedback loop to contribute. For mid-tier models the loop provides the largest absolute gains. For the smallest and weakest models, SSR remains low even with detailed verbalized feedback.
 
-The time-matched experiment (E4) confirms that one small-to-mid-tier model (\texttt{qwen3.8-flash-next}) can match a large reasoning model (\texttt{qwen3.5-122b-thinking}) within its own time budget when given multiple feedback rounds. This is not a general result for all small models: the three other challengers in E4 (\texttt{gemma4-12b}, \texttt{ministral-3-14b}, \texttt{qwen3.6-36b}) did not match the reference. The gap between models appears to be driven more by capability tier than by raw parameter count, as model names in the MAKI API are service aliases and precise size information is not available for all entries.
+The time-matched experiment (Section~\ref{sec:e4h}) confirms that one small-to-mid-tier model (\texttt{qwen3.8-flash-next}) can match a large reasoning model (\texttt{qwen3.5-122b-thinking}) within its own time budget when given multiple feedback rounds. This is not a general result for all small models: the three other challengers (\texttt{gemma4-12b}, \texttt{ministral-3-14b}, \texttt{qwen3.6-36b}) did not match the reference. The gap between models appears to be driven more by capability tier than by raw parameter count, as model names in the MAKI API are service aliases and precise size information is not available for all entries.
 
 In summary, the feedback loop narrows but does not close the gap between model tiers. Whether a small model can benefit from feedback depends on its baseline capability: models that can already generate syntactically valid Turtle and understand the task structure benefit; models that cannot produce a parseable first attempt tend to fall back on \texttt{UNSOLVABLE} after repeated failures rather than improving.
 
@@ -355,53 +356,79 @@ In summary, the feedback loop narrows but does not close the gap between model t
 \section{Exploratory Experiments \& Findings}
 
 % ----------------------------------------------------------------
-% 8.1 Time-Matched Feedback Loop (E4)
+% 8.1 Time-Matched Feedback Loop on Hard Problems
+% Author: Eden
 % ----------------------------------------------------------------
-\subsection{Time-Matched Feedback Loop (E4)}
+\subsection{Time-Matched Feedback Loop on Hard Problems}
+\label{sec:e4h}
 
 \paragraph{Research question.}
-Can a smaller model inside the SHACL feedback loop match a large reasoning model's single answer, given only the time the large model needs for the same problem?
+Can a smaller model inside the SHACL feedback loop match a large reasoning model's single answer on hard problems, given only the time the large model needs for the same problem?
 
 \paragraph{Setup.}
-The reference model is \texttt{qwen3.5-122b-thinking} with one round (900\,s timeout), accurate but slow in the baseline (BTSR@K 0.93, 136\,s per problem). The challengers come from the categorization shortlist: \texttt{qwen3.8-flash-next} and \texttt{gemma4-12b} (category C, baseline BTSR@K 0.50--0.75) and \texttt{ministral-3-14b} and \texttt{qwen3.6-36b} (category D, baseline BTSR@K $<$ 0.50). The loop runs for up to 10 rounds; the time budget equals the reference's end-to-end time on the same problem in the same block (median 74\,s); a success counts only if it finished within this budget. Two feedback modes are compared: detailed (verbalized SHACL violations) and minimal (``the answer is not valid; please try again'').
+{\sloppy The reference is \texttt{qwen3.5-122b-thinking} (Benchmark group) with one round. The challengers are \texttt{gemma4-12b} (Improvable) and \texttt{qwen3.8-flash-next}, \texttt{qwen3.6-36b} and \texttt{ministral-3-14b} (Weaker). Q1 reuses an earlier run over all difficulties: 12 problems (2 solvable and 2 unsolvable per difficulty), 3 blocks, i.e.\ 48 challenger runs per difficulty. Q2 and Q3 use 30 new Hard problems (15 solvable, 15 unsolvable), disjoint from all earlier instances, one block. All runs use detailed feedback, up to 10 rounds, temperature 0.7, SHACL consistency and at most 32{,}768 output tokens per request. The time budget is the reference's end-to-end time on the same problem (median 92\,s); a success counts only if it finished within this budget. The main metric is BTSR (Section~\ref{sec:model_cat}); misspelled \texttt{UNSOLVABLE} answers (e.g.\ \texttt{UNSATISFIABLE}) are accepted for all models. A \emph{logical correction} is a solvable run whose round~1 is parseable Turtle with SHACL violations and a later round is valid; a \emph{syntax recovery} is a run whose round~1 is not parseable and which later succeeds.\par}
 
-\paragraph{Pilot.}
-One run on 10 baseline problems with \texttt{gemma4-26b} and detailed feedback. The reference solved 9/10 (264\,s per problem). \texttt{gemma4-26b} also reached 9/10 within budget (2.6 rounds, 15\,s), but only 2/10 in round 1, and it often answered \texttt{UNSOLVABLE} right after a syntax error, which inflated its unsolvable score. E4 adopted a strict keyword check after the pilot.
+\paragraph{Q1: On which problems does the correction loop have room to help?}
+Only on Hard problems (Table~\ref{tab:e4h_q1}). On Easy and Medium the challengers already succeed in 83--88\% of runs in round~1, so the loop adds at most two runs and cannot separate a model that improves from one that does not. Hard is the only level with a real round-1 gap to the reference (60\% vs.\ 100\%), and there the loop gains +7 runs, 6 of them logical corrections. Q2 therefore uses Hard problems only. \emph{Note:} accepting misspelled \texttt{UNSOLVABLE} answers changes the hard-problem BTSR of \texttt{qwen3.6-36b} from 0.533 to 0.967 and of the reference from 0.867 to 0.900; the other models are unaffected.
 
-\paragraph{Q1: Can smaller models match the reference within its time?}
-
-Table~\ref{tab:e4_q1} shows results pooled over 3 blocks (36 runs per row).
-
-\begin{table}[htbp]
+\begin{table}[h!]
 \centering
 \small
-\caption{E4 results pooled over 3 blocks. Time ratio = challenger problem time / reference problem time.}
-\label{tab:e4_q1}
-\begin{tabular}{lrrrr}
+\caption{Earlier run over all difficulties: successes of all four challengers, 3 blocks.}
+\label{tab:e4h_q1}
+\begin{tabular}{lccccc}
 \toprule
-\textbf{Model} & \textbf{BTSR (detailed)} & \textbf{BTSR (minimal)} & \textbf{Time ratio} \\
+\textbf{Difficulty} & \textbf{Reference} & \textbf{Round 1} & \textbf{Within budget} & \textbf{Gain} & \textbf{Logical corr.} \\
 \midrule
-qwen3.5-122b-thinking (ref.) & 0.889 & 0.889 & 1.00 \\
-qwen3.8-flash-next            & 0.889 & 1.000 & 0.16 \\
-gemma4-12b                    & 0.556 & 0.611 & 0.09 \\
-ministral-3-14b               & 0.500 & 0.556 & 0.07 \\
-qwen3.6-36b                   & 0.611 & 0.556 & 0.12 \\
+Easy   & 12/12 & 40/48 (83\%) & 42/48 (88\%) & +2 & 2 of 2 \\
+Medium & 11/12 & 42/48 (88\%) & 43/48 (90\%) & +1 & 0 of 0 \\
+Hard   & 12/12 & 29/48 (60\%) & 36/48 (75\%) & +7 & 6 of 10 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Yes, but only one of four challengers did it. \texttt{qwen3.8-flash-next} matched and slightly exceeded the reference (0.889 detailed, 1.000 minimal) while using about one sixth of its time. It was already at 0.78--0.86 in round 1, so the loop pushed a model close to the reference past it rather than lifting a weak model up.
+\paragraph{Q2: Can smaller models match the reference within its time on hard problems?}
+Yes, three of four (Table~\ref{tab:e4h_q2}). \texttt{qwen3.8-flash-next} (1.000), \texttt{qwen3.6-36b} (0.967) and \texttt{gemma4-12b} (0.867) reach the reference's BTSR of 0.900 with 23--33\% of its time and 23--58\% of its output tokens; only one of 120 challenger runs hit the budget. \texttt{ministral-3-14b} (0.500) gives up instead of correcting: it answered \texttt{UNSOLVABLE} on 10 of 15 solvable problems. The reference missed three problems (a false \texttt{UNSOLVABLE}, a malformed answer, a token-limit cut). \emph{Note:} three of four challengers needed fewer than 2 rounds on average, so most of their BTSR comes from the first answer, i.e.\ from the model itself; the loop adds +0.033 to +0.200.
 
-\paragraph{Q2: Where do the gains come from?}
+\begin{table}[h!]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{30 Hard problems. CI: 95\% stratified bootstrap of challenger minus reference. Time: median seconds per problem (median ratio to the reference). Tokens: mean output tokens per problem (ratio of totals).}
+\label{tab:e4h_q2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+\textbf{Model} & \textbf{Group} & \textbf{BTSR@1} & \textbf{BTSR} & \textbf{95\% CI} & \textbf{Solv.} & \textbf{Unsolv.} & \textbf{Time} & \textbf{Tokens} \\
+\midrule
+qwen3.5-122b-thinking (ref.) & Benchmark & 0.900 & 0.900 & -- & 13/15 & 14/15 & 92 (1.00) & 11{,}792 (1.00) \\
+qwen3.8-flash-next & Weaker & 0.967 & \textbf{1.000} & [+0.00, +0.23] & 15/15 & 15/15 & 32 (0.32) & 6{,}878 (0.58) \\
+qwen3.6-36b & Weaker & 0.767 & \textbf{0.967} & [+0.00, +0.17] & 14/15 & 15/15 & 33 (0.33) & 6{,}694 (0.57) \\
+gemma4-12b & Improvable & 0.767 & \textbf{0.867} & [$-$0.17, +0.10] & 11/15 & 15/15 & 24 (0.26) & 2{,}757 (0.23) \\
+ministral-3-14b & Weaker & 0.500 & 0.500 & [$-$0.57, $-$0.23] & 3/15 & 12/15 & 22 (0.23) & 5{,}777 (0.49) \\
+\bottomrule
+\end{tabular}}
+\end{table}
 
-On solvable problems the gains are mainly logical, as expected: 26 logical corrections against 6 syntax recoveries. But most of the weak models' BTSR gain comes from a different mechanism: after a few rejections, \texttt{gemma4-12b} and \texttt{ministral-3-14b} declare \texttt{UNSOLVABLE}, which is correct on unsolvable problems but wrong on solvable ones, inflating UDR at the cost of SSR.
+\paragraph{Q3: Where do the gains come from?}
+From logical correction. Of the 12 runs that failed round~1 and later succeeded, 9 were logical corrections (9 of 14 opportunities), worth +0.075 of the +0.083 BTSR gain; syntax recovery added nothing (0 of 2). \texttt{qwen3.6-36b} contributed 6 of the 9 corrections.
 
-Pooled, detailed feedback produced slightly more logical corrections (28\% vs.\ 22\%), and for \texttt{gemma4-12b} and \texttt{ministral-3-14b} it reduced giving up. For \texttt{qwen3.8-flash-next} the direction was reversed (2/6 vs.\ 4/4). BTSR differences between modes stay within $\pm 0.11$ (interactions visible, no clear winner).
+To test whether the edits follow the feedback, we take every \emph{transition} from round $k$ to $k{+}1$ on a solvable problem where round $k$ is parseable with SHACL violations and round $k{+}1$ is parseable (13 transitions). \emph{Moved} books changed shelf; \emph{flagged} books are named in a violation or stand on a shelf named in one. Because random moves also hit flagged books when many are flagged, Table~\ref{tab:e4h_q3} compares the observed share with the share expected from moving the same number of books at random: \emph{lift} is their ratio, and $p$ is the share of 10{,}000 random reshuffles that hit at least as many flagged books. Moved books are flagged 1.4--1.5 times as often as by chance, so the models repair the books the feedback names rather than rewrite the answer. \emph{Note:} the test rests on 13 transitions, most of them from \texttt{qwen3.6-36b}.
 
-A blind control (same neutral retry prompt, no checker in the loop) confirmed that the checker itself matters: within the same time budget, minimal beat blind by $+0.22$ BTSR for both models that can solve problems; without a checker, \texttt{qwen3.8-flash-next} overwrote valid answers in later rounds.
-
-\paragraph{Limitations.}
-Only 12 problems per block from one puzzle domain, so one problem shifts a rate by up to $\frac{1}{6}$ and intervals are descriptive. Model names are service aliases, so size effects are not isolated. Wall-clock time depends on server load. There is no checker-free retry control matched to the B2/Ours conditions, and the SHACL violations in the feedback are not anonymized.
+\begin{table}[h!]
+\centering
+\small
+\caption{Edit locality, all challengers. Moved books are summed over the transitions.}
+\label{tab:e4h_q3}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Transitions} & \textbf{Moved} & \textbf{Flagged} & \textbf{Expected (random)} & \textbf{Lift} & \textbf{$p$} \\
+\midrule
+All (13) & 38 & 24 (63\%) & 17.0 (45\%) & 1.42 & 0.0003 \\
+Runs ending in a logical corr.\ (10) & 28 & 15 (54\%) & 10.1 (36\%) & 1.49 & 0.0045 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 % ----------------------------------------------------------------
 % 8.2 Component Ablation

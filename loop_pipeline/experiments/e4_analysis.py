@@ -20,7 +20,7 @@ Reads all result folders of one E4 group (loop_pipeline/results/*_e4_b{block}_{c
 
 The source result folders are only read. Task-level metrics (BTSR, recovery, logical correction,
 syntax recovery, false UNSOLVABLE, persistent failure, new-violation rounds) are computed with the
-functions of Liu Xi's baseline analysis (analyze_baseline.py), so E4 and the model categories use
+functions of Liu Xi's baseline analysis (analyze_baseline.py), so E4 and the baseline model analysis use
 exactly the same definitions.
 
 Blind runs (no checker inside the loop, see e4_time_budget.py) are scored on the answer in hand at the
@@ -64,13 +64,38 @@ MODE_LABELS = {"detailed": "detailed (Ours)", "raw": "raw pySHACL (B2)", "minima
                "blind": "blind (no checker)"}
 MODE_PAIRS = (("detailed", "minimal"), ("raw", "minimal"), ("detailed", "raw"),
               ("minimal", "blind"), ("detailed", "blind"))   # x - blind = value of the checker signal
-CHECKER_FREE_MODES = ("blind",)   # the checker neither stops the loop nor selects the answer
-# Rescoring: an answer that the checker counted as invalid Turtle, but that starts with an UNSOLVABLE-like word
-# (UNSATISFIABLE, misspellings such as UNSOVABLE, or UNSOLVABLE inside an opening ```turtle fence) is treated as
-# an UNSOLVABLE answer. The loop would have ended there (Rule 8), so the run is cut at that round.
+CHECKER_FREE_MODES = ("blind",)
+# Model groups of the baseline model-group analysis (round-1 vs final solvable rate, unsolvable identified).
+# They replace the earlier A-D categorization in all reports; models not listed are shown without a group.
+MODEL_GROUPS = {
+    "qwen3.8-27b-thinking": "Benchmark", "qwen3.8-27b-short": "Benchmark", "qwen3.6-36b-thinking": "Benchmark",
+    "qwen3.5-122b-thinking": "Benchmark",
+    "maki-chat": "Improvable", "qwen3.8-27b": "Improvable", "gemma4-12b": "Improvable", "qwen3.5-122b": "Improvable",
+    "gemma4-26b-thinking": "Improvable",
+    "qwen3.6-36b": "Weaker", "qwen3.8-flash-next": "Weaker", "minicpm5-2b": "Weaker", "ministral-3-14b": "Weaker",
+    "llama-3.3-70b": "Weaker",
+}
+
+
+def model_group(model):
+    return MODEL_GROUPS.get(model)
+
+
+def model_label(model, group=None):
+    """`model` (group) for the report tables; just `model` if the model has no group."""
+    group = group or model_group(model)
+    return f"`{model}` ({group})" if group else f"`{model}`"   # the checker neither stops the loop nor selects the answer
+# Rescoring: an answer that the checker counted as invalid Turtle, but whose final answer is an UNSOLVABLE-like word
+# (UNSATISFIABLE, misspellings such as UNSOVABLE / UNSOVLABLE / UN SOLVABLE / UNUSOLVABLE) is treated as an
+# UNSOLVABLE answer. The loop would have ended there (Rule 8), so the run is cut at that round.
+# Where the word is looked for depends on the output format of the run (row "prompt_version"):
+#   final answer format (final_answer_v1, all E4 groups since 2026-11): the last non-empty line, alone
+#   older format: the first word of the answer (optionally inside an opening ```turtle fence)
 FENCE = "`" * 3
-UNSOLVABLE_VARIANT = re.compile(r"^\W*(?:" + FENCE + r"[A-Za-z]*\s*)?\W*(UNS[A-Z]*?(?:ABLE|IBLE)|INSOLVABLE|INFEASIBLE)\b",
-                                flags=re.IGNORECASE)
+VARIANT_WORD = r"(UN\s?U?S[A-Z]*?(?:ABLE|IBLE)|INSOLVABLE|INFEASIBLE)"
+UNSOLVABLE_VARIANT = re.compile(r"^\W*(?:" + FENCE + r"[A-Za-z]*\s*)?\W*" + VARIANT_WORD + r"\b", flags=re.IGNORECASE)
+UNSOLVABLE_VARIANT_LINE = re.compile(VARIANT_WORD, flags=re.IGNORECASE)   # must cover the whole last line
+FENCE_ONLY_LINE = re.compile(r"`{3,}[\w+-]*")
 SCORINGS = ("original", "rescored")
 ANYTIME_FRACTIONS = tuple(round(0.05 * i, 2) for i in range(1, 21))
 BOOTSTRAP_RESAMPLES = 2000
@@ -133,10 +158,27 @@ def complete(run):
     return bool(run) and run[-1].get("final") and run[-1].get("outcome") is not None
 
 
-def unsolvable_variant(text):
-    """The UNSOLVABLE-like first word of an answer (e.g. "UNSATISFIABLE"), or None."""
-    match = UNSOLVABLE_VARIANT.match(text or "")
-    return match.group(1).upper() if match else None
+def unsolvable_variant(text, final_answer=False):
+    """The UNSOLVABLE-like word of an answer (e.g. "UNSATISFIABLE"), or None.
+
+    final_answer=False: the first word of the answer (older output format).
+    final_answer=True:  the last non-empty line, which must be the word alone (Markdown emphasis, backticks,
+                        a trailing period and fence-only lines are ignored), as in loop_checker.claims_unsolvable.
+                        "The problem is UNSATISFIABLE" or "UNSATISFIABLE: reason" is not a final answer.
+    """
+    if not final_answer:
+        match = UNSOLVABLE_VARIANT.match(text or "")
+        return match.group(1).upper() if match else None
+    lines = [line.strip() for line in (text or "").splitlines()]
+    lines = [line for line in lines if line and not FENCE_ONLY_LINE.fullmatch(line)]
+    if not lines:
+        return None
+    word = lines[-1].strip("*_` \t").rstrip(".").strip("*_` \t")
+    return word.upper() if UNSOLVABLE_VARIANT_LINE.fullmatch(word) else None
+
+
+def uses_final_answer_format(row):
+    return str(row.get("prompt_version") or "").startswith("final_answer")
 
 
 def rescore_rounds(rounds, answers_dir):
@@ -151,7 +193,8 @@ def rescore_rounds(rounds, answers_dir):
         answer_file = Path(answers_dir) / row["answer_file"]
         if not answer_file.is_file():
             continue
-        word = unsolvable_variant(answer_file.read_text(encoding="utf-8", errors="replace"))
+        word = unsolvable_variant(answer_file.read_text(encoding="utf-8", errors="replace"),
+                                  final_answer=uses_final_answer_format(row))
         if word is None:
             continue
         solvable = row["expected_solvable"]
@@ -386,7 +429,7 @@ def correction_rows(runs):
         lc_rounds = [r["correction_round"] for r in lc if r["lc_success"]]
         sr_rounds = [r["correction_round"] for r in sr if r["sr_success"]]
         out.append({
-            "model": model, "category": rows[0]["category"], "feedback_mode": mode, "runs": len(rows),
+            "model": model, "group": rows[0]["group"], "feedback_mode": mode, "runs": len(rows),
             "lc_opportunities": len(lc), "lc_successes": sum(r["lc_success"] for r in lc),
             "lc_within_budget": sum(r["lc_within_budget"] for r in lc),
             "lc_rate": rate(sum(r["lc_success"] for r in lc), len(lc)),
@@ -481,7 +524,7 @@ def run_rows(data):
         rows.append({
             "block": block, "case_id": case, "difficulty": first["difficulty"],
             "expected_solvable": bool(first["expected_solvable"]), "model": model,
-            "category": first.get("category"), "feedback_mode": mode,
+            "group": model_group(model), "feedback_mode": mode,
             "rounds": len(rounds), "outcome": last["outcome"], "outcome_type": outcome_type(rounds),
             "success_round1": LX.is_round_success(first), "success_within_k": success_k,
             "success_within_budget": success_budget, "stopped_by_budget": bool(last.get("stopped_by_budget")),
@@ -583,7 +626,7 @@ def condition_rows(runs):
             ref_tokens = sum(r["reference_completion_tokens"] for r in {(x["block"], x["case_id"]): x
                                                                          for x in rows}.values())
             out.append({
-                "model": model, "category": rows[0]["category"], "feedback_mode": mode,
+                "model": model, "group": rows[0]["group"], "feedback_mode": mode,
                 "runs": len(rows), "blocks": len({r["block"] for r in rows}),
                 "btsr_reference": btsr_ref, "btsr1": btsr1, "btsr_within_k": btsr_k,
                 "btsr_within_budget": btsr_budget,
@@ -653,7 +696,7 @@ def mode_effect_rows(runs):
                 return None if a is None or b is None else a - b
 
             low, high = stratified_bootstrap(rows, effect)
-            out.append({"model": model, "category": rows[0]["category"] if rows else None,
+            out.append({"model": model, "group": rows[0]["group"] if rows else None,
                         "comparison": f"{left} - {right}", "pairs": len(keys),
                         "btsr_budget_difference": effect(rows), "ci_low": low, "ci_high": high,
                         "round1_difference": effect(rows, "success_round1")})
@@ -700,7 +743,7 @@ def checker_value_rows(runs, effects):
         if not blind:
             continue
         solvable = [r for r in blind if r["expected_solvable"]]
-        row = {"model": model, "category": blind[0]["category"], "runs": len(blind),
+        row = {"model": model, "group": blind[0]["group"], "runs": len(blind),
                "btsr_reference": balanced(reference_rows(blind), "success"),
                "btsr_blind_last": balanced(blind, "success_within_budget"),
                "btsr_blind_majority": balanced(blind, "majority_within_budget"),
@@ -737,7 +780,7 @@ def checker_value_lines(checker):
              "**minimal - blind** isolates the checker signal (stop + keep the valid answer) from the extra rounds; "
              "**oracle - last** is the selection value; *lost correct* = runs with a valid answer that the model "
              "later overwrote.", ""]
-    rows = [[f"`{c['model']}` ({c['category']})", fmt(c["btsr_reference"]), fmt(c["btsr_blind_last"]),
+    rows = [[model_label(c["model"], c["group"]), fmt(c["btsr_reference"]), fmt(c["btsr_blind_last"]),
              fmt(c["btsr_blind_majority"]), fmt(c["btsr_blind_oracle"]), fmt(c["btsr_minimal"]),
              fmt(c["btsr_detailed"]),
              f"{signed(c['minimal_minus_blind'])} {fmt_ci(c['minimal_minus_blind_ci_low'], c['minimal_minus_blind_ci_high'])}",
@@ -854,8 +897,8 @@ def plot_btsr(conditions, path, title_suffix=""):
     for y, text, color in labels:
         ax.text(1.01, y, text, transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=8.5,
                 color=color)
-    categories = {c["model"]: c["category"] for c in conditions}
-    ax.set_xticks(range(len(models)), [f"{m}\n(category {categories[m]})" for m in models], color=TEXT_PRIMARY)
+    groups = {c["model"]: c["group"] for c in conditions}
+    ax.set_xticks(range(len(models)), [f"{m}\n({groups[m]})" if groups[m] else m for m in models], color=TEXT_PRIMARY)
     ax.set_ylim(0, 1.08)
     ax.set_ylabel("BTSR (balanced task success rate)", color=TEXT_PRIMARY)
     ax.set_title("Challengers within the reference model's time vs the reference's single answer" + title_suffix,
@@ -1020,13 +1063,11 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
                  plots, rescored=None, checker=None):
     s = data["settings"]
     lines = [f"# E4 - Time-matched feedback loop ({data['group_id']})", "",
-             "Can a smaller (C/D) model with the logic-constrained feedback loop match the single answer of "
+             "Can a smaller model with the logic-constrained feedback loop match the single answer of "
              "`qwen3.5-122b-thinking` within the time that model needs for the same problem?", "",
              "## 1. Setup and data completeness", "",
-             f"- Reference: `{s['reference_model']}`, 1 round, request timeout {s['reference_timeout_s']} s",
-             "- Challengers (Liu Xi category): " + ", ".join(
-                 f"`{m}` ({s['categories'].get(m) or next((r['category'] for r in runs if r['model'] == m), None)})"
-                 for m in s["challenger_models"]),
+             f"- Reference: {model_label(s['reference_model'])}, 1 round, request timeout {s['reference_timeout_s']} s",
+             "- Challengers (model group): " + ", ".join(model_label(m) for m in s["challenger_models"]),
              f"- Feedback modes: {', '.join(m for m in MODE_ORDER if any(r['feedback_mode'] == m for r in runs))}; "
              f"at most {s['max_rounds']} rounds; budget = "
              f"reference {s['time_budget_basis']} time on the same problem in the same block",
@@ -1060,7 +1101,7 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
               "bootstrap of BTSR(challenger within budget) - BTSR(reference); descriptive only.", ""]
     rows = []
     for c in conditions:
-        rows.append([f"`{c['model']}` ({c['category']})", c["feedback_mode"], fmt(c["btsr_reference"]),
+        rows.append([model_label(c["model"], c["group"]), c["feedback_mode"], fmt(c["btsr_reference"]),
                      fmt(c["btsr1"]), fmt(c["btsr_within_budget"]), f"{c['accuracy_gain']:+.3f}",
                      fmt(c["gap_budget"]), fmt_pct(c["gap_closed"]), fmt(c["matched_reference"]),
                      fmt_ci(c["diff_vs_reference_ci_low"], c["diff_vs_reference_ci_high"]),
@@ -1087,7 +1128,7 @@ def write_report(data, runs, conditions, effects, difficulty, corrections, corre
     lines += [table(["Challenger", "Mode", "Logical correction (any)", "within budget", "median round",
                      "partial progress", "gave up (false UNSOLVABLE)", "Syntax recovery (any)", "within budget",
                      "parseable later", "median round"],
-                    [[f"`{c['model']}` ({c['category']})", c["feedback_mode"],
+                    [[model_label(c["model"], c["group"]), c["feedback_mode"],
                       f"{c['lc_successes']}/{c['lc_opportunities']} ({fmt_pct(c['lc_rate'])})",
                       f"{c['lc_within_budget']}/{c['lc_opportunities']} ({fmt_pct(c['lc_rate_within_budget'])})",
                       fmt(c["lc_median_round"], 1), c["lc_partial_progress"], c["lc_gave_up"],

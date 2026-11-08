@@ -1,11 +1,11 @@
 # E4 - Time-matched feedback loop (2026-11-07_2356_e4)
 
-Can a smaller (C/D) model with the logic-constrained feedback loop match the single answer of `qwen3.5-122b-thinking` within the time that model needs for the same problem?
+Can a smaller model with the logic-constrained feedback loop match the single answer of `qwen3.5-122b-thinking` within the time that model needs for the same problem?
 
 ## 1. Setup and data completeness
 
-- Reference: `qwen3.5-122b-thinking`, 1 round, request timeout 900.0 s
-- Challengers (Liu Xi category): `qwen3.8-flash-next` (C), `gemma4-12b` (C), `ministral-3-14b` (D), `qwen3.6-36b` (D)
+- Reference: `qwen3.5-122b-thinking` (Benchmark), 1 round, request timeout 900.0 s
+- Challengers (model group): `qwen3.8-flash-next` (Weaker), `gemma4-12b` (Improvable), `ministral-3-14b` (Weaker), `qwen3.6-36b` (Weaker)
 - Feedback modes: detailed, minimal, blind; at most 10 rounds; budget = reference problem time on the same problem in the same block
 - Held-out cases (12, seed 2026): easy_009, easy_010, easy_005, easy_020, medium_009, medium_010, medium_016, medium_020, hard_016, hard_018, hard_019, hard_020
 - Blocks: 1 (complete), 2 (complete), 3 (complete)
@@ -25,18 +25,18 @@ BTSR = 0.5 x (solvable solved rate + unsolvable identified rate), as in Liu Xi's
 
 | Challenger | Mode | BTSR ref | BTSR@1 | BTSR within budget | Gain (Delta_G) | Gap left | Gap closed | Matched | 95% CI vs ref | W/T/L vs ref | Solvable solved | Unsolvable identified |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `qwen3.8-flash-next` (C) | detailed | 0.944 | 0.778 | 0.806 | +0.028 | 0.139 | 17% | no | [-0.333, +0.056] | 2/27/7 | 11/18 | 18/18 |
-| `qwen3.8-flash-next` (C) | minimal | 0.944 | 0.750 | 0.833 | +0.083 | 0.111 | 43% | no | [-0.278, +0.028] | 2/28/6 | 13/18 | 17/18 |
-| `qwen3.8-flash-next` (C) | blind | 0.944 | 0.806 | 0.806 | +0.000 | 0.139 | 0% | no | [-0.306, +0.000] | 2/27/7 | 11/18 | 18/18 |
-| `gemma4-12b` (C) | detailed | 0.944 | 0.944 | 0.972 | +0.028 | -0.028 | N/A | yes | [-0.056, +0.111] | 2/33/1 | 17/18 | 18/18 |
-| `gemma4-12b` (C) | minimal | 0.944 | 0.917 | 1.000 | +0.083 | -0.056 | 300% | yes | [+0.000, +0.111] | 2/34/0 | 18/18 | 18/18 |
-| `gemma4-12b` (C) | blind | 0.944 | 0.944 | 0.972 | +0.028 | -0.028 | N/A | yes | [-0.056, +0.111] | 2/33/1 | 17/18 | 18/18 |
-| `ministral-3-14b` (D) | detailed | 0.944 | 0.528 | 0.583 | +0.056 | 0.361 | 13% | no | [-0.444, -0.278] | 2/19/15 | 3/18 | 18/18 |
-| `ministral-3-14b` (D) | minimal | 0.944 | 0.528 | 0.611 | +0.083 | 0.333 | 20% | no | [-0.500, -0.167] | 1/22/13 | 7/18 | 15/18 |
-| `ministral-3-14b` (D) | blind | 0.944 | 0.528 | 0.472 | -0.056 | 0.472 | -13% | no | [-0.500, -0.417] | 2/15/19 | 0/18 | 17/18 |
-| `qwen3.6-36b` (D) | detailed | 0.944 | 0.417 | 0.556 | +0.139 | 0.389 | 26% | no | [-0.472, -0.278] | 0/22/14 | 18/18 | 2/18 |
-| `qwen3.6-36b` (D) | minimal | 0.944 | 0.333 | 0.333 | +0.000 | 0.611 | 0% | no | [-0.722, -0.500] | 0/14/22 | 12/18 | 0/18 |
-| `qwen3.6-36b` (D) | blind | 0.944 | 0.417 | 0.389 | -0.028 | 0.556 | -5% | no | [-0.722, -0.417] | 0/16/20 | 14/18 | 0/18 |
+| `qwen3.8-flash-next` (Weaker) | detailed | 0.944 | 0.778 | 0.806 | +0.028 | 0.139 | 17% | no | [-0.333, +0.056] | 2/27/7 | 11/18 | 18/18 |
+| `qwen3.8-flash-next` (Weaker) | minimal | 0.944 | 0.750 | 0.833 | +0.083 | 0.111 | 43% | no | [-0.278, +0.028] | 2/28/6 | 13/18 | 17/18 |
+| `qwen3.8-flash-next` (Weaker) | blind | 0.944 | 0.806 | 0.806 | +0.000 | 0.139 | 0% | no | [-0.306, +0.000] | 2/27/7 | 11/18 | 18/18 |
+| `gemma4-12b` (Improvable) | detailed | 0.944 | 0.944 | 0.972 | +0.028 | -0.028 | N/A | yes | [-0.056, +0.111] | 2/33/1 | 17/18 | 18/18 |
+| `gemma4-12b` (Improvable) | minimal | 0.944 | 0.917 | 1.000 | +0.083 | -0.056 | 300% | yes | [+0.000, +0.111] | 2/34/0 | 18/18 | 18/18 |
+| `gemma4-12b` (Improvable) | blind | 0.944 | 0.944 | 0.972 | +0.028 | -0.028 | N/A | yes | [-0.056, +0.111] | 2/33/1 | 17/18 | 18/18 |
+| `ministral-3-14b` (Weaker) | detailed | 0.944 | 0.528 | 0.583 | +0.056 | 0.361 | 13% | no | [-0.444, -0.278] | 2/19/15 | 3/18 | 18/18 |
+| `ministral-3-14b` (Weaker) | minimal | 0.944 | 0.528 | 0.611 | +0.083 | 0.333 | 20% | no | [-0.500, -0.167] | 1/22/13 | 7/18 | 15/18 |
+| `ministral-3-14b` (Weaker) | blind | 0.944 | 0.528 | 0.472 | -0.056 | 0.472 | -13% | no | [-0.500, -0.417] | 2/15/19 | 0/18 | 17/18 |
+| `qwen3.6-36b` (Weaker) | detailed | 0.944 | 0.417 | 0.556 | +0.139 | 0.389 | 26% | no | [-0.472, -0.278] | 0/22/14 | 18/18 | 2/18 |
+| `qwen3.6-36b` (Weaker) | minimal | 0.944 | 0.333 | 0.333 | +0.000 | 0.611 | 0% | no | [-0.722, -0.500] | 0/14/22 | 12/18 | 0/18 |
+| `qwen3.6-36b` (Weaker) | blind | 0.944 | 0.417 | 0.389 | -0.028 | 0.556 | -5% | no | [-0.722, -0.417] | 0/16/20 | 14/18 | 0/18 |
 
 ![BTSR vs reference](e4_btsr_vs_reference.png)
 
@@ -44,22 +44,22 @@ BTSR = 0.5 x (solvable solved rate + unsolvable identified rate), as in Liu Xi's
 
 The checker counts an answer as UNSOLVABLE only if it starts with the word `UNSOLVABLE`. Some models write `UNSATISFIABLE`, misspell the word (`UNSOVABLE`, `UNSOVLABLE`, ...) or put it inside an opening `` ```turtle `` code fence; those answers were counted as invalid Turtle and the loop continued. *Rescored* treats them as UNSOLVABLE answers and cuts the run at that round, which is exactly where the loop would have stopped (Rule 8), so no rerun is needed. The main tables of this report use the original scoring; `*_rescored.csv` hold the rescored tables, `e4_rescored_rounds.csv` lists every rescored run.
 
-Rescored runs: 8 (reference: 0). Words: `UNSATISFIABLE` x3, `UNSOLEVABLE` x2, `UNSOVABLE` x2, `UNSVOLVABLE` x1.
+Rescored runs: 52 (reference: 1). Words: `UNSATISFIABLE` x25, `UNSATISVABLE` x6, `UNSOLEVABLE` x5, `UNSATVABLE` x4, `UNSOVLABLE` x3, `UNSOVABLE` x3, `UNSVOLVABLE` x2, `UN SOLVABLE` x2, `UNSYOLVABLE` x1, `UNSCOLVABLE` x1.
 
 | Challenger | Mode | Rescored runs | BTSR ref | BTSR within budget | Gap left | Solvable solved | Unsolvable identified | Logical correction | Syntax recovery |
 |---|---|---|---|---|---|---|---|---|---|
-| `qwen3.8-flash-next` | detailed | 0 | 0.944 | 0.806 | 0.139 | 11/18 | 18/18 | 0/0 | 1/8 |
-| `qwen3.8-flash-next` | minimal | 0 | 0.944 | 0.833 | 0.111 | 13/18 | 17/18 | 0/0 | 3/8 |
-| `qwen3.8-flash-next` | blind | 0 | 0.944 | 0.806 | 0.139 | 11/18 | 18/18 | 1/1 | 2/6 |
-| `gemma4-12b` | detailed | 0 | 0.944 | 0.972 | -0.028 | 17/18 | 18/18 | 2/2 | 0/0 |
-| `gemma4-12b` | minimal | 0 | 0.944 | 1.000 | -0.056 | 18/18 | 18/18 | 1/1 | 0/0 |
-| `gemma4-12b` | blind | 0 | 0.944 | 0.972 | -0.028 | 17/18 | 18/18 | 0/0 | 0/0 |
-| `ministral-3-14b` | detailed | 0 | 0.944 | 0.583 | 0.361 | 3/18 | 18/18 | 0/4 | 0/0 |
-| `ministral-3-14b` | minimal | 0 | 0.944 | 0.611 | 0.333 | 7/18 | 15/18 | 2/5 | 3/5 |
-| `ministral-3-14b` | blind | 0 | 0.944 | 0.472 | 0.472 | 0/18 | 17/18 | 0/3 | 1/3 |
-| `qwen3.6-36b` | detailed | 8 | 0.944 | 0.556 -> 0.778 | 0.389 -> 0.167 | 18/18 | 2/18 -> 10/18 | 6/6 | 0/15 -> 7/15 |
-| `qwen3.6-36b` | minimal | 0 | 0.944 | 0.333 | 0.611 | 12/18 | 0/18 | 1/6 | 0/18 |
-| `qwen3.6-36b` | blind | 0 | 0.944 | 0.389 | 0.556 | 14/18 | 0/18 | 1/4 | 0/17 |
+| `qwen3.8-flash-next` | detailed | 0 | 0.944 -> 0.972 | 0.806 | 0.139 -> 0.167 | 11/18 | 18/18 | 0/0 | 1/8 |
+| `qwen3.8-flash-next` | minimal | 0 | 0.944 -> 0.972 | 0.833 | 0.111 -> 0.139 | 13/18 | 17/18 | 0/0 | 3/8 |
+| `qwen3.8-flash-next` | blind | 0 | 0.944 -> 0.972 | 0.806 | 0.139 -> 0.167 | 11/18 | 18/18 | 1/1 | 2/6 |
+| `gemma4-12b` | detailed | 0 | 0.944 -> 0.972 | 0.972 | -0.028 -> 0.000 | 17/18 | 18/18 | 2/2 | 0/0 |
+| `gemma4-12b` | minimal | 0 | 0.944 -> 0.972 | 1.000 | -0.056 -> -0.028 | 18/18 | 18/18 | 1/1 | 0/0 |
+| `gemma4-12b` | blind | 0 | 0.944 -> 0.972 | 0.972 | -0.028 -> 0.000 | 17/18 | 18/18 | 0/0 | 0/0 |
+| `ministral-3-14b` | detailed | 0 | 0.944 -> 0.972 | 0.583 | 0.361 -> 0.389 | 3/18 | 18/18 | 0/4 | 0/0 |
+| `ministral-3-14b` | minimal | 0 | 0.944 -> 0.972 | 0.611 | 0.333 -> 0.361 | 7/18 | 15/18 | 2/5 | 3/5 |
+| `ministral-3-14b` | blind | 0 | 0.944 -> 0.972 | 0.472 | 0.472 -> 0.500 | 0/18 | 17/18 | 0/3 | 1/3 |
+| `qwen3.6-36b` | detailed | 16 | 0.944 -> 0.972 | 0.556 -> 1.000 | 0.389 -> -0.028 | 18/18 | 2/18 -> 18/18 | 6/6 | 0/15 -> 0/0 |
+| `qwen3.6-36b` | minimal | 18 | 0.944 -> 0.972 | 0.333 -> 0.833 | 0.611 -> 0.139 | 12/18 | 0/18 -> 18/18 | 1/6 | 0/18 -> 0/0 |
+| `qwen3.6-36b` | blind | 17 | 0.944 -> 0.972 | 0.389 -> 0.833 | 0.556 -> 0.139 | 14/18 | 0/18 -> 16/18 | 1/4 | 0/17 -> 0/0 |
 
 ![BTSR vs reference, rescored](e4_btsr_vs_reference_rescored.png)
 
@@ -69,10 +69,10 @@ Rescored runs: 8 (reference: 0). Words: `UNSATISFIABLE` x3, `UNSOLEVABLE` x2, `U
 
 | Challenger | BTSR ref | Blind (last) | Blind (majority) | Blind (oracle) | Minimal | Detailed | Minimal - blind (95% CI) | Oracle - last | Lost correct | Solvable solved: last / oracle | Mean rounds |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `qwen3.8-flash-next` (C) | 0.944 | 0.806 | 0.944 | 0.944 | 0.833 | 0.806 | +0.028 [-0.139, +0.250] | +0.139 | 5/36 | 11 / 16 of 18 | 3.42 |
-| `gemma4-12b` (C) | 0.944 | 0.972 | 0.972 | 0.972 | 1.000 | 0.972 | +0.028 [+0.000, +0.083] | +0.000 | 0/36 | 17 / 17 of 18 | 3.86 |
-| `ministral-3-14b` (D) | 0.944 | 0.472 | 0.556 | 0.667 | 0.611 | 0.583 | +0.139 [-0.028, +0.306] | +0.194 | 7/36 | 0 / 6 of 18 | 4.06 |
-| `qwen3.6-36b` (D) | 0.944 | 0.389 | 0.389 | 0.389 | 0.333 | 0.556 | -0.056 [-0.194, +0.056] | +0.000 | 0/36 | 14 / 14 of 18 | 5.67 |
+| `qwen3.8-flash-next` (Weaker) | 0.944 | 0.806 | 0.944 | 0.944 | 0.833 | 0.806 | +0.028 [-0.139, +0.250] | +0.139 | 5/36 | 11 / 16 of 18 | 3.42 |
+| `gemma4-12b` (Improvable) | 0.944 | 0.972 | 0.972 | 0.972 | 1.000 | 0.972 | +0.028 [+0.000, +0.083] | +0.000 | 0/36 | 17 / 17 of 18 | 3.86 |
+| `ministral-3-14b` (Weaker) | 0.944 | 0.472 | 0.556 | 0.667 | 0.611 | 0.583 | +0.139 [-0.028, +0.306] | +0.194 | 7/36 | 0 / 6 of 18 | 4.06 |
+| `qwen3.6-36b` (Weaker) | 0.944 | 0.389 | 0.389 | 0.389 | 0.333 | 0.556 | -0.056 [-0.194, +0.056] | +0.000 | 0/36 | 14 / 14 of 18 | 5.67 |
 
 Reading: if minimal clearly beats blind, the checker signal matters even without any explanation, so a checker is needed wherever no ground truth exists (the case for generating SHACL shapes automatically). If blind (majority) is as good as minimal, plain resampling would suffice.
 
@@ -84,18 +84,18 @@ Definitions follow Liu Xi's baseline analysis. **Logical correction**: solvable 
 
 | Challenger | Mode | Logical correction (any) | within budget | median round | partial progress | gave up (false UNSOLVABLE) | Syntax recovery (any) | within budget | parseable later | median round |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `qwen3.8-flash-next` (C) | detailed | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 2/8 (25%) | 1/8 (12%) | 3 | 2.0 |
-| `qwen3.8-flash-next` (C) | minimal | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 3/8 (38%) | 3/8 (38%) | 3 | 2 |
-| `qwen3.8-flash-next` (C) | blind | 1/1 (100%) | 1/1 (100%) | 7 | 0 | 0 | 2/6 (33%) | 2/6 (33%) | 4 | 4.5 |
-| `gemma4-12b` (C) | detailed | 2/2 (100%) | 2/2 (100%) | 2.0 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
-| `gemma4-12b` (C) | minimal | 1/1 (100%) | 1/1 (100%) | 2 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
-| `gemma4-12b` (C) | blind | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
-| `ministral-3-14b` (D) | detailed | 0/4 (0%) | 0/4 (0%) | N/A | 1 | 3 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
-| `ministral-3-14b` (D) | minimal | 2/5 (40%) | 2/5 (40%) | 3.0 | 0 | 2 | 4/5 (80%) | 3/5 (60%) | 5 | 3.0 |
-| `ministral-3-14b` (D) | blind | 0/3 (0%) | 0/3 (0%) | N/A | 0 | 3 | 1/3 (33%) | 1/3 (33%) | 3 | 3 |
-| `qwen3.6-36b` (D) | detailed | 6/6 (100%) | 6/6 (100%) | 2.0 | 0 | 0 | 0/15 (0%) | 0/15 (0%) | 0 | N/A |
-| `qwen3.6-36b` (D) | minimal | 1/6 (17%) | 1/6 (17%) | 2 | 1 | 0 | 0/18 (0%) | 0/18 (0%) | 0 | N/A |
-| `qwen3.6-36b` (D) | blind | 1/4 (25%) | 1/4 (25%) | 10 | 0 | 0 | 0/17 (0%) | 0/17 (0%) | 0 | N/A |
+| `qwen3.8-flash-next` (Weaker) | detailed | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 2/8 (25%) | 1/8 (12%) | 3 | 2.0 |
+| `qwen3.8-flash-next` (Weaker) | minimal | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 3/8 (38%) | 3/8 (38%) | 3 | 2 |
+| `qwen3.8-flash-next` (Weaker) | blind | 1/1 (100%) | 1/1 (100%) | 7 | 0 | 0 | 2/6 (33%) | 2/6 (33%) | 4 | 4.5 |
+| `gemma4-12b` (Improvable) | detailed | 2/2 (100%) | 2/2 (100%) | 2.0 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
+| `gemma4-12b` (Improvable) | minimal | 1/1 (100%) | 1/1 (100%) | 2 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
+| `gemma4-12b` (Improvable) | blind | 0/0 (N/A) | 0/0 (N/A) | N/A | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
+| `ministral-3-14b` (Weaker) | detailed | 0/4 (0%) | 0/4 (0%) | N/A | 1 | 3 | 0/0 (N/A) | 0/0 (N/A) | 0 | N/A |
+| `ministral-3-14b` (Weaker) | minimal | 2/5 (40%) | 2/5 (40%) | 3.0 | 0 | 2 | 4/5 (80%) | 3/5 (60%) | 5 | 3.0 |
+| `ministral-3-14b` (Weaker) | blind | 0/3 (0%) | 0/3 (0%) | N/A | 0 | 3 | 1/3 (33%) | 1/3 (33%) | 3 | 3 |
+| `qwen3.6-36b` (Weaker) | detailed | 6/6 (100%) | 6/6 (100%) | 2.0 | 0 | 0 | 0/15 (0%) | 0/15 (0%) | 0 | N/A |
+| `qwen3.6-36b` (Weaker) | minimal | 1/6 (17%) | 1/6 (17%) | 2 | 1 | 0 | 0/18 (0%) | 0/18 (0%) | 0 | N/A |
+| `qwen3.6-36b` (Weaker) | blind | 1/4 (25%) | 1/4 (25%) | 10 | 0 | 0 | 0/17 (0%) | 0/17 (0%) | 0 | N/A |
 
 Partial progress = a logical-correction opportunity that was not corrected but ended with fewer violations than in round 1.
 

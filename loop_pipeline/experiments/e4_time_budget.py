@@ -44,6 +44,15 @@ Run from the repository root (MAKI_API_KEY must be set, except for --dry-run):
     python loop_pipeline/experiments/e4_time_budget.py --group 2026-10-28_1500_e4 --reuse-reference --models gemma4-12b
     python loop_pipeline/experiments/e4_time_budget.py --group 2026-10-28_1500_e4 --reuse-reference --modes blind
     python loop_pipeline/experiments/e4_analysis.py --group 2026-10-28_1500_e4
+
+E4-H (hard-only follow-up: 30 new Hard instances, one block, detailed feedback only, consistency = "shacl"):
+    python Problem_instance_generator/generate_hard_holdout.py
+    python loop_pipeline/experiments/e4_time_budget.py --config loop_pipeline/configs/e4_hard_holdout.toml \
+        --modes detailed --blocks 1 --difficulties Hard --cases-per-cell 15
+    python loop_pipeline/experiments/e4_gain_sources.py --group <group_id>
+
+Continue a block that was interrupted (Ctrl+C, closed terminal): same command plus --resume
+    python loop_pipeline/experiments/e4_time_budget.py ... --group <group_id> --blocks 1 --resume
 """
 
 from __future__ import annotations
@@ -140,15 +149,17 @@ def all_instances(base_cfg):
     return run_batch.select_instances(cfg)
 
 
-def select_cases(instances, excluded, per_cell=CASES_PER_CELL, seed=CASE_SEED):
+def select_cases(instances, excluded, per_cell=CASES_PER_CELL, seed=CASE_SEED, difficulties=None):
     """Held-out cases: per difficulty `per_cell` solvable + `per_cell` unsolvable, drawn with a fixed seed.
+
+    difficulties: the difficulty levels to draw from (default: all; E4-H uses only "Hard").
 
     Only instances that pass the precheck are used, so an unsolvable case cannot be recognised
     by the simple capacity checks alone. The result is the same on every computer and in every block.
     """
     rng = random.Random(seed)
     chosen = []
-    for difficulty in run_batch.DIFFICULTIES:
+    for difficulty in (difficulties or run_batch.DIFFICULTIES):
         for solvable in (True, False):
             pool = sorted(i["case_id"] for i in instances
                           if i["difficulty"] == difficulty and i["solvable"] == solvable
@@ -157,6 +168,11 @@ def select_cases(instances, excluded, per_cell=CASES_PER_CELL, seed=CASE_SEED):
                 raise ValueError(f"Only {len(pool)} unused {difficulty} {'solvable' if solvable else 'unsolvable'} "
                                  f"instances, {per_cell} needed")
             chosen += sorted(rng.sample(pool, per_cell))
+    if difficulties and list(difficulties) != list(run_batch.DIFFICULTIES):
+        # E4-H (one difficulty, many cases): run in case-id order, which the generator shuffled, so solvable
+        # and unsolvable problems alternate and a slow server period does not hit only one of the two halves.
+        # The default draw over all difficulties keeps its original order (earlier groups stay reproducible).
+        chosen = sorted(chosen)
     return chosen
 
 
@@ -187,7 +203,7 @@ def check_group(results_dir, group_id, blocks, cases, settings, allow_repeat_blo
     first = existing[0][1]
     if sorted(first["case_ids"]) != sorted(cases):
         raise SystemExit(f"Group {group_id} uses other cases: {first['case_ids']}")
-    for key in ("max_rounds", "time_budget_basis", "reference_model", "consistency"):
+    for key in ("max_rounds", "time_budget_basis", "reference_model", "consistency", "max_tokens"):
         # groups from before the consistency setting was recorded were all checked with "python"
         old = first["e4"].get(key, first.get(key, "python" if key == "consistency" else None))
         if old != settings[key]:
@@ -244,9 +260,11 @@ def create_block_folders(results_dir, block, started, group_id, cases, settings,
                 "max_rounds": settings["max_rounds"],
                 "time_budget_basis": settings["time_budget_basis"],
                 "consistency": settings["consistency"],   # checker mode of every check in this group
+                "max_tokens": settings.get("max_tokens"),   # output-token limit per request (None = server default)
                 "reference_timeout_s": settings["reference_timeout_s"],
                 "case_seed": settings["case_seed"],
                 "cases_per_cell": settings["cases_per_cell"],
+                "difficulties": settings.get("difficulties", list(run_batch.DIFFICULTIES)),
                 "excluded_case_ids": settings["excluded_case_ids"],
                 "categories": {m: categories.get(m) for m in [settings["reference_model"],
                                                               *settings["challenger_models"]]},
@@ -285,6 +303,47 @@ def reference_results(results_dir, group_id, block, settings):
                          "problem_seconds": final.get("problem_seconds"),
                          "llm_seconds": final.get("llm_seconds_total") or final.get("llm_seconds")}
     return experiment["experiment_id"], results
+
+
+def resume_block_folders(results_dir, group_id, block, settings):
+    """Folders of an interrupted block (for --resume), with what is already finished in them.
+
+    Returns (folders, stored_reference, done): folders as create_block_folders() returns them, but with a new
+    run_id per resume session (summarize.group_runs keeps only the latest run_id of a model x problem, so a
+    run that was cut off mid-way is replaced by its rerun); stored_reference = {case: result} of the reference
+    runs that finished; done = {(condition, model, case)} of challenger runs that finished.
+    """
+    found = [(folder, e) for folder, e in group_folders(results_dir, group_id) if e["e4"]["block"] == block]
+    by_condition = {e["e4"]["condition"]: (folder, e) for folder, e in found}
+    if "reference" not in by_condition or len(by_condition) != len(found):
+        raise SystemExit(f"Group {group_id}, block {block}: expected one reference folder and one folder per mode, "
+                         f"found {sorted(e['e4']['condition'] for _, e in found)}")
+    missing = [m for m in settings["feedback_modes"] if m not in by_condition]
+    if missing:
+        raise SystemExit(f"Group {group_id}, block {block} has no folder for mode(s) {missing}")
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    folders, stored, done = {}, {}, set()
+    for condition in ["reference", *settings["feedback_modes"]]:
+        folder, experiment = by_condition[condition]
+        experiment["e4"].setdefault("resumed", []).append(stamp)
+        experiment["e4"]["status"] = "running"
+        run_id = f"{experiment['started']}_{experiment['experiment_id']}_resume{len(experiment['e4']['resumed'])}"
+        folders[condition] = {"dir": folder, "experiment": experiment, "run_id": run_id}
+        stats_file = folder / "stats.jsonl"
+        rows = load_rows(stats_file) if stats_file.is_file() else []
+        for (model, case), rounds in group_runs(rows).items():
+            final = rounds[-1]
+            if not final.get("final"):
+                continue
+            if condition == "reference":
+                timeout = final.get("outcome") == "llm_timeout"
+                stored[case] = {"status": "timeout" if timeout else "ok", "outcome": final["outcome"],
+                                "problem_seconds": final.get("problem_seconds"),
+                                "llm_seconds": final.get("llm_seconds_total") or final.get("llm_seconds")}
+            else:
+                done.add((condition, model, case))
+        save(folders[condition])
+    return folders, stored, done
 
 
 def save(folder):
@@ -330,6 +389,7 @@ def run_info_for(instance, cfg, settings, folder, model, mode, run_id, role, blo
         "precheck": False,
         "feedback_mode": mode,
         "consistency": cfg["input"]["consistency"],
+        "max_tokens": cfg["llm"].get("max_tokens"),   # None = server default (all groups before E4-H)
         "max_rounds": cfg["run"]["max_rounds"],
         "experiment_id": experiment["experiment_id"],
         "e4_group": experiment["e4"]["group_id"],
@@ -425,15 +485,22 @@ def run_one(cfg, prepared, run_info, client, attempts, allow_timeout_record):
 # ---------------------------------------------------------------- one block
 
 def run_block(block, base_cfg, instances_by_id, cases, settings, categories, clients, results_dir, group_id,
-              note="", now=None, reuse_reference=False):
+              note="", now=None, reuse_reference=False, resume=False):
     """One block. reuse_reference=True: do not run the reference again; use its stored outcome and time on each
-    problem as the budget (used to add a challenger to a finished group)."""
+    problem as the budget (used to add a challenger to a finished group).
+    resume=True: continue an interrupted block in its own folders: finished reference and challenger runs are
+    kept, everything else (also a run that was cut off mid-way) is run again."""
     started = now or datetime.now().astimezone()
     block_start = time.perf_counter()
-    reused_id, stored = (reference_results(results_dir, group_id, block, settings) if reuse_reference
-                         else (None, {}))
-    folders = create_block_folders(results_dir, block, started, group_id, cases, settings, categories, note,
-                                   reused_reference=reused_id)
+    done = set()
+    if resume:
+        folders, stored, done = resume_block_folders(results_dir, group_id, block, settings)
+        print(f"Resuming block {block}: {len(stored)} reference runs and {len(done)} challenger runs already finished")
+    else:
+        reused_id, stored = (reference_results(results_dir, group_id, block, settings) if reuse_reference
+                             else (None, {}))
+        folders = create_block_folders(results_dir, block, started, group_id, cases, settings, categories, note,
+                                       reused_reference=reused_id)
     ontology = base_cfg["input"]["ontology_file"].read_text(encoding="utf-8")
     modes, challengers = settings["feedback_modes"], settings["challenger_models"]
     combos = [(model, mode) for mode in modes for model in challengers]
@@ -450,7 +517,7 @@ def run_block(block, base_cfg, instances_by_id, cases, settings, categories, cli
                 (folder["dir"] / "problems" / f"{case_id}.txt").write_text(problem_text, encoding="utf-8")
 
             # 1. reference: one round; its time on this problem becomes the challengers' budget
-            if reuse_reference:
+            if reuse_reference or (resume and case_id in stored):
                 result = stored.get(case_id)
                 if result is None:
                     for folder in folders.values():
@@ -487,6 +554,8 @@ def run_block(block, base_cfg, instances_by_id, cases, settings, categories, cli
             # 2. challengers x feedback modes on the same problem, in a rotating order
             shift = (index + block - 1) % len(combos)
             for model, mode in combos[shift:] + combos[:shift]:
+                if (mode, model, case_id) in done:
+                    continue   # --resume: finished in the interrupted session
                 folder = folders[mode]
                 print(f"\n================ [block {block}] {case_id} - {model} ({mode}, budget {budget} s)")
                 cfg = case_config(base_cfg, folder["dir"], model, settings["max_rounds"], mode,
@@ -589,7 +658,7 @@ def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, e
     print("Challengers: " + ", ".join(f"{m} ({categories.get(m)})" for m in settings["challenger_models"]))
     print(f"Feedback modes: {', '.join(settings['feedback_modes'])}   max rounds: {settings['max_rounds']}   "
           f"budget basis: {settings['time_budget_basis']} time of the reference   "
-          f"consistency: {settings['consistency']}")
+          f"consistency: {settings['consistency']}   max_tokens: {settings.get('max_tokens') or 'server default'}")
     print(f"Excluded (baseline) cases: {', '.join(settings['excluded_case_ids'])}")
     print(f"\nHeld-out cases (seed {settings['case_seed']}):")
     for case_id in cases:
@@ -613,7 +682,10 @@ def print_plan(group_id, blocks, cases, instances_by_id, settings, categories, e
               f"(a day with a 2x slower server roughly doubles this)")
     extra = ("" if Path(settings["config"]).resolve() == Path(DEFAULT_CONFIG).resolve()
              else f" --config {settings['config']}") + (" --reuse-reference" if reuse_reference else "") + (
-        "" if settings["feedback_modes"] == list(FEEDBACK_MODES) else " --modes " + " ".join(settings["feedback_modes"]))
+        "" if settings["feedback_modes"] == list(FEEDBACK_MODES) else " --modes " + " ".join(settings["feedback_modes"])) + (
+        "" if settings.get("difficulties", list(run_batch.DIFFICULTIES)) == list(run_batch.DIFFICULTIES)
+        else " --difficulties " + " ".join(settings["difficulties"])) + (
+        "" if settings["cases_per_cell"] == CASES_PER_CELL else f" --cases-per-cell {settings['cases_per_cell']}")
     print("\nCommand:")
     print(f"  python loop_pipeline/experiments/e4_time_budget.py --blocks {' '.join(map(str, blocks))} "
           f"--group {group_id}{extra}")
@@ -650,6 +722,9 @@ def parse_args(argv=None):
     parser.add_argument("--cases", nargs="+", default=None, help="explicit case ids instead of the held-out draw")
     parser.add_argument("--case-seed", type=int, default=CASE_SEED)
     parser.add_argument("--cases-per-cell", type=int, default=CASES_PER_CELL)
+    parser.add_argument("--difficulties", nargs="+", default=list(run_batch.DIFFICULTIES),
+                        choices=run_batch.DIFFICULTIES,
+                        help="difficulty levels of the held-out draw (E4-H: --difficulties Hard --cases-per-cell 15)")
     parser.add_argument("--note", default="", help="free text stored in experiment.json")
     parser.add_argument("--results-dir", default=str(RESULTS_DIR))
     parser.add_argument("--dry-run", action="store_true", help="print the plan and the time estimate only")
@@ -657,6 +732,9 @@ def parse_args(argv=None):
     parser.add_argument("--allow-any-category", action="store_true",
                         help="allow A/B challengers (not part of the E4 design)")
     parser.add_argument("--allow-repeat-block", action="store_true", help="allow a block number twice in a group")
+    parser.add_argument("--resume", action="store_true",
+                        help="continue an interrupted block of --group (same --blocks, cases and settings): finished "
+                             "runs are kept, the rest is run in the same folders")
     parser.add_argument("--reuse-reference", action="store_true",
                         help="add challengers to an existing group (--group): reuse the stored reference results "
                              "of each block as budgets instead of running the reference again")
@@ -672,8 +750,9 @@ def main(argv=None, client_factory=None, now=None):
     instances_by_id = {i["case_id"]: i for i in instances}
 
     excluded = sorted(baseline_case_ids())
+    difficulties = list(dict.fromkeys(args.difficulties))
     cases = list(args.cases) if args.cases else select_cases(instances, set(excluded), args.cases_per_cell,
-                                                             args.case_seed)
+                                                             args.case_seed, difficulties)
     unknown = [c for c in cases if c not in instances_by_id]
     if unknown:
         raise SystemExit(f"Unknown case ids: {unknown}")
@@ -692,9 +771,11 @@ def main(argv=None, client_factory=None, now=None):
         "max_rounds": args.max_rounds,
         "time_budget_basis": args.budget_basis,
         "consistency": base_cfg["input"]["consistency"],
+        "max_tokens": base_cfg["llm"].get("max_tokens"),
         "reference_timeout_s": args.reference_timeout,
         "case_seed": args.case_seed,
         "cases_per_cell": args.cases_per_cell,
+        "difficulties": difficulties,
         "excluded_case_ids": excluded,
         "temperature": base_cfg["llm"]["temperature"],
         "n_cases": len(cases),
@@ -726,6 +807,12 @@ def main(argv=None, client_factory=None, now=None):
             done = logged & set(settings["challenger_models"])
             if done:
                 raise SystemExit(f"{folder.name} already contains finished runs of {sorted(done)}")
+    elif args.resume:
+        if not args.group:
+            raise SystemExit("--resume needs --group (the group with the interrupted block)")
+        if not group_folders(results_dir, group_id):
+            raise SystemExit(f"Group {group_id} not found in {results_dir}")
+        check_group(results_dir, group_id, blocks, cases, settings, allow_repeat_block=True)   # same cases/settings
     else:
         check_group(results_dir, group_id, blocks, cases, settings, args.allow_repeat_block)
 
@@ -751,7 +838,8 @@ def main(argv=None, client_factory=None, now=None):
     for block in blocks:
         block_now = now if block == blocks[0] and args.group is None else None
         folders += run_block(block, base_cfg, instances_by_id, cases, settings, categories, clients, results_dir,
-                             group_id, note=args.note, now=block_now, reuse_reference=args.reuse_reference)
+                             group_id, note=args.note, now=block_now, reuse_reference=args.reuse_reference,
+                             resume=args.resume)
     print(f"\nE4 group {group_id}: {len(blocks)} block(s) done.")
     print(f"Analysis: python loop_pipeline/experiments/e4_analysis.py --group {group_id}")
     return folders

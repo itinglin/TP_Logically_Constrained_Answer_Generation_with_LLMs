@@ -54,7 +54,7 @@ for path in (BASE_DIR, BASE_DIR.parent):   # loop_pipeline/ (for loop_checker) a
 
 from openai import OpenAI  # noqa: E402
 
-from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, is_solvable,  # noqa: E402
+from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, check_max_tokens, is_solvable,  # noqa: E402
                                              problem_from_text, run_loop)
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
@@ -96,6 +96,7 @@ def load_batch_config(path):
     if cfg["feedback"]["mode"] not in MODES:
         raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     check_consistency_mode(inp, path)
+    check_max_tokens(cfg["llm"], path)
     models = cfg["llm"]["model"]
     if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
         raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')

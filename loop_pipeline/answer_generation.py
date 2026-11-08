@@ -89,7 +89,20 @@ def load_config(path):
     if cfg["feedback"]["mode"] not in MODES:
         raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     check_consistency_mode(cfg["input"], path)
+    check_max_tokens(cfg["llm"], path)
     return cfg
+
+
+def check_max_tokens(llm, path):
+    """[llm] max_tokens (optional): output-token limit sent with every request.
+
+    Not set (default, as in all earlier experiments): no limit is sent and the server default applies
+    (4096 completion tokens on MAKI), which reasoning models such as qwen3.8-flash-next often use up on
+    Hard problems before they write the answer (empty reply, finish_reason = "length").
+    """
+    value = llm.get("max_tokens")
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+        raise ValueError(f"{path}: max_tokens must be a positive integer")
 
 
 def check_consistency_mode(inp, path):
@@ -386,6 +399,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print(f"\n=== Round {round_no}/{max_rounds}: sending {sending} to {model}...")
             start = time.perf_counter()
             sampling = {"seed": llm["seed"]} if llm.get("seed") is not None else {}
+            if llm.get("max_tokens") is not None:   # only sent when configured: older configs keep the server default
+                sampling["max_tokens"] = llm["max_tokens"]
             response = client.chat.completions.create(
                 model=model,
                 messages=messages,

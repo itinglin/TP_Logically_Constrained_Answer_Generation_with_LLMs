@@ -64,6 +64,44 @@ model overwrote it. With `--reuse-reference` the budgets come from the stored re
 (another day, so server load may differ); for a strictly same-day comparison run a new group with
 `--modes detailed minimal blind`.
 
+### E4-H - hard-only follow-up (detailed feedback, one block)
+
+**Why.** In E4 (all difficulties) round 1 was already right in about 75% of the Easy/Medium runs, so the
+loop had little room there; the gain was concentrated on Hard problems. Detailed feedback was shown to be
+the best feedback type by the feedback-type comparison, so E4-H runs only detailed feedback.
+
+**Questions (answered in this order).**
+1. Q1 - On which problems does the correction loop help? From the earlier E4 group, no new runs.
+2. Q2 - Can smaller models match the reference within its time on hard problems? (main question)
+3. Q3 - Where do the gains come from? Gain sources (logical correction vs syntax recovery, with exact
+   BTSR contributions) and edit locality: do the books that the model moves match the books the SHACL
+   violations point to, compared with random moves of the same size (permutation test)?
+
+| Element | Choice |
+|---|---|
+| Problems | 30 new Hard instances (15 solvable, 15 unsolvable, all pass the precheck), case ids `hardh_001`-`hardh_030`, disjoint (seed and content) from every earlier instance file: `Problem_instance_generator/generate_hard_holdout.py` |
+| Config | `configs/e4_hard_holdout.toml` (copy of `e4_shacl.toml`, **consistency = "shacl"**, only the hold-out CSV) |
+| Output tokens | `[llm] max_tokens = 32768` for every model (reference too). Without it MAKI stops `qwen3.8-flash-next` at 4096 completion tokens (in E4 it hit that limit in 65% of its Hard rounds and returned empty replies); 16384 would cut the reference, which used up to 21314 tokens in earlier runs. Check the limit first with `probe_max_tokens.py` |
+| Models | reference `qwen3.5-122b-thinking` (1 round); challengers `qwen3.8-flash-next`, `gemma4-12b`, `ministral-3-14b`, `qwen3.6-36b` |
+| Feedback | `detailed` only; at most 10 rounds; budget = reference end-to-end time on the same problem |
+| Blocks | one block (30 problems x 4 challengers = 120 challenger runs + 30 reference runs) |
+| Order | case-id order (the generator shuffled it), so solvable and unsolvable problems alternate |
+
+```bash
+python Problem_instance_generator/generate_hard_holdout.py          # already done; reproducible (seed 2027)
+python loop_pipeline/experiments/probe_max_tokens.py               # server accepts max_tokens? flash-next ends with "stop"?
+python loop_pipeline/experiments/e4_time_budget.py --config loop_pipeline/configs/e4_hard_holdout.toml \
+    --modes detailed --blocks 1 --difficulties Hard --cases-per-cell 15 --dry-run
+python loop_pipeline/experiments/e4_time_budget.py --config loop_pipeline/configs/e4_hard_holdout.toml \
+    --modes detailed --blocks 1 --difficulties Hard --cases-per-cell 15
+python loop_pipeline/experiments/e4_analysis.py --group <group_id>
+python loop_pipeline/experiments/e4_gain_sources.py --group <group_id> --q1-group 2026-11-07_2356_e4
+```
+
+`e4_gain_sources.py` writes `analysis/{group_id}_gain_sources/` (report.md, q1_difficulty.csv,
+q2_conditions.csv, q3_gain_sources.csv, q3_edit_transitions.csv, q3_edit_locality.csv).
+Tests: `python -m pytest -q tests/test_e4_hard_holdout.py`.
+
 ### Output
 
 ```
