@@ -235,104 +235,6 @@ The LLM models are prompted to answer in a way that fulfils several criteria: an
 
 
 % ========================================================================
-% 6. MODEL CATEGORIZATION AND SELECTION
-% Author: Xi Liu
-% ========================================================================
-\section{Model Categorization and Selection}
-
-To support subsequent experiments, we adopted a two-stage model selection approach that considers both overall performance and behavioral diversity. The aim was to obtain a representative set of models with different capabilities and failure patterns.
-
-\subsection{Performance-Based Classification}
-
-We first evaluated model performance using the Balanced Task Success Rate (BTSR), which assigns equal weight to solvable and unsolvable problems:
-
-\begin{equation}
-    \mathrm{BTSR} =
-    \frac{1}{2}\left(
-    \frac{S}{N_s} + \frac{U}{N_u}
-    \right),
-\end{equation}
-
-where $S$ and $U$ denote correctly solved solvable problems and correctly identified unsolvable problems respectively, and $N_s$ and $N_u$ denote the corresponding totals.
-
-Models were classified into four mutually exclusive categories based on final BTSR and Pareto efficiency, defined by maximizing BTSR and minimizing average LLM response time per problem.
-
-\begin{table}[htbp]
-\centering
-\caption{Model classification criteria.}
-\label{tab:model_categories}
-\begin{tabular}{cll}
-\hline
-\textbf{Category} & \textbf{Criterion} & \textbf{Interpretation} \\
-\hline
-A & BTSR $\geq 0.75$, Pareto-efficient & High-performing, efficient \\
-B & BTSR $\geq 0.75$, Pareto-dominated & High-performing, dominated \\
-C & $0.50 \leq$ BTSR $< 0.75$ & Intermediate performance \\
-D & BTSR $< 0.50$ & Below trivial reference \\
-\hline
-\end{tabular}
-\end{table}
-
-The threshold of 0.50 corresponds to the BTSR achieved by an always-\texttt{UNSOLVABLE} baseline. The threshold of 0.75 was chosen heuristically for exploratory model stratification rather than as a validated performance benchmark.
-
-Table~\ref{tab:model_assignments} presents the resulting classification of the 14 evaluated model configurations.
-
-\begin{table}[htbp]
-\centering
-\small
-\caption{Model assignments by performance category.}
-\label{tab:model_assignments}
-\begin{tabular}{@{}lp{0.77\linewidth}@{}}
-\hline
-\textbf{Category} & \textbf{Models} \\
-\hline
-A (2) &
-\texttt{qwen3.8-27b},
-\texttt{qwen3.8-27b-thinking} \\
-B (3) &
-\texttt{gemma4-26b-thinking},
-\texttt{qwen3.5-122b-thinking},
-\texttt{qwen3.6-36b-thinking} \\
-C (6) &
-\texttt{gemma4-12b},
-\texttt{maki-chat},
-\texttt{minicpm5-2b},
-\texttt{qwen3.5-122b},
-\texttt{qwen3.8-27b-short},
-\texttt{qwen3.8-flash-next} \\
-D (3) &
-\texttt{llama-3.3-70b},
-\texttt{ministral-3-14b},
-\texttt{qwen3.6-36b} \\
-\hline
-\end{tabular}
-\end{table}
-
-\subsection{Behavior-Based Representative Selection}
-
-Since models within the same category may exhibit different feedback responses and failure patterns, we applied a normalized weighted Manhattan distance to measure their behavioral differences:
-
-\begin{equation}
-d(a,b) =
-\frac{
-\sum_{j \in F_{ab}} w_j |x_{aj}-x_{bj}|
-}{
-\sum_{j \in F_{ab}} w_j
-},
-\end{equation}
-
-where $x_{aj}$ and $x_{bj}$ are normalized behavioral features, $w_j$ denotes the feature weight, and $F_{ab}$ contains features available for both models.
-
-The features covered four equally weighted dimensions: initial capability, feedback improvement, logical and syntactic correction, and output reliability. Unavailable features were excluded from pairwise comparisons, and the remaining weights were renormalized.
-
-Within each category, the pair with the largest behavioral distance was selected to maximize behavioral diversity. The resulting set was also checked for suitable within-family model-size comparisons.
-
-\subsection{Selection for Subsequent Experiments}
-
-The eight representative models served as a candidate pool rather than a fixed selection for all experiments. For each subsequent experiment, an appropriate subset was selected according to its specific research question, including feedback effectiveness, correction behavior, and differences across model size and capability tiers.
-
-
-% ========================================================================
 % 7. SMALL MODELS VS. BIG MODELS
 % Author: Eden
 % ========================================================================
@@ -404,139 +306,67 @@ A blind control (same neutral retry prompt, no checker in the loop) confirmed th
 Only 12 problems per block from one puzzle domain, so one problem shifts a rate by up to $\frac{1}{6}$ and intervals are descriptive. Model names are service aliases, so size effects are not isolated. Wall-clock time depends on server load. There is no checker-free retry control matched to the B2/Ours conditions, and the SHACL violations in the feedback are not anonymized.
 
 % ----------------------------------------------------------------
-% 8.2 Component Ablation
-% \label is set inside the subsection command below
+% 8.2 Feedback Type Ablation
+% Authors: Xi 
 % ----------------------------------------------------------------
-\subsection{Component Ablation}
-\label{sec:ablation}
-
-\paragraph{Goal and setup.}
-We ablate the closed loop one component at a time to measure what each contributes: (i) extra generation rounds, (ii) an external checker signal, (iii) diagnostic detail in the feedback, and (iv) the natural-language verbalizer. We use five models (\texttt{qwen3.8-27b-thinking}, \texttt{gemma4-26b-thinking}, \texttt{qwen3.8-flash-next}, \texttt{qwen3.6-36b}, \texttt{ministral-3-14b}), each run three times per variant on the full 30-problem benchmark.
-
-\paragraph{Variants and the component each contrast isolates.}
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{llll}
-\toprule
-Variant & What it provides & Contrast & Component isolated \\
-\midrule
-B1   & Single generation, no feedback & -- & Baseline \\
-S1   & Up to 5 rounds of self-review, no checker signal & S1 vs.\ B1 & Extra rounds alone \\
-B1.5 & Minimal pass/fail signal with conversation history & B1.5 vs.\ S1 & External checker signal \\
-B2   & Raw validator output & B2 vs.\ B1.5 & Diagnostic detail \\
-Ours & Detailed, verbalized feedback & Ours vs.\ B2 & Verbalizer \\
-\bottomrule
-\end{tabular}
-\caption{Ablation variants and the component each adjacent contrast isolates.}
-\end{table}
-
-B1.5, B2 and Ours run for at most 5 rounds and stop when the checker passes or the model outputs the strict \texttt{UNSOLVABLE} keyword. S1 has no checker signal and stops only on \texttt{UNSOLVABLE}. The last answer is scored.
-
-\paragraph{Metrics.}
-SSR is the share of solvable runs whose final answer passes the strict checker. FRR is the share of solvable runs answered \texttt{UNSOLVABLE}. UDR is the share of unsolvable runs answered with the strict \texttt{UNSOLVABLE} keyword. All tables are equal-model macro averages over five models and three repetitions.
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{lrrrr}
-\toprule
-Variant & SSR & UDR & FRR & BTSR \\
-\midrule
-B1   & 48.4\% & 60.4\% & 0.4\% & 54.4\% \\
-S1   & 41.3\% & 62.2\% & 4.0\% & 51.8\% \\
-B1.5 & 61.3\% & 73.8\% & 6.2\% & 67.6\% \\
-B2   & 74.2\% & 68.0\% & 2.7\% & 71.1\% \\
-Ours & 71.1\% & 68.4\% & 2.2\% & 69.8\% \\
-\bottomrule
-\end{tabular}
-\caption{Overall effectiveness (planned denominators; execution errors count as failures).}
-\end{table}
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{lrr}
-\toprule
-Component (contrast) & $\Delta$SSR (pp) & $\Delta$BTSR (pp) \\
-\midrule
-Extra rounds only (S1 $-$ B1)            & $-7.1$ & $-2.6$ \\
-External checker signal (B1.5 $-$ S1)    & $+20.0$ & $+15.8$ \\
-Diagnostic detail (B2 $-$ B1.5)          & $+12.9$ & $+3.5$ \\
-Verbalizer (Ours $-$ B2)                 & $-3.1$ & $-1.3$ \\
-\bottomrule
-\end{tabular}
-\caption{Component-wise absolute differences in percentage points.}
-\end{table}
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{lrrrrrr}
-\toprule
- & \multicolumn{3}{c}{SSR} & \multicolumn{3}{c}{UDR} \\
-\cmidrule(lr){2-4}\cmidrule(lr){5-7}
-Variant & Easy & Medium & Hard & Easy & Medium & Hard \\
-\midrule
-B1   & 70.0\% & 56.0\% & 27.8\% & 57.3\% & 63.3\% & 61.1\% \\
-S1   & 70.0\% & 45.3\% & 18.9\% & 62.7\% & 63.3\% & 61.1\% \\
-B1.5 & 85.0\% & 68.0\% & 40.0\% & 80.0\% & 76.7\% & 66.7\% \\
-B2   & 85.0\% & 78.7\% & 63.3\% & 65.3\% & 70.0\% & 68.9\% \\
-Ours & 80.0\% & 82.7\% & 55.6\% & 66.7\% & 68.3\% & 70.0\% \\
-\bottomrule
-\end{tabular}
-\caption{SSR and UDR by difficulty. Solvable cells aggregate 60/75/90 runs on Easy/Medium/Hard and unsolvable cells 75/60/90, so one run shifts a cell by about 1.1--1.7\,pp.}
-\end{table}
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{lrrrrr}
-\toprule
-Variant & Prompt tok. & Completion tok. & Total tok. & Latency (s) & Rounds to success$^{*}$ \\
-\midrule
-B1   & 2{,}379  & 2{,}742 & 5{,}121  & 19.9  & 1.00 \\
-S1   & 13{,}506 & 9{,}969 & 23{,}476 & 204.6 & N/A  \\
-B1.5 & 8{,}613  & 6{,}751 & 15{,}365 & 146.0 & 1.63 \\
-B2   & 11{,}097 & 5{,}107 & 16{,}204 & 97.5  & 1.80 \\
-Ours & 8{,}536  & 5{,}248 & 13{,}784 & 115.9 & 1.76 \\
-\bottomrule
-\end{tabular}
-\caption{Efficiency (per trajectory, equal-model macro average). $^{*}$Computed only over solved solvable tasks. N/A for S1, which always runs five rounds.}
-\end{table}
-
-\paragraph{Findings.}
-\begin{itemize}
-\item \textbf{The external checker signal is the largest single contributor.} Adding a pass/fail signal to the same multi-round loop raises SSR by 20.0\,pp and BTSR by 15.8\,pp, while extra rounds alone do not help (SSR $-7.1$\,pp). The gain is largest on Hard problems (SSR 27.8\% $\to$ 40.0\%--63.3\%).
-
-\item \textbf{Diagnostic detail adds a further gain that grows with difficulty.} B2 adds 12.9\,pp SSR over B1.5 overall. On Hard solvable problems, B1.5 reaches 40.0\% versus 63.3\% for B2 and 55.6\% for Ours, whereas on Easy problems B1.5 matches B2 (85.0\%). With only six Hard solvable problems this is suggestive rather than conclusive.
-
-\item \textbf{The verbalizer gives no accuracy gain, but reduces token cost for some models.} Ours is slightly below B2 in SSR (71.1\% vs.\ 74.2\%) and BTSR (69.8\% vs.\ 71.1\%). Pooled over difficulties, a paired problem-level bootstrap gives an SSR difference consistent with noise and a UDR difference within the confidence interval for zero.
-
-\item \textbf{Minimal feedback raises false refusals, which inflates its UDR.} B1.5 has the highest UDR (73.8\%) and the highest FRR (6.2\%), including a higher false-\texttt{UNSOLVABLE} rate on Easy solvable problems than B2 (5.0\% vs.\ 0.0\%). Since emitting \texttt{UNSOLVABLE} ends the loop, its higher Easy UDR (80.0\% vs.\ 65.3\% for B2) partly reflects correct refusals and partly false ones that happen to match.
-
-\item \textbf{Models near the ceiling cannot separate the components.} \texttt{qwen3.8-27b-thinking} already reaches 97.8\% SSR with B1 and 100\% with B1.5, B2 and Ours.
-\end{itemize}
-
-% ----------------------------------------------------------------
-% 8.3 Feedback Types
-% Authors: Zheng Fu & Xi Liu
-% ----------------------------------------------------------------
-\subsection{Feedback Types}
+\subsection{Feedback Type Ablation}
 \label{sec:feedback}
 
-This section examines how the type and granularity of feedback affects model behavior across rounds, complementing the component ablation with a finer-grained view of how models respond to different feedback signals.
+\paragraph{Research question.}
+Does identifying specific violations help models correct their answers more effectively than a general failure message? We compare Minimal feedback, raw SHACL reports, and Detailed feedback.
 
-We distinguish three qualitatively different feedback regimes corresponding to the ablation variants: (1) no external signal (S1), where the model only sees its own prior output and a generic retry instruction; (2) minimal pass/fail signal (B1.5), where the model is told whether its answer was accepted but not why it failed; and (3) diagnostic feedback (B2 and Ours), where the model receives the specific violated constraints, either as raw validator output or in verbalized natural language.
+\paragraph{Experimental design.}
+Following the pipeline update, we reran the feedback comparison on ten hard problems: six solvable and four unsolvable. Five models---\texttt{maki-chat}, \texttt{qwen3.8-27b}, \texttt{qwen3.6-36b}, \texttt{qwen3.5-122b}, and \texttt{gemma4-12b}---were evaluated once under each condition. All conditions used the same problems, initial prompt template, ontology, checker, temperature of 0.7, and a maximum of three rounds. Table~\ref{tab:feedback_modes} summarizes the feedback supplied in each condition. Full results and trajectory-level checks are available in the \href{https://github.com/itinglin/TP_Logically_Constrained_Answer_Generation_with_LLMs/blob/dec60d93fcb361780ddbad3de381851510429a84/loop_pipeline/analysis/shared_hard_10_feedback_ablation/feedback_type_analysis.md}{repository analysis}.
 
-The key observation from the ablation is that the transition from no signal to a pass/fail signal (S1 $\to$ B1.5) produces the largest jump in SSR (+20.0\,pp), while the transition from pass/fail to diagnostic content (B1.5 $\to$ B2) adds a further 12.9\,pp. The verbalization step (B2 $\to$ Ours) does not improve accuracy but slightly reduces token cost.
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Feedback conditions and excerpts for the same missing-link error. Shared headers and correction instructions are omitted from the Raw and Detailed examples.}
+\label{tab:feedback_modes}
+\begin{tabular}{@{}p{0.12\linewidth}p{0.27\linewidth}p{0.55\linewidth}@{}}
+\toprule
+\textbf{Feedback} & \textbf{Information provided} & \textbf{Example received by the model} \\
+\midrule
+Minimal & States that the answer is invalid, without identifying individual violations. & ``Your solution is not valid yet.'' \\
+\addlinespace
+Raw SHACL & Provides the validator report, including constraint metadata and human-readable error messages. & ``Conforms: False \ldots\ Source Shape: problem:TopicHierarchyShape \ldots\ Message: Topic OrganicChemistry has the parent topic(s) Chemistry in Rule 9, but your answer leaves them out.'' \\
+\addlinespace
+Detailed & Presents violations as numbered explanations, without the surrounding SHACL report metadata. & ``1. [Topic Hierarchy Consistency] \ldots\ Topic OrganicChemistry has the parent topic(s) Chemistry in Rule 9, but your answer leaves them out.'' \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-Feedback type interacts with difficulty. On Easy problems, minimal feedback (B1.5) is nearly as effective as detailed feedback (B2), both reaching 85.0\% SSR. On Hard problems the gap widens: B1.5 reaches 40.0\% while B2 reaches 63.3\%. This is consistent with the hypothesis that easy problems require few targeted corrections, while hard problems require the model to identify and fix multiple specific violations simultaneously.
+\paragraph{Results.}
+The experiment completed all 150 trajectories without execution errors. Table~\ref{tab:feedback_results} summarizes final correctness, successful repair, and token usage across the five models. Solvable success requires both a valid shelf assignment and a complete RDF graph consistent with the problem.
 
-Feedback type also interacts with model capability. For the strongest model (\texttt{qwen3.8-27b-thinking}), all feedback variants produce near-identical results because the baseline SSR is already near 100\%. For weaker models, the benefit of detailed feedback is larger in absolute terms but still leaves them well below the reference performance.
+\begin{table}[htbp]
+\centering
+\small
+\caption{Pooled feedback results: 30 solvable and 20 unsolvable trajectories per condition. Repairs count initially incorrect trajectories that finished correctly, including recoveries through shared confirmation. Tokens include prompt and completion tokens across all rounds, including unsuccessful attempts.}
+\label{tab:feedback_results}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Feedback} & \shortstack{\textbf{Solvable}\\\textbf{correct}} & \shortstack{\textbf{Unsolvable}\\\textbf{correct}} & \shortstack{\textbf{Overall}\\\textbf{correct}} & \shortstack{\textbf{Initial errors}\\\textbf{repaired}} & \shortstack{\textbf{Mean tokens}\\\textbf{per problem}} \\
+\midrule
+Minimal  & 19/30 & 15/20 & 34/50 (68\%) & 2/18  & 17{,}096 \\
+Raw SHACL & 27/30 & 16/20 & 43/50 (86\%) & 8/14  & 14{,}602 \\
+Detailed & 28/30 & 16/20 & 44/50 (88\%) & 11/17 & 13{,}986 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-A recurring failure mode is premature \texttt{UNSOLVABLE} declarations: after receiving a rejection, some models declare the problem unsolvable rather than attempting a correction. This behavior is more prevalent under minimal feedback (B1.5 FRR 6.2\%) than under diagnostic feedback (B2 FRR 2.7\%, Ours FRR 2.2\%), suggesting that knowing \textit{what} went wrong reduces the tendency to give up.
+Raw and Detailed achieved higher final correctness and used fewer tokens per problem than Minimal. Detailed used approximately 4.2\% fewer tokens than Raw overall. However, the two conditions differed by only one correct final answer: four paired model--problem outcomes favored Detailed, while three favored Raw. Initial answers were sampled independently, so the repair denominators represent different error sets rather than repeated corrections of the same answer.
+
+\paragraph{Conclusion.}
+Raw and Detailed performed better than Minimal on this hard problem set. Both corrected more initial errors and required fewer tokens per problem overall. The results favor providing specific diagnostic information rather than asking the model to retry without explaining what failed.
+
+A closer inspection shows that much of the improvement involved completing or correcting the RDF graph. Fourteen of the sixteen solvable repairs under Raw and Detailed began with violations involving copied facts or ontology relations. In three failed Minimal trajectories, the shelf assignments were already feasible, but the graphs omitted required \texttt{:ParentTopic} links. Those omissions persisted because the generic feedback did not identify them. Raw and Detailed named the missing relations, allowing the models to address the actual validation errors. These gains therefore concern graph completeness as well as problem solving; they should not all be interpreted as improvements in assignment reasoning.
+
+There was little difference between Raw and Detailed overall. Raw reports already contained the human-readable constraint messages used in Detailed feedback, so both often supplied the same information needed for correction. Detailed had slightly higher correctness and lower pooled token usage, but neither advantage was consistent across models. For example, Gemma used fewer tokens with Raw than with Detailed. The lower pooled token total also mainly reflected shorter completions, rather than fewer aggregate prompt tokens.
+
+Model-specific behavior explains some further differences. Qwen3.8 answered all six solvable problems correctly in its first round under Detailed, so its perfect final score did not result from feedback-driven repair. Qwen3.6 repaired four initially invalid graphs under Detailed, all involving missing hierarchy links, but frequently used alternatives or misspellings of \texttt{UNSOLVABLE} on unsolvable problems. Eleven of its twelve unsolvable trajectories failed the required response protocol. Its low strict UDR therefore reflects an output-compliance problem as well as any difficulty recognizing infeasibility.
+
+These findings are exploratory: the experiment contains ten problems and one repetition per condition, with independently generated initial answers. They support specific validator feedback for producing complete, valid RDF answers, but do not establish a general advantage of Detailed over Raw.
 
 % ----------------------------------------------------------------
 % 8.4 Temperature Sensitivity
@@ -644,7 +474,7 @@ Sprint overview and objectives (Section~1); temperature sensitivity experiments 
 \textit{To be filled in by Guotao.}
 
 \item[Xi Liu (2113820)]
-\textit{To be filled in by Xi.}
+Feedback type ablation experiments and analysis (Section~\ref{sec:feedback}), including feedback comparison, repair behavior, token usage, and report writing.
 
 \item[Eden (2266283)]
 \textit{To be filled in by Eden.}
