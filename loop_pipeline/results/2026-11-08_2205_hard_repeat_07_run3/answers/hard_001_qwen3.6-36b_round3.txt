@@ -1,0 +1,194 @@
+To solve this problem, we must assign each book to exactly one shelf while satisfying all rules. The previous attempt failed due to two main issues:
+1.  **Missing Topic Hierarchy:** The `:ParentTopic` relationships defined in Rule 9 were not included in the RDF graph.
+2.  **Topic Compatibility Violation:** The assignment of books to shelves violated Rule 3. Specifically, Book B1 (Physics) was placed on Shelf S1 with books B3, B4, B8, B12. However, B3 (Optics), B4 (Mechanics), B8 (Mechanics), and B12 (Optics) all have **Physics** as their top-level topic, while B1 has **Physics** as its top-level topic. Wait, let's re-read Rule 3 carefully.
+
+    *Rule 3:* "All books stored on the same shelf must have the same top-level topic... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+    Let's check the topics again:
+    *   B1: `:Physics`. Parent: None (Top-level). Top-level: Physics.
+    *   B3: `:Optics`. Parent: `:Physics`. Top-level: Physics.
+    *   B4: `:Mechanics`. Parent: `:Physics`. Top-level: Physics.
+    *   B8: `:Mechanics`. Parent: `:Physics`. Top-level: Physics.
+    *   B12: `:Optics`. Parent: `:Physics`. Top-level: Physics.
+
+    According to Rule 3, B1, B3, B4, B8, and B12 **all** have the same top-level topic (Physics). Therefore, they **can** be on the same shelf. The error message from the previous run stated: "shelf S1 holds book B1 (Physics) and book B12 (Optics), but these topics do not have the same top-level topic." This implies the validator did not recognize the `:ParentTopic` links, so it treated `:Optics` and `:Physics` as having different top-level topics. By including the `:ParentTopic` links, the validator should correctly identify them as sharing the top-level topic `:Physics`.
+
+    Similarly for S3:
+    *   B2: `:MolecularBiology`. Parent: `:Biology`. Top-level: Biology.
+    *   B7: `:Genetics`. Parent: `:Biology`. Top-level: Biology.
+    They share the top-level topic `:Biology`.
+
+    The previous assignment logic was actually correct regarding shelf content, but the RDF graph was missing the crucial `:ParentTopic` triples required for the validator to infer topic compatibility.
+
+    Let's double-check all constraints with the correct hierarchy.
+
+    **Shelf Assignments:**
+    *   **S1 (Cap 5, Oversized, Special):**
+        *   Books: B1 (Physics, N, NR), B3 (Optics, N, R), B4 (Mechanics, N, R), B8 (Mechanics, N, NR), B12 (Optics, N, NR).
+        *   Topics: All Top-Level Physics. OK.
+        *   Size: Oversized shelf holds Normal books. OK.
+        *   Collection: Special holds Rare (B3, B4) and Non-Rare (B1, B8, B12). OK.
+        *   Capacity: 5/5. OK.
+        *   Series: None. OK.
+
+    *   **S2 (Cap 3, Oversized, General):**
+        *   Books: B5 (Biology, N, NR, S1), B9 (Biology, N, NR, S1), B11 (Biology, L, NR, S1).
+        *   Topics: All Top-Level Biology. OK.
+        *   Size: Oversized shelf holds Normal (B5, B9) and Large (B11). OK.
+        *   Collection: General holds Non-Rare. OK.
+        *   Capacity: 3/3. OK.
+        *   Series: All Series1. Shelf contains only Series1 books. OK.
+
+    *   **S3 (Cap 2, Oversized, Special):**
+        *   Books: B2 (MolecularBiology, L, R), B7 (Genetics, L, NR).
+        *   Topics: MolecularBiology (Parent Biology) and Genetics (Parent Biology). Top-Level Biology. OK.
+        *   Size: Oversized shelf holds Large books. OK.
+        *   Collection: Special holds Rare (B2) and Non-Rare (B7). OK.
+        *   Capacity: 2/2. OK.
+        *   Series: None. OK.
+
+    *   **S4 (Cap 1, Normal, Special):**
+        *   Books: B10 (OrganicChemistry, N, NR).
+        *   Topics: OrganicChemistry (Parent Chemistry). Top-Level Chemistry. OK.
+        *   Size: Normal shelf holds Normal book. OK.
+        *   Collection: Special holds Non-Rare. OK.
+        *   Capacity: 1/1. OK.
+        *   Series: None. OK.
+
+    *   **S5 (Cap 2, Oversized, General):**
+        *   Books: B6 (Genetics, N, NR).
+        *   Topics: Genetics (Parent Biology). Top-Level Biology. OK.
+        *   Size: Oversized shelf holds Normal book. OK.
+        *   Collection: General holds Non-Rare. OK.
+        *   Capacity: 1/2. OK.
+        *   Series: None. OK.
+
+    All rules are satisfied. The key fix is including all `:ParentTopic` links in the RDF graph.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Physics a :Topic .
+:MolecularBiology a :Topic .
+:Optics a :Topic .
+:Mechanics a :Topic .
+:Biology a :Topic .
+:Genetics a :Topic .
+:OrganicChemistry a :Topic .
+:InorganicChemistry a :Topic .
+:Chemistry a :Topic .
+
+# Parent Topic Hierarchy (Rule 9)
+:ParentTopic :MolecularBiology :Biology .
+:ParentTopic :Genetics :Biology .
+:ParentTopic :OrganicChemistry :Chemistry .
+:ParentTopic :InorganicChemistry :Chemistry .
+:ParentTopic :Mechanics :Physics .
+:ParentTopic :Optics :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Books
+:B1 a :Book ;
+    :bookTopic :Physics ;
+    :storedOn :S1 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean .
+
+:B2 a :Book ;
+    :bookTopic :MolecularBiology ;
+    :storedOn :S3 ;
+    :bookSize :Large ;
+    :isRare "true"^^xsd:boolean .
+
+:B3 a :Book ;
+    :bookTopic :Optics ;
+    :storedOn :S1 ;
+    :bookSize :Normal ;
+    :isRare "true"^^xsd:boolean .
+
+:B4 a :Book ;
+    :bookTopic :Mechanics ;
+    :storedOn :S1 ;
+    :bookSize :Normal ;
+    :isRare "true"^^xsd:boolean .
+
+:B5 a :Book ;
+    :bookTopic :Biology ;
+    :storedOn :S2 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :series :Series1 .
+
+:B6 a :Book ;
+    :bookTopic :Genetics ;
+    :storedOn :S5 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean .
+
+:B7 a :Book ;
+    :bookTopic :Genetics ;
+    :storedOn :S3 ;
+    :bookSize :Large .
+
+:B8 a :Book ;
+    :bookTopic :Mechanics ;
+    :storedOn :S1 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean .
+
+:B9 a :Book ;
+    :bookTopic :Biology ;
+    :storedOn :S2 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean ;
+    :series :Series1 .
+
+:B10 a :Book ;
+    :bookTopic :OrganicChemistry ;
+    :storedOn :S4 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean .
+
+:B11 a :Book ;
+    :bookTopic :Biology ;
+    :storedOn :S2 ;
+    :bookSize :Large ;
+    :isRare "false"^^xsd:boolean ;
+    :series :Series1 .
+
+:B12 a :Book ;
+    :bookTopic :Optics ;
+    :storedOn :S1 ;
+    :bookSize :Normal ;
+    :isRare "false"^^xsd:boolean .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity "5"^^xsd:integer ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S2 a :Shelf ;
+    :capacity "3"^^xsd:integer ;
+    :shelfSize :Oversized .
+
+:S3 a :Shelf ;
+    :capacity "2"^^xsd:integer ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S4 a :Shelf ;
+    :capacity "1"^^xsd:integer ;
+    :collection :Special .
+
+:S5 a :Shelf ;
+    :capacity "2"^^xsd:integer ;
+    :shelfSize :Oversized ;
+    :collection :General .
+```
