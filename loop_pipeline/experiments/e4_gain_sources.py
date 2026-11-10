@@ -12,13 +12,19 @@ The three questions build on each other:
             logical correction, syntax recovery, late UNSOLVABLE or other; round-1 successes that were
             only reached after the budget are losses. The BTSR contributions add up exactly to
             BTSR within budget - BTSR@1.
+            Logical corrections are split by the round-1 violations: *assignment* (a placement rule,
+            Rules 2-7, is violated) or *graph completeness* (only Rule 1, the topic hierarchy / Rule 9 or the
+            book and shelf consistency checks: the graph omits or misstates given facts, the placements
+            may already be valid). Only assignment corrections say something about assignment reasoning.
         (b) Edit locality: for every round k -> k+1 transition that starts from a parseable answer with
             SHACL violations (Rules 1-9 and the consistency checks; same definition as a logical-correction
             opportunity) on a solvable problem, the books whose shelf changed are compared
             with the books the violations point to ("flagged": named in a violation, or placed on a shelf
             named in a violation). If the model used the logical-correction information, changed books are
             flagged far more often than if the same number of books had been moved at random
-            (chance = flagged / all books). A permutation test gives the one-sided p-value.
+            (chance = flagged / all books). A permutation test gives the one-sided p-value; p_exact is
+            the same test computed exactly (sum of independent hypergeometric counts). Subsets restricted
+            to transitions with assignment violations show whether the placement edits follow the feedback.
             Also reported: the share of flagged violations that are gone in round k+1 and the rule
             violations that are new in round k+1.
 
@@ -39,6 +45,7 @@ Run from the repository root:
 from __future__ import annotations
 
 import argparse
+import math
 import random
 import re
 import statistics
@@ -60,6 +67,21 @@ SHELF_ID = re.compile(r"\bS\d+\b")
 PERMUTATIONS = 10_000
 PERMUTATION_SEED = 0
 GAIN_TYPES = ("logical_correction", "syntax_recovery", "late_unsolvable", "other")
+# Placement rules (where books are put). Every other rule violation (Rule 1, Rule 9 / Topic Hierarchy
+# Consistency, Book / Shelf Consistency, Given facts) is about an incomplete or wrong copy of given facts.
+ASSIGNMENT_RULES = frozenset({"Rule 2", "Rule 3", "Rule 4", "Rule 5", "Rule 6", "Rule 7"})
+CORRECTION_KINDS = ("assignment", "completeness")
+
+
+def violation_class(rules):
+    """'assignment' if a placement rule (Rules 2-7) is among the rules, else 'completeness'."""
+    return "assignment" if set(rules) & ASSIGNMENT_RULES else "completeness"
+
+
+def run_class(run):
+    """Violation class of a run's round-1 answer (None if round 1 had no rule violation)."""
+    rules = (run["_rounds"][0].get("by_rule") or {}).keys()
+    return violation_class(rules) if rules else None
 
 
 # ---------------------------------------------------------------- Q1: difficulty (earlier group)
@@ -133,6 +155,10 @@ def gain_rows(runs):
                             if row["btsr1"] is not None and row["btsr_within_budget"] is not None else None)
         row["lc_opportunities"] = sum(r["lc_opportunity"] for r in rs)
         row["lc_rate_within_budget"] = A.rate(row["logical_correction"], row["lc_opportunities"])
+        for kind in CORRECTION_KINDS:
+            row[f"{kind}_correction"] = sum(1 for r in rs if gain_type(r) == "logical_correction"
+                                            and run_class(r) == kind)
+            row[f"{kind}_opportunities"] = sum(1 for r in rs if r["lc_opportunity"] and run_class(r) == kind)
         row["sr_opportunities"] = sum(r["sr_opportunity"] for r in rs)
         row["sr_rate_within_budget"] = A.rate(row["syntax_recovery"], row["sr_opportunities"])
         gains = sum(row[k] for k in GAIN_TYPES)
@@ -210,6 +236,7 @@ def transition_rows(runs, data):
                 "violations": len(keys_now), "violations_resolved": len(keys_now - keys_next),
                 "violations_new": len(keys_next - keys_now),
                 "rules": ";".join(sorted({v["rule"] for v in violations})),
+                "violation_class": violation_class({v["rule"] for v in violations}),
             })
     return rows
 
@@ -231,14 +258,43 @@ def permutation_p(transitions, resamples=PERMUTATIONS, seed=PERMUTATION_SEED):
     return (at_least + 1) / (resamples + 1)
 
 
+def exact_p(transitions):
+    """Exact one-sided p-value of the same test: the flagged hits of random edits are independent
+    hypergeometric counts per transition; P(their sum >= observed)."""
+    moved = [t for t in transitions if t["changed"] > 0]
+    if not moved:
+        return None
+    observed = sum(t["changed_flagged"] for t in moved)
+    dist = [1.0]
+    for t in moved:
+        n_all, n_flag, n_moved = t["books"], t["flagged"], t["changed"]
+        hyper = [math.comb(n_flag, k) * math.comb(n_all - n_flag, n_moved - k) / math.comb(n_all, n_moved)
+                 for k in range(n_moved + 1)]
+        new = [0.0] * (len(dist) + len(hyper) - 1)
+        for i, a in enumerate(dist):
+            for j, b in enumerate(hyper):
+                new[i + j] += a * b
+        dist = new
+    return min(1.0, sum(dist[observed:]))
+
+
+LOCALITY_SUBSETS = (
+    ("all transitions", lambda t: True),
+    ("runs with a logical correction", lambda t: t["run_logical_correction"]),
+    ("assignment violations", lambda t: t["violation_class"] == "assignment"),
+    ("assignment violations, runs with a logical correction",
+     lambda t: t["violation_class"] == "assignment" and t["run_logical_correction"]),
+)
+
+
 def locality_rows(transitions, resamples=PERMUTATIONS):
-    """Pooled edit locality per challenger x mode and per subset (all / transitions of successful corrections)."""
+    """Pooled edit locality per challenger x mode and per subset (LOCALITY_SUBSETS)."""
     groups = defaultdict(list)
     for t in transitions:
         for model in (t["model"], "all challengers"):
-            groups[(model, t["feedback_mode"], "all transitions")].append(t)
-            if t["run_logical_correction"]:
-                groups[(model, t["feedback_mode"], "runs with a logical correction")].append(t)
+            for subset, keep in LOCALITY_SUBSETS:
+                if keep(t):
+                    groups[(model, t["feedback_mode"], subset)].append(t)
     rows = []
     for (model, mode, subset), ts in groups.items():
         moved = [t for t in ts if t["changed"] > 0]
@@ -256,8 +312,11 @@ def locality_rows(transitions, resamples=PERMUTATIONS):
             "violations": violations, "resolved_share": A.rate(sum(t["violations_resolved"] for t in ts), violations),
             "new_per_transition": (sum(t["violations_new"] for t in ts) / len(ts)) if ts else None,
             "p_value": permutation_p(ts, resamples),
+            "p_exact": exact_p(ts),
         })
-    return sorted(rows, key=lambda r: (r["model"] == "all challengers", r["model"], r["subset"]))
+    subset_order = [s for s, _ in LOCALITY_SUBSETS]
+    return sorted(rows, key=lambda r: (r["model"] == "all challengers", r["model"],
+                                       subset_order.index(r["subset"])))
 
 
 # ---------------------------------------------------------------- report
@@ -305,12 +364,15 @@ def q2_lines(conditions, rescored):
 def gain_table(gains):
     rows = [[f"`{r['model']}`" if r["model"] != "all challengers" else "**all challengers**", r["feedback_mode"],
                f"{r['logical_correction']}/{r['lc_opportunities']} ({pct(r['lc_rate_within_budget'])})",
+               f"{r['assignment_correction']}/{r['assignment_opportunities']}",
+               f"{r['completeness_correction']}/{r['completeness_opportunities']}",
                f"{r['syntax_recovery']}/{r['sr_opportunities']} ({pct(r['sr_rate_within_budget'])})",
                r["late_unsolvable"], r["other"], r["lost_round1_success"], pct(r["logical_share_of_gains"]),
                f"{r['logical_correction_btsr']:+.3f}", f"{r['syntax_recovery_btsr']:+.3f}",
                f"{r['late_unsolvable_btsr'] + r['other_btsr']:+.3f}", f"{r['lost_btsr']:+.3f}",
                A.fmt(r["btsr_gain"])] for r in gains]
-    return A.table(["Challenger", "Mode", "Logical correction", "Syntax recovery", "Late UNSOLVABLE", "Other",
+    return A.table(["Challenger", "Mode", "Logical correction", "of which assignment", "of which graph completeness",
+                    "Syntax recovery", "Late UNSOLVABLE", "Other",
                     "Lost", "Logical share of gains", "BTSR logical", "BTSR syntax", "BTSR other", "BTSR lost",
                     "BTSR gain"], rows)
 
@@ -319,12 +381,15 @@ def q3_lines(gains, locality, resamples=PERMUTATIONS, gains_rescored=None):
     l_rows = [[f"`{r['model']}`" if r["model"] != "all challengers" else "**all challengers**", r["feedback_mode"],
                r["subset"], r["transitions"], r["unchanged_transitions"],
                f"{r['changed_flagged']}/{r['changed_books']} ({pct(r['precision'])})", pct(r["chance"]),
-               A.fmt(r["lift"], 2), A.fmt(r["p_value"], 4), pct(r["mean_share_changed"]),
+               A.fmt(r["lift"], 2), A.fmt(r["p_value"], 4), A.fmt(r["p_exact"], 4), pct(r["mean_share_changed"]),
                pct(r["resolved_share"]), A.fmt(r["new_per_transition"], 2)] for r in locality]
     return ["## Q3 - Where do the gains come from?", "",
             "### Q3a - Gain sources", "",
             "Runs that failed in round 1 and succeeded within the budget, by type. *Logical correction*: solvable, "
-            "round 1 parseable with rule violations, later valid. *Syntax recovery*: round 1 not parseable, later "
+            "round 1 parseable with rule violations, later valid; split into *assignment* (round 1 violates a "
+            "placement rule, Rules 2-7) and *graph completeness* (round 1 only omits or misstates given facts: Rule 1, "
+            "topic hierarchy / Rule 9, book or shelf consistency; the placements may already be valid). Only "
+            "assignment corrections bear on assignment reasoning. *Syntax recovery*: round 1 not parseable, later "
             "success. *Late UNSOLVABLE*: unsolvable, round 1 tried a solution, a later round answered UNSOLVABLE. "
             "*Lost*: round-1 success that only finished after the budget. The BTSR columns add up to the BTSR gain "
             "(within budget - round 1).", "",
@@ -339,12 +404,14 @@ def q3_lines(gains, locality, resamples=PERMUTATIONS, gains_rescored=None):
             "violations (Rules 1-9 and consistency checks) and end in a parseable answer. *Flagged* books are named in a violation or "
             "stand on a shelf named in one. *Precision*: changed books that were flagged. *Chance*: expected "
             "precision if the same number of books had been moved at random. *Lift* = precision / chance; "
-            f"*p*: one-sided permutation test ({resamples} resamples). *Resolved*: share of the round-k "
+            f"*p*: one-sided permutation test ({resamples} resamples); *p exact*: the same test computed "
+            "exactly. *Assignment violations*: transitions whose round-k answer violates a placement rule "
+            "(Rules 2-7). *Resolved*: share of the round-k "
             "rule violations that are gone in round k+1; *new*: rule violations per transition that were not "
             "there before. *Unchanged*: the next answer keeps every placement (e.g. it only adds missing "
             ":ParentTopic links or facts).", "",
             A.table(["Challenger", "Mode", "Subset", "Transitions", "Unchanged", "Changed books flagged",
-                      "Chance", "Lift", "p", "Books changed (mean share)", "Violations resolved",
+                      "Chance", "Lift", "p", "p exact", "Books changed (mean share)", "Violations resolved",
                       "New violations"], l_rows), "",
             "Reading: a lift clearly above 1 (small p) means the model moved the books the violations point to, "
             "not random ones, i.e. it used the logical-correction information. A small mean share of changed "

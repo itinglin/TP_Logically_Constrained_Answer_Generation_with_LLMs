@@ -148,6 +148,8 @@ def test_gain_sources_add_up_to_the_btsr_gain(run):
     rows = list(csv.DictReader(open(run["out"] / "q3_gain_sources.csv", encoding="utf-8")))
     qwen = next(r for r in rows if r["model"] == "qwen3.6-36b")
     assert int(qwen["logical_correction"]) == 3 and int(qwen["syntax_recovery"]) == 0
+    # the fake breaks Rule 4 (shelf capacity), a placement rule -> all three are assignment corrections
+    assert int(qwen["assignment_correction"]) == 3 and int(qwen["completeness_correction"]) == 0
     parts = sum(float(qwen[f"{k}_btsr"]) for k in gs.GAIN_TYPES) + float(qwen["lost_btsr"])
     assert parts == pytest.approx(float(qwen["btsr_gain"]))
 
@@ -158,6 +160,7 @@ def test_edit_locality_finds_the_targeted_edit(run):
     assert len(rows) == 3 and all(r["model"] == "qwen3.6-36b" and r["next_round_valid"] == "True" for r in rows)
     # every book that the fake moves back stands on the over-full shelf named by Rule 4 -> all flagged
     assert all(int(r["changed"]) > 0 and r["changed_flagged"] == r["changed"] for r in rows)
+    assert all(r["violation_class"] == "assignment" for r in rows)
     report = (run["out"] / "report.md").read_text(encoding="utf-8")
     assert [line[:5] for line in report.splitlines() if line.startswith("## Q")] == ["## Q2", "## Q3"]   # no Q1 group
 

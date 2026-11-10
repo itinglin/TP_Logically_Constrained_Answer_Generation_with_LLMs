@@ -306,17 +306,11 @@ round, and recover to around 75\% at most after feedback.
 \label{sec:e4h}
 
 \paragraph{Research question.}
-Can smaller models, when supported by the SHACL feedback loop, achieve performance comparable to a larger reasoning model while staying within the time required by the larger model to answer the same problem?
+Can smaller models, supported by the SHACL feedback loop, match a larger reasoning model within the time the larger model needs for the same problem?
 
 \paragraph{Experimental design.}
-We used \texttt{qwen3.5-122b-thinking} as the reference model, evaluated with a single generation round. Four challenger models---\texttt{gemma4-12b}, \texttt{qwen3.8-flash-next}, \texttt{qwen3.6-36b}, and \texttt{ministral-3-14b}---were evaluated with up to ten rounds of detailed SHACL feedback.
+The reference model \texttt{qwen3.5-122b-thinking} answered once. Four challengers---\texttt{gemma4-12b}, \texttt{qwen3.8-flash-next}, \texttt{qwen3.6-36b}, and \texttt{ministral-3-14b}---received up to ten rounds of detailed SHACL feedback, but only within the reference's time on the same problem. An earlier evaluation over all difficulties guided the design (Table~\ref{tab:e4h_q1}): the challengers already solved 83\% of Easy and 88\% of Medium problems in the first round, but only 60\% of Hard ones, where feedback added seven successful runs; six of them corrected rule violations in parseable answers, four in book placements. The main comparison therefore used 30 new Hard problems (15 solvable, 15 unsolvable). Performance was measured with BTSR; all models used a temperature of 0.7 and the same output limit and validation procedure.
 
-The experiment was conducted in two stages. First, we examined results from an earlier evaluation covering Easy, Medium, and Hard problems to identify where additional feedback could make the greatest difference. Since the challengers already achieved high first-round success on Easy and Medium problems, the subsequent comparison focused on Hard problems. For this comparison, we used 30 new problems, consisting of 15 solvable and 15 unsolvable instances, which had not been used in the earlier evaluation.
-
-Each challenger was given the time that the reference model required to answer the same problem. Performance was measured using BTSR. All models used a temperature of 0.7 and the same output limit and validation procedure.
-
-\paragraph{Results.}
-The earlier evaluation examined whether additional feedback could improve performance across different problem difficulties. As shown in Table~\ref{tab:e4h_q1}, the challengers already achieved relatively high first-round success rates on Easy and Medium problems (83\% and 88\%, respectively), leaving little room for further improvement. On Hard problems, however, their first-round success rate was only 60\%. Additional feedback increased the number of successful runs by seven, six of which resulted from correcting logical constraint violations. Based on these findings, the main comparison focused on Hard problems.
 \begin{table}[h!]
 \centering
 \small
@@ -333,9 +327,10 @@ Hard   & 12/12 & 29/48 (60\%) & 36/48 (75\%) & +7 & 6 of 10 \\
 \end{tabular}
 \end{table}
 
-The results on the 30 new Hard problems are presented in Table~\ref{tab:e4h_q2}. BTSR@1 denotes the success rate using only the initial model response, while BTSR includes the improvements achieved through subsequent feedback rounds. The reported 95\% confidence intervals (CI) describe the difference in BTSR between each challenger and the reference.
+\paragraph{Results.}
+Table~\ref{tab:e4h_q2} reports BTSR@1 (first answer only), BTSR within the time budget, and the 95\% confidence interval (CI) of the difference to the reference.
 
-Two challengers, \texttt{qwen3.8-flash-next} and \texttt{qwen3.6-36b}, exceeded the reference model's BTSR of 0.900, reaching 1.000 and 0.967, respectively. Both did so using approximately one-third of the reference's response time. \texttt{gemma4-12b} achieved a slightly lower BTSR of 0.867, while \texttt{ministral-3-14b} performed considerably worse, with a BTSR of 0.500. The confidence interval for Gemma includes zero, so the results do not establish a clear performance difference from the reference.
+Two challengers, \texttt{qwen3.8-flash-next} and \texttt{qwen3.6-36b}, exceeded the reference model's BTSR of 0.900, reaching 1.000 and 0.967, respectively, in about one-third of the reference's time. \texttt{gemma4-12b} reached 0.867, with a CI that includes zero. \texttt{ministral-3-14b} reached only 0.500: it often answered \texttt{UNSOLVABLE} to solvable problems, and further feedback did not change this.
 
 \begin{table}[h!]
 \centering
@@ -357,29 +352,27 @@ ministral-3-14b & 0.500 & 0.500 & [-0.57, -0.23] & 3/15 & 12/15 & 22 (0.23) & 5,
 \end{tabular}}
 \end{table}
 
-These results suggest that the feedback loop can help some smaller models reach or even exceed the performance of a larger reasoning model within a substantially shorter time. However, this improvement was not consistent across all challengers. In particular, \texttt{ministral-3-14b} frequently responded with \texttt{UNSOLVABLE} even when a valid solution existed, indicating that repeated feedback alone was insufficient to overcome its initial difficulties.
+To understand where the gains came from, we examined runs in which an initially incorrect answer became correct within the budget. None of the 15 initially unparseable answers recovered; all nine corrections started from a parseable answer with SHACL violations (nine of 14 such cases). We split them by the first-round violations. Six were \emph{graph-completeness} corrections: the answer omitted required \texttt{:ParentTopic} links or misstated given book facts, and the next answer resolved exactly these violations, in five cases without moving any book. Only three were \emph{assignment} corrections of violated placement rules (Rules 2--7), two of them by \texttt{qwen3.6-36b}. Much of the gain therefore reflects more complete answer graphs rather than better assignment reasoning, consistent with Section~\ref{sec:feedback}.
 
-To understand how the feedback loop contributed to these results, we examined cases in which an initially incorrect answer became correct in a later round. Most successful improvements came from correcting logical constraint violations in otherwise parseable answers. Specifically, nine of the fourteen observed opportunities for logical correction resulted in a valid answer, accounting for most of the overall BTSR improvement. By contrast, the models did not successfully recover from initially unparseable answers in the cases observed. \texttt{qwen3.6-36b} accounted for six of the nine logical corrections.
-
-To check whether these corrections actually follow the feedback, we looked at the 13 round-to-round transitions on solvable problems where an answer with SHACL violations was followed by a parseable answer. For each transition, we compared the books the model moved with the books the violations named (\emph{flagged}). As shown in Table~\ref{tab:e4h_lift}, moved books were flagged 1.4--1.5 times as often as random moves of the same number of books would predict (\emph{lift}); $p$ is the share of 10{,}000 random reshuffles that hit at least as many flagged books. The test rests on only 13 transitions, most of them from \texttt{qwen3.6-36b}.
+To check whether placement repairs follow the feedback, we took the seven round-to-round transitions that started from an answer with placement violations and compared the books the model moved with the books the violations named (\emph{flagged}). As shown in Table~\ref{tab:e4h_lift}, moved books were flagged about 1.4 times as often as random moves of the same number of books would predict (\emph{lift}; $p$ from an exact one-sided test). This evidence rests on only seven transitions from two models.
 
 \begin{table}[h!]
 \centering
 \small
-\caption{Edit locality: moved books that the feedback flagged, compared with random moves.}
+\caption{Edit locality for placement violations: moved books that the feedback flagged, compared with random moves.}
 \label{tab:e4h_lift}
 \begin{tabular}{lccccc}
 \toprule
 \textbf{Transitions} & \textbf{Moved} & \textbf{Flagged} & \textbf{Expected (random)} & \textbf{Lift} & \textbf{$p$} \\
 \midrule
-All (13) & 38 & 24 (63\%) & 17.0 (45\%) & 1.42 & 0.0003 \\
-Ending in a logical corr.\ (10) & 28 & 15 (54\%) & 10.1 (36\%) & 1.49 & 0.0045 \\
+All with placement violations (7) & 30 & 22 (73\%) & 15.8 (53\%) & 1.39 & 0.002 \\
+In runs ending valid (4) & 20 & 13 (65\%) & 8.9 (45\%) & 1.46 & 0.011 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \paragraph{Conclusion.}
-The experiment shows that feedback can allow some smaller models to match or exceed a larger reasoning model on Hard problems while using considerably less time. However, the benefit depends on the model: the strongest improvements came from models that could produce a reasonable initial answer and then use the validator's feedback to correct specific logical errors. The edit-locality test supports this: when models moved books, they mostly moved the ones the feedback named rather than rewriting the answer. Models that struggled to generate a valid initial response benefited much less from additional rounds.
+The experiment shows that feedback can allow some smaller models to match or exceed a larger reasoning model on Hard problems while using considerably less time. However, the benefit depends on the model: the strongest improvements came from models that could produce a reasonable initial answer and then act on the validator's feedback. Most corrections completed the answer graph rather than repairing book placements; where placements were repaired, models mostly moved the books the feedback named. Models that struggled to generate a valid initial response benefited much less from additional rounds.
 
 
 % ----------------------------------------------------------------
