@@ -20,7 +20,7 @@ from loop_pipeline.experiments import component_ablation_analysis as analysis
 from loop_pipeline.experiments import component_ablation_data as data
 from loop_pipeline.instances import solution_to_turtle, to_problem
 from loop_pipeline.run_batch import prepare
-from loop_pipeline.verbalizer import SELF_REVIEW, verbalize
+from loop_pipeline.verbalizer import CONFIRMATION, FORMAT_HINT, SELF_REVIEW, verbalize
 
 
 class FakeLLM:
@@ -31,7 +31,7 @@ class FakeLLM:
 
     def create(self, **kwargs):
         self.calls.append(copy.deepcopy(kwargs))
-        text = next(self.answers) if self.answers is not None else "UNSOLVABLE: fake response, not a reason label."
+        text = next(self.answers) if self.answers is not None else "Fake reasoning, not a reason label.\nUNSOLVABLE"
         return SimpleNamespace(id="fake-response", system_fingerprint="fake-backend",
                                choices=[SimpleNamespace(message=SimpleNamespace(content=text), finish_reason="stop")],
                                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15))
@@ -86,26 +86,34 @@ def test_self_runs_five_rounds_before_any_check_and_scores_last(tmp_path, monkey
 
 
 @pytest.mark.parametrize("variant", study.VARIANTS)
-@pytest.mark.parametrize("keyword", ["UNSOLVABLE: wrong", "**unsolvable**: wrong", "```turtle\nUNSOLVABLE: wrong\n```"])
-def test_unsolvable_is_terminal_even_when_wrong_in_every_variant(tmp_path, variant, keyword):
+@pytest.mark.parametrize("keyword", ["Wrong reason.\nUNSOLVABLE", "Wrong reason.\n**unsolvable**",
+                                     "Wrong reason.\n```text\nUNSOLVABLE\n```"])
+def test_confirmed_unsolvable_is_terminal_even_when_wrong_in_every_variant(tmp_path, variant, keyword):
+    """Two consecutive UNSOLVABLE answers end the run; the one-shot variant B1 needs no confirmation."""
     mode, rounds_limit = study.VARIANTS[variant]
     cfg, args, _ = setup_loop(tmp_path, mode, rounds_limit)
-    fake = FakeLLM([keyword])
+    fake = FakeLLM([keyword, keyword])
     summary = run_loop(cfg, *args, client=fake)
-    assert len(fake.calls) == 1 and summary["outcome"] == "unsolvable_wrong"
-    assert rows(tmp_path)[0]["stop_reason"] == "unsolvable"
+    assert summary["outcome"] == "unsolvable_wrong"
+    if rounds_limit == 1:
+        assert len(fake.calls) == 1 and rows(tmp_path)[0]["stop_reason"] == "unsolvable_last_round"
+    else:
+        assert len(fake.calls) == 2 and rows(tmp_path)[-1]["stop_reason"] == "unsolvable_confirmed"
+        assert fake.calls[1]["messages"][-1]["content"] == CONFIRMATION
+        assert [r["confirmation_requested"] for r in rows(tmp_path)] == [True, False]
 
 
-def test_self_stops_on_later_unsolvable_before_checking(tmp_path, monkeypatch):
+def test_self_stops_on_later_confirmed_unsolvable_before_checking(tmp_path, monkeypatch):
     cfg, args, correct = setup_loop(tmp_path)
-    fake = FakeLLM([correct, correct, "UNSOLVABLE: wrong"])
+    fake = FakeLLM([correct, correct, "Wrong.\nUNSOLVABLE", "Still wrong.\nUNSOLVABLE"])
     original = loop_checker.check
     def deferred_check(*args):
-        assert len(fake.calls) == 3
+        assert len(fake.calls) == 4
         return original(*args)
     monkeypatch.setattr(loop_checker, "check", deferred_check)
     summary = run_loop(cfg, *args, client=fake)
-    assert summary["rounds"] == 3 and summary["outcome"] == "unsolvable_wrong"
+    assert summary["rounds"] == 4 and summary["outcome"] == "unsolvable_wrong"
+    assert fake.calls[3]["messages"][-1]["content"] == CONFIRMATION
 
 
 @pytest.mark.parametrize("mode", ["minimal", "raw", "detailed"])
@@ -115,7 +123,8 @@ def test_external_feedback_uses_checker_and_stops_on_success(tmp_path, mode):
     summary = run_loop(cfg, *args, client=fake)
     assert summary["rounds"] == 2 and summary["outcome"] == "solved"
     feedback = fake.calls[1]["messages"][-1]["content"]
-    assert feedback.startswith("Your solution is not valid yet.")
+    # "invalid turtle" has no fenced block and no final UNSOLVABLE line: the format hint comes first
+    assert feedback.startswith(FORMAT_HINT + "\nYour solution is not valid yet.")
     assert ("not valid Turtle" in feedback) == (mode != "minimal")
     assert ("[Turtle syntax]" in feedback) == (mode == "detailed")
     assert rows(tmp_path)[-1]["stop_reason"] == "conforms"
@@ -225,7 +234,9 @@ def exported_runs(tmp_path_factory):
         fake = FakeLLM()
         a = study.run(study.load_settings(models=[study.MODELS[0]], output_dir=folder / "a"), lambda: fake)
         b = study.run(study.load_settings(models=[study.MODELS[1]], output_dir=folder / "b"), lambda: fake)
-    assert len(fake.calls) == 900 and all("seed" not in c for c in fake.calls)
+    # the fake always answers UNSOLVABLE: 1 call in the one-shot variant B1, 2 (with confirmation) in the
+    # four 5-round variants; 90 cases per variant and model, 2 models
+    assert len(fake.calls) == 2 * 90 * (1 + 4 * 2) and all("seed" not in c for c in fake.calls)
     return a, b
 
 
@@ -243,7 +254,12 @@ def test_all_variants_repetitions_isolated_merge_and_metrics(exported_runs, tmp_
     assert len(pooled) == 10
     assert all((m["planned"], m["complete"], m["solvable_n"], m["unsolvable_n"]) == (90, 90, 45, 45) for m in pooled)
     assert all((m["SSR"], m["FRR"], m["UDR"], m["UDR-R"]) == (0, 1, 1, None) for m in pooled)
-    assert all(m["total_tokens"] == 1350 and m["stop_reasons"] == {"unsolvable": 90} for m in pooled)
+    one_shot = {v for v, (_, k) in study.VARIANTS.items() if k == 1}
+    for m in pooled:
+        if m["variant"] in one_shot:
+            assert m["total_tokens"] == 1350 and m["stop_reasons"] == {"unsolvable_last_round": 90}
+        else:
+            assert m["total_tokens"] == 2700 and m["stop_reasons"] == {"unsolvable_confirmed": 90}
     with pytest.raises(FileExistsError):
         analysis.merge([a, b], merged)
     with pytest.raises(FileExistsError):

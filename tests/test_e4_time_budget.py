@@ -41,8 +41,9 @@ class FakeLLM:
                         Turtle again from round 3 on (a correct answer that is later overwritten).
     qwen3.6-36b:        solvable: parseable Turtle that breaks rules (all books on one shelf) in round 1, correct
                         after detailed/raw feedback (logical correction), unchanged after minimal feedback;
-                        unsolvable: always "UNSATISFIABLE: ..." (counted as invalid Turtle by the checker).
-    minicpm5-2b:        answers UNSOLVABLE in round 1 (Rule 8 ends the loop)."""
+                        unsolvable: the reason, then a last line UNSATISFIABLE (invalid Turtle for the checker).
+    minicpm5-2b:        answers UNSOLVABLE in every round (Rule 8: confirmed in round 2 ends the loop).
+    UNSOLVABLE answers use the final-answer format: the reason, then a last line UNSOLVABLE."""
 
     def __init__(self, timeout_cases=(), reference_delay=0.0):
         self.by_text = {instance_to_problem_text(i): i for i in instances()}
@@ -55,7 +56,7 @@ class FakeLLM:
 
     def correct(self, instance, text):
         if not instance["solvable"]:
-            return "UNSOLVABLE: the books cannot be stored without breaking a rule."
+            return "The books cannot be stored without breaking a rule.\nUNSOLVABLE"
         problem = problem_from_text(text, RULES[instance["difficulty"]])
         return solution_to_turtle(problem, instance["solution"])
 
@@ -74,14 +75,14 @@ class FakeLLM:
             time.sleep(self.reference_delay)
             content = self.correct(instance, text)
         elif model == "minicpm5-2b":
-            content = "UNSOLVABLE: too hard."
+            content = "Too hard.\nUNSOLVABLE"
         elif model == "qwen3.8-flash-next" and messages[-1]["content"] == SELF_REVIEW:
             content = self.correct(instance, text) if len(messages) == 4 else "this is not turtle :("
         elif model == "qwen3.6-36b" and not instance["solvable"]:
-            content = "UNSATISFIABLE: no shelf can hold the books."   # right idea, wrong keyword (seen in E4)
-        elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"] == MINIMAL):
+            content = "No shelf can hold the books.\n\nUNSATISFIABLE"   # right idea, wrong keyword (seen in E4)
+        elif model == "qwen3.6-36b" and (len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL)):
             content = self.wrong(instance, text)
-        elif len(messages) == 2 or messages[-1]["content"] == MINIMAL:
+        elif len(messages) == 2 or messages[-1]["content"].endswith(MINIMAL):
             content = "this is not turtle :("
         else:
             content = self.correct(instance, text)
@@ -204,6 +205,20 @@ def test_deadline_rounds_keep_the_answer_in_hand_at_the_budget():
     assert len(late) == 1 and late[0]["elapsed_seconds"] == 11.0          # fails the strict budget check later
 
 
+def test_empty_truncated_reply_counts_as_no_answer_not_as_violations(tmp_path):
+    (tmp_path / "empty.txt").write_text("", encoding="utf-8")
+    (tmp_path / "cut.txt").write_text("@prefix ex: <http://example.org/> .\nex:B1 ex:storedOn", encoding="utf-8")
+    base = {"expected_solvable": True, "conforms": False, "unsolvable": False, "syntax_valid": 1,
+            "n_violations": 8, "by_rule": {"Book Consistency": 1}}
+    rounds = [dict(base, round=1, finish_reason="length", answer_file="empty.txt"),    # empty: marked
+              dict(base, round=2, finish_reason="length", answer_file="cut.txt"),      # text kept: graded as is
+              dict(base, round=3, finish_reason="stop", answer_file="empty.txt")]      # not truncated
+    out, marked = e4_analysis.mark_truncated(rounds, tmp_path)
+    assert marked == 1
+    assert out[0]["syntax_valid"] == 0 and out[0]["by_rule"] == {} and out[0]["truncated_empty"]
+    assert out[1] == rounds[1] and out[2] == rounds[2]
+
+
 # ---------------------------------------------------------------- design
 
 def test_held_out_cases_are_balanced_and_exclude_the_baseline():
@@ -298,10 +313,13 @@ def test_feedback_modes_reach_the_model(e4_run):
     by_name = {f.name.split("_e4_")[1]: f for f in e4_run["folders"]}
     detailed = [r for r in rows_of(by_name["b1_detailed"]) if r["model"] == "qwen3.8-flash-next" and r["final"]]
     minimal = [r for r in rows_of(by_name["b1_minimal"]) if r["model"] == "qwen3.8-flash-next" and r["final"]]
-    assert all(r["round"] == 2 and r["outcome"] in ("solved", "unsolvable_correct") for r in detailed)
+    # solvable: correct after feedback in round 2; unsolvable: UNSOLVABLE in round 2, confirmed in round 3
+    assert all((r["round"], r["outcome"]) in ((2, "solved"), (3, "unsolvable_correct")) for r in detailed)
     assert all(r["round"] == 10 and r["outcome"] == "failed" for r in minimal)
     minicpm = [r for r in rows_of(by_name["b1_detailed"]) if r["model"] == "minicpm5-2b"]
-    assert all(r["round"] == 1 and r["final"] for r in minicpm)
+    # UNSOLVABLE in round 1 asks for a confirmation; the second UNSOLVABLE ends the run
+    assert [(r["round"], r["confirmation_requested"], r["final"]) for r in minicpm] == \
+        [(1, True, False), (2, False, True)] * len(CASES)
 
 
 def test_a_block_cannot_be_repeated_in_a_group(e4_run):
@@ -332,7 +350,8 @@ def test_analysis_outputs_and_numbers(e4_run):
     assert flash_detailed["matched_reference"] and flash_detailed["wins"] == 2
     assert conditions[("qwen3.8-flash-next", "minimal")]["btsr_within_budget"] == 0
     minicpm = conditions[("minicpm5-2b", "detailed")]
-    assert minicpm["btsr_within_budget"] == pytest.approx(0.5) and minicpm["feedback_rounds"] == 0
+    # the confirmation round after each UNSOLVABLE counts as a feedback round: 2 blocks x 4 cases
+    assert minicpm["btsr_within_budget"] == pytest.approx(0.5) and minicpm["feedback_rounds"] == 2 * len(CASES)
     effects = {(e["model"], e["comparison"]): e for e in e4_analysis.mode_effect_rows(runs)}
     assert effects[("qwen3.8-flash-next", "detailed - minimal")]["btsr_budget_difference"] == pytest.approx(1)
     assert effects[("qwen3.8-flash-next", "detailed - minimal")]["round1_difference"] == pytest.approx(0)
@@ -392,6 +411,16 @@ def test_rescoring_accepts_unsolvable_variants(e4_run):
     for name in ("e4_conditions_rescored.csv", "e4_corrections_rescored.csv", "e4_rescored_rounds.csv"):
         assert (out_dir / name).is_file(), name
     assert "### 2.1 Scoring check" in (out_dir / "report.md").read_text(encoding="utf-8")
+
+
+def test_rescoring_final_answer_format_reads_last_line():
+    variant = e4_analysis.unsolvable_variant
+    assert variant("No shelf fits B7.\n\nUNSOLEVABLE\n", final_answer=True) == "UNSOLEVABLE"
+    assert variant("Reasoning...\n**UNSATISFIABLE.**", final_answer=True) == "UNSATISFIABLE"
+    assert variant("Reasoning...\n```text\nUNSOVLABLE\n```", final_answer=True) == "UNSOVLABLE"
+    assert variant("UNSATISFIABLE at first sight\n```turtle\n:B1 :storedOn :S1 .\n```", final_answer=True) is None
+    assert variant("Reasoning...\nThe problem is UNSATISFIABLE", final_answer=True) is None
+    assert variant("UNSATISFIABLE: B7 has no shelf", final_answer=True) is None   # first word: previous format only
 
 
 def test_add_a_challenger_reusing_the_reference(e4_run, tmp_path):

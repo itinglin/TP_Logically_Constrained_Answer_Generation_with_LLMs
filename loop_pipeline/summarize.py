@@ -26,6 +26,33 @@ SHORT = {"solved": "solved", "unsolvable_correct": "UNSOLVABLE ok", "unsolvable_
          None: "incomplete"}
 
 
+def unsolvable_label(r):
+    """UNSOLVABLE? = the loop asked for a confirmation; UNSOLVABLE = counted (confirmed or last round)."""
+    return "UNSOLVABLE?" if r.get("confirmation_requested") else "UNSOLVABLE"
+
+
+def format_rows(models, runs):
+    """Rows of the answer-format table, or [] for experiments before prompt version final_answer_v1."""
+    rows = []
+    for m in models:
+        mine = [rs for (mm, _), rs in runs.items() if mm == m]
+        rounds = [r for rs in mine for r in rs]
+        followed = [r["format_followed"] for r in rounds if r.get("format_followed") is not None]
+        if not followed and not any("confirmation_requested" in r for r in rounds):
+            continue
+        requested = withdrawn = withdrawn_solved = 0
+        for rs in mine:
+            for r, nxt in zip(rs, rs[1:]):
+                if r.get("confirmation_requested"):
+                    requested += 1
+                    if not nxt["unsolvable"]:
+                        withdrawn += 1
+                        withdrawn_solved += rs[-1]["outcome"] == "solved"
+        rows.append([m, f"{sum(followed)}/{len(followed)}" if followed else "-", requested, withdrawn,
+                     withdrawn_solved])
+    return rows
+
+
 def load_rows(stats_file):
     return [json.loads(line) for line in Path(stats_file).read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -83,7 +110,8 @@ def summarize(exp_dir):
     out = [f"# Experiment {experiment.get('experiment_id', exp_dir.name)}", ""]
 
     if experiment:
-        keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck", "case_ids"]
+        keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck",
+                "prompt_version", "case_ids"]
         out += [f"- **{k}**: {experiment[k]}" for k in keys if experiment.get(k) not in (None, "", [])]
         wall_seconds = experiment.get("wall_seconds", experiment.get("seconds"))
         if wall_seconds is not None:
@@ -140,6 +168,12 @@ def summarize(exp_dir):
               "model batch e2e s", "model LLM s", "avg problem LLM s", "avg LLM response s/round"]
     out += ["## 2. Per model", "", table(header, rows), ""]
 
+    rows = format_rows(models, runs)
+    if rows:
+        header = ["model", "rounds with final answer format", "UNSOLVABLE confirmations asked",
+                  "UNSOLVABLE withdrawn", "withdrawn, then solved"]
+        out += ["### Answer format and UNSOLVABLE confirmations", "", table(header, rows), ""]
+
     # 3. violations per round and most frequent rules
     rows = []
     for m in models:
@@ -149,7 +183,7 @@ def summarize(exp_dir):
                 continue
             steps = []
             for r in rounds:
-                step = "UNSOLVABLE" if r["unsolvable"] else str(r["n_violations"])
+                step = unsolvable_label(r) if r["unsolvable"] else str(r["n_violations"])
                 if r["fixed"] is not None:
                     step += f" (-{r['fixed']}/+{r['new']})"
                 steps.append(step)
@@ -167,7 +201,7 @@ def summarize(exp_dir):
         for c in cases:
             for r in runs.get((m, c), []):
                 rows.append([m, c, r["round"], fmt(r.get("syntax_valid")),
-                             "UNSOLVABLE" if r["unsolvable"] else fmt(r["n_violations"]),
+                             unsolvable_label(r) if r["unsolvable"] else fmt(r["n_violations"]),
                              names(r.get("fixed_violations")), names(r.get("new_violations")),
                              fmt(r["prompt_tokens"]), fmt(r["completion_tokens"]), fmt(round_llm_seconds(r))])
     header = ["model", "case", "round", "syntax valid", "violations", "fixed", "new",

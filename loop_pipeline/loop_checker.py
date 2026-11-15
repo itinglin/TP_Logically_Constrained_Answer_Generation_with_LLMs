@@ -13,23 +13,24 @@ consistency (config key [input] consistency, default "python"):
     "shacl"   given facts are checked by the problem: shapes of shacl.ttl; the expected graph
               (expected_graph.py) is merged into the answer graph first.
 
-Turtle extraction: every fenced block is parsed and the one that covers most books/shelves of
-the problem is checked (ties: the later block), see extract_graph.
-
-UNSOLVABLE (Rule 8): an answer that starts with UNSOLVABLE counts as UNSOLVABLE unless it also
-contains a graph that conforms. Models without a reasoning phase sometimes commit to UNSOLVABLE in
-the first word, then find a solution while writing the reason and append it; such an answer is
-graded as that solution. A graph with violations does not override the UNSOLVABLE claim (an
-answer to an unsolvable problem may show a failed attempt).
+Final answer (prompt version final_answer_v1, see answer_generation.OUTPUT_FORMAT): the model may
+reason first; only the end of the reply is graded.
+    1. UNSOLVABLE  the last non-empty line is exactly UNSOLVABLE (ignoring case, Markdown emphasis,
+                   a trailing period and fence-only lines), see claims_unsolvable. Earlier graphs
+                   are ignored.
+    2. graph       otherwise the fenced blocks: the one that covers most books/shelves of the
+                   problem is graded, ties go to the later block, so this is the last complete
+                   graph (see extract_graph). It is graded whether it is valid or not.
+    3. no format   no final UNSOLVABLE line and no fenced block: the whole reply is parsed as
+                   Turtle (pure unfenced Turtle still works); format_followed = False.
 
 result = {
-    "conforms":   True / False,
-    "unsolvable": True if the model's reply starts with "UNSOLVABLE" (Rule 8) and contains no
-                  conforming graph,
-    "unsolvable_claimed": True if the reply starts with "UNSOLVABLE" (also when a conforming
-                  graph overrides it),
-    "violations": [{"source": "parse" | "compare" | "shacl", "rule": ..., "focus": ..., "message": ..., "values": [...]}],
-    "raw_report": pySHACL report text ("" if SHACL did not run),
+    "conforms":        True / False,
+    "unsolvable":      True if the final answer is UNSOLVABLE (Rule 8),
+    "violations":      [{"source": "parse" | "compare" | "shacl", "rule": ..., "focus": ..., "message": ..., "values": [...]}],
+    "raw_report":      pySHACL report text ("" if SHACL did not run),
+    "format_followed": True if the reply ends with UNSOLVABLE or contains a fenced block,
+    "graded_block":    "3/4" (third of four fenced blocks), "whole_text", or None for UNSOLVABLE,
 }
 
 Command line (checks the given file, or the latest saved answer of the config's model):
@@ -38,6 +39,7 @@ Command line (checks the given file, or the latest saved answer of the config's 
 
 import re
 import sys
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -93,7 +95,11 @@ def violation(source, rule, focus, message, values=()):
 
 
 def extract_turtle(text):
-    """Remove Markdown fences if the model includes them (same as in problem2.py)."""
+    """First fenced block, or the whole text with a stray fence line removed.
+
+    Old extraction: experiments/e4_analysis.py uses it for runs of the old output format; check()
+    uses it only for the whole-text fallback when an answer has no fenced block.
+    """
     match = re.search(r"```(?:turtle|ttl)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
     if match:
         return match.group(1).strip()
@@ -104,9 +110,8 @@ def extract_turtle(text):
 def is_unsolvable_answer(text):
     """Leading UNSOLVABLE keyword, ignoring an optional Markdown fence and emphasis.
 
-    Synonyms and misspellings are not silently reclassified. This is the UNSOLVABLE claim only:
-    check() still grades a conforming graph in the same answer as a solution. Self-review modes
-    (no check inside the loop) stop on this predicate alone.
+    Old output format (git tag turtle-only-format): only experiments/e4_analysis.py uses it, to
+    analyse runs made with that format. The checker and the loop use claims_unsolvable.
     """
     text = re.sub(r"\A\s*```[A-Za-z0-9_-]*\s*", "", text.strip())
     return re.match(r"\W*UNSOLVABLE\b", text, flags=re.IGNORECASE) is not None
@@ -123,6 +128,22 @@ def parse_turtle(turtle):
 # Opening fence with an optional language tag. Any tag (```text, ```rdf, ```n3) is dropped when it
 # ends the fence line; turtle/ttl also when the Turtle starts on the same line ("```turtle @prefix").
 FENCE = re.compile(r"```(?:[\w+-]+[ \t]*(?=\r?\n)|turtle|ttl)?\s*(.*?)```", re.IGNORECASE | re.DOTALL)
+FENCE_LINE = re.compile(r"`{3,}[\w+-]*")   # a line that is only a fence marker, e.g. ``` or ```text
+
+
+def claims_unsolvable(text):
+    """True if the final answer is UNSOLVABLE: the last non-empty line is exactly UNSOLVABLE.
+
+    Case, surrounding Markdown emphasis or backticks and a trailing period are ignored, and so are
+    fence-only lines (a model may put the word in a ```text block). "UNSOLVABLE: reason" or
+    "The problem is UNSOLVABLE" as the last line are not a claim: the prompt asks for the word alone.
+    """
+    lines = [line.strip() for line in text.splitlines()]
+    lines = [line for line in lines if line and not FENCE_LINE.fullmatch(line)]
+    if not lines:
+        return False
+    word = lines[-1].strip("*_` \t").rstrip(".").strip("*_` \t")
+    return word.upper() == "UNSOLVABLE"
 
 
 def extract_graph(text, problem):
@@ -138,26 +159,35 @@ def extract_graph(text, problem):
     so the feedback names the syntax error instead of "No resource uses the namespace".
     An empty graph is returned only if every block is empty and none fails to parse.
     """
-    blocks = [b.strip() for b in FENCE.findall(text)] or [extract_turtle(text)]
+    return extract_graph_block(text, problem)[0]
+
+
+def extract_graph_block(text, problem):
+    """extract_graph, plus which block was chosen: (graph, "3/4") or (graph, "whole_text").
+
+    Every complete graph (all books and shelves of the problem) has the maximum score, so the
+    rule "most books/shelves, ties to the later block" grades the last complete graph.
+    """
+    fenced = [b.strip() for b in FENCE.findall(text)]
+    blocks = fenced or [extract_turtle(text)]
     ids = {EX[i] for i in (*problem["books"], *problem["shelves"])}
-    best, best_score, error, empty = None, -1, None, None
-    for block in blocks:
+    best, best_score, best_index, error, empty, empty_index = None, -1, None, None, None, None
+    for index, block in enumerate(blocks):
         try:
             graph = parse_turtle(block)
         except Exception as exc:  # keep the last parse error for the feedback
             error = exc
             continue
         if not len(graph):
-            empty = graph
+            empty, empty_index = graph, index
             continue
         score = len(ids & set(graph.subjects()))
         if score >= best_score:
-            best, best_score = graph, score
-    if best is not None:
-        return best
-    if error is not None:
+            best, best_score, best_index = graph, score, index
+    if best is None and error is not None:
         raise error
-    return empty
+    graph, index = (best, best_index) if best is not None else (empty, empty_index)
+    return graph, (f"{index + 1}/{len(blocks)}" if fenced else "whole_text")
 
 
 # ---------------------------------------------------------------- checks
@@ -337,28 +367,37 @@ def shacl_check(graph, shacl_file, ontology_file, consistency="python"):
     return found, report_text
 
 
+CHECK_LOCK = threading.Lock()
+
+
 def check(response_text, problem, shacl_file, ontology_file, consistency="python"):
-    """Full check of one LLM answer for one problem (see module docstring for the result)."""
+    """Full check of one LLM answer for one problem (see module docstring for the result).
+
+    Thread-safe: run_batch --parallel checks answers of several models at the same time, and the
+    shapes and ontology graphs are cached and shared (load_graph). Checks run one at a time; at
+    about 0.3 s per answer this costs nothing compared with the LLM calls.
+    """
+    with CHECK_LOCK:
+        return _check(response_text, problem, shacl_file, ontology_file, consistency)
+
+
+def _check(response_text, problem, shacl_file, ontology_file, consistency):
     if consistency not in CONSISTENCY_MODES:
         raise ValueError(f"Unknown consistency mode: {consistency!r} (use one of {CONSISTENCY_MODES})")
     if consistency == "shacl" and not has_consistency_shapes(shacl_file):
         raise ValueError(f"consistency = \"shacl\" needs the problem: shapes, but {shacl_file} has none")
-    if is_unsolvable_answer(response_text):
-        # Rule 8 claim: graded as a solution only if the answer contains a conforming graph
-        graph_result = check_graph(response_text, problem, shacl_file, ontology_file, consistency)
-        if graph_result["conforms"]:
-            return {**graph_result, "unsolvable_claimed": True}
-        return {"conforms": False, "unsolvable": True, "unsolvable_claimed": True,
-                "violations": [], "raw_report": ""}
-    return {**check_graph(response_text, problem, shacl_file, ontology_file, consistency),
-            "unsolvable_claimed": False}
+    if claims_unsolvable(response_text):   # Rule 8: the final answer is UNSOLVABLE
+        return {"conforms": False, "unsolvable": True, "violations": [], "raw_report": "",
+                "format_followed": True, "graded_block": None}
+    return check_graph(response_text, problem, shacl_file, ontology_file, consistency)
 
 
 def check_graph(response_text, problem, shacl_file, ontology_file, consistency="python"):
     """Check the Turtle graph of an answer (extraction, given facts, SHACL), ignoring UNSOLVABLE."""
-    result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": ""}
+    result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": "",
+              "format_followed": FENCE.search(response_text) is not None, "graded_block": None}
     try:
-        graph = extract_graph(response_text, problem)
+        graph, result["graded_block"] = extract_graph_block(response_text, problem)
     except Exception as exc:
         error = " ".join(str(exc).split())[:300]
         result["violations"].append(violation("parse", "Turtle syntax", None,
@@ -387,9 +426,14 @@ def print_result(res, answer_name):
     print(f"Checked {answer_name}")
     if res["unsolvable"]:
         print("The model answered UNSOLVABLE.")
-    elif res["conforms"]:
-        print("valid solution" + (" (the answer starts with UNSOLVABLE, but its graph conforms)"
-                                  if res.get("unsolvable_claimed") else ""))
+        return
+    if res.get("format_followed") is False:
+        print("The reply does not end with a final answer (no fenced block, no final UNSOLVABLE line); "
+              "the whole reply was checked as Turtle.")
+    elif res.get("graded_block"):
+        print(f"Graded fenced block {res['graded_block']}.")
+    if res["conforms"]:
+        print("valid solution")
     else:
         print(f"invalid solution ({len(res['violations'])} violation(s)):")
         for v in res["violations"]:

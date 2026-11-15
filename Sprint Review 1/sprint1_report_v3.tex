@@ -1,0 +1,635 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{url}
+\usepackage{array}
+\usepackage{float}
+% ========================================================================
+
+\begin{document}
+
+% ---- Custom cover page -------------------------------------------------
+\begin{titlepage}
+\centering
+
+\vspace*{1.5cm}
+
+{\large Team Project Report}\\[0.3em]
+{\large Sprint 1}
+
+\vspace{2cm}
+
+{\LARGE\bfseries Logically Constrained Answer Generation\\[0.4em]
+with LLMs}
+
+\vspace{2.5cm}
+
+{\normalsize
+Özlem Ölcer (2265825)\\[0.3em]
+Yi-Ting Lin (2266283)\\[0.3em]
+Zheng Fu (2266817)\\[0.3em]
+Xi Liu (2113820)\\[0.3em]
+Maximilian Alp Gr\"uder (2300618)\\[0.3em]
+Guotao Hu (2272118)\\[0.3em]
+Mohamed Mortaji (2191611)
+}
+
+\vspace{1.5cm}
+
+{\normalsize November 2026}
+
+\vfill
+
+{\small Submitted to}\\[0.4em]
+{\normalsize Prof.\ Dr.\ Heiko Paulheim\\[0.3em]
+Data and Web Science Group\\
+Universität Mannheim}
+
+\end{titlepage}
+% ------------------------------------------------------------------------
+
+\tableofcontents
+\newpage
+
+% ========================================================================
+% 1. SPRINT OVERVIEW & OBJECTIVES
+% Author: Özlem Ölcer
+% ========================================================================
+\section{Sprint Overview and Objectives}
+\label{sec:overview}
+
+This report covers the first sprint of the team project on logically constrained answer generation with LLMs. The central question is whether structured external feedback, specifically SHACL-based constraint validation, can improve how reliably language models solve formal assignment problems, and whether it can help smaller models approach the performance of larger ones.
+
+Sprint 1 had three main deliverables: (1) delivering a working experimentation pipeline, (2) testing of the said pipeline and available models using a simple bookshelf problem set, and (3) an objective evaluation of logically constrained feedback on answer reliability, token count and overall performance. 
+
+% ========================================================================
+% 2. SYSTEM ARCHITECTURE & WORKFLOW
+% Author: max alp
+% ========================================================================
+\section{System Architecture and Workflow}
+\label{sec:architecture}
+
+The pipeline we have constructed consists of three high level stages that run in a loop. These are namely 1. LLM Answer Generation, 2. Answer Check and Validation, and 3. Feedback Reply.
+
+The first step, LLM Answer Generation, takes in three input files, formulates the LLM calls, and records the answer. The Answer Check and Validation stage is where the LLM answers are tested against the SHACL shapes and constraints. If the LLM answer conforms to the format and shape checks, it means the answer satisfies the constraints and the loop is terminated successfully. Otherwise, the answer fails validation and the feedback loop continues.
+
+The pipeline is designed with certain assumptions regarding the inputs. It expects three input files: (1) a \textit{problem definition} that lists the variables and constraints of the problem alongside a definition of each resource to be used later in answer generation; (2) \textit{rules} provides the conditions that need to be met in the response; and (3) the \textit{ontology}, which defines the shared semantic structure of the domain.
+
+The LLMs are prompted to answer in a way that fulfills several criteria: answering in Turtle notation, using the provided ontology, and following the rules. SHACL validation checks whether the answer conforms to the predefined set of rules and conditions. A further check confirms the answer doesn’t alter, omit, or invent any information from the problem. Both checks are run by the validator (pySHACL); when they fail, the verbalizer turns the reported violations into feedback for the next round.
+
+If all tests pass or the maximum number of rounds is reached, the loop terminates and the answer is recorded as either valid or invalid. If any tests fail, feedback from the failed tests is appended to the system prompt and the loop restarts. When the model answers \texttt{UNSOLVABLE}, it is asked to check again before the answer is accepted. Two consecutive such responses end the run, while an \texttt{UNSOLVABLE} in the final round is accepted immediately without confirmation.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{pipeline_loop.pdf}
+  \caption{Answer generation loop. The LLM answers, the validator checks the
+  Turtle graph, and on failure the verbalizer turns the violations into feedback
+  for the next round, up to \texttt{max\_rounds}.}
+  \label{fig:pipeline-loop}
+\end{figure}
+
+
+% ========================================================================
+% 3. KNOWLEDGE REPRESENTATION, ONTOLOGY & CONSTRAINT VALIDATION
+% Author: Mohamed Mortaji
+% ========================================================================
+\section{Knowledge Representation, Ontology, and Constraint Validation}
+\label{sec:ontology}
+
+\subsection{Knowledge Representation and Ontology}
+
+The bookshelf domain is represented using an OWL ontology, serialized in RDF/Turtle. The same ontology is shared across all three difficulty levels (Easy, Medium, and Hard), providing a common semantic structure for describing books, shelves, and their relationships.
+
+The ontology defines seven main classes: \texttt{Book}, \texttt{Shelf}, \texttt{Topic}, \texttt{Series}, \texttt{BookSize}, \texttt{ShelfSize}, and \texttt{Collection}. \texttt{Book} and \texttt{Shelf} represent the two primary entities in the problem, while \texttt{Topic} describes the subject of each book and \texttt{Series} groups books that belong to the same series. \texttt{BookSize} and \texttt{ShelfSize} represent size classifications for books and shelves, and \texttt{Collection} categorizes shelves by their type.
+
+Relationships between these classes are represented through object properties and datatype properties. The \texttt{bookTopic} property links a book to its topic, while \texttt{storedOn} specifies the shelf on which a book is placed. The \texttt{ParentTopic} property establishes hierarchical relationships between topics, allowing a topic to be linked to a broader parent topic. Additional object properties include \texttt{bookSize}, \texttt{shelfSize}, \texttt{series}, and \texttt{collection}, which link books and shelves to their corresponding categorical entities. The datatype properties \texttt{capacity} and \texttt{isRare} represent the numerical capacity of shelves and whether a book is classified as rare, respectively.
+The ontology also defines shared individual values such as \texttt{Normal}, \texttt{Large}, \texttt{Oversized}, \texttt{General}, and \texttt{Special}, which are used to describe book sizes, shelf sizes, and collection types. An example of a problem instance encoded with the ontology is given in Appendix~\ref{app:turtle-example}.
+
+Overall, the ontology establishes the shared semantic foundation for representing bookshelf problems as RDF graphs. These graphs are subsequently used by the SHACL validation component to evaluate whether generated solutions satisfy the defined constraints.
+
+\subsection{Constraint Definition and Validation}
+
+Constraint validation is implemented using SHACL (Shapes Constraint Language), which serves two complementary functions: checking whether the LLM-generated solution satisfies the task rules, and verifying that the output remains consistent with the original problem.
+
+The validation process uses two separate RDF graphs. The first represents the initial problem instance, including the expected books, shelves, their attributes, and the topic hierarchy. The second contains the RDF output generated by the LLM, describing its proposed book-to-shelf assignments.
+
+The first function is \textit{rule compliance}. SHACL shapes encode the constraints of the bookshelf task and check whether the proposed arrangement satisfies them. These include requiring each book to have exactly one topic and shelf assignment, ensuring that books on the same shelf have compatible topics, verifying that shelf capacity is not exceeded, and enforcing size, series and rarity constraints.
+
+The second function is \textit{problem-output consistency}. These checks ensure that the LLM has not changed, omitted, or invented information provided in the original problem. For example, the validator checks that all expected books and shelves are present, that no additional ones have been introduced, and that existing attributes remain unchanged.
+
+Validation is performed using pySHACL. The shapes combine property-based constraints with SPARQL-based checks to evaluate relationships and compare generated information against the original problem. Any violations are included in the validation report and can be converted into natural-language feedback for the next round.
+
+
+% ========================================================================
+% 4. TEST CASE AND DATASET GENERATION
+% Author: Guotao Hu
+% ========================================================================
+\section{Test Case and Dataset Generation}
+\label{sec:dataset}
+
+All experiments use one benchmark of our own construction. A model assigns books to shelves under a set of rules and answers in Turtle, or answers \texttt{UNSOLVABLE} when no valid assignment exists; violations are described in natural language and the model retries. The benchmark therefore needs machine-enforceable rules, a ground-truth label for each instance, and coverage of both solvable and unsolvable cases.
+
+\paragraph{Rule catalogue.}
+Nine rules constrain the assignment (Table~\ref{tab:rules}). All except Rule 8 are enforced by one SHACL validation over the union of the answer and a graph built from the problem; Rule 8 is a marker check before parsing. Difficulty tiers add rules cumulatively, so cross-tier comparisons measure the added complexity of each tier.
+
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Rule catalogue. Tier: E = Easy, M = Medium, H = Hard.}
+\label{tab:rules}
+\begin{tabular}{clc}
+\toprule
+\textbf{Rule} & \textbf{Description} & \textbf{Tier} \\
+\midrule
+1 & Each book must have exactly one topic & E--M--H \\
+2 & Each book must be placed on exactly one shelf & E--M--H \\
+3 & Books on the same shelf must share a compatible topic & E--M--H \\
+4 & No shelf may exceed its capacity & E--M--H \\
+5 & Large books must be stored on Oversized shelves & M--H \\
+6 & Rare books must be placed in the Special collection & M--H \\
+7 & Books in the same series must be placed on the same shelf & M--H \\
+8 & Explain when no valid assignment exists and end with \texttt{UNSOLVABLE} & E--M--H \\
+9 & Different topics may share a shelf if they have the same parent topic & H \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Generator.}
+Easy, Medium, and Hard instances contain 6--9, 8--11, and 11--14 books on 3--4, 4--5, and 5--6 shelves respectively. On Medium and Hard, each book is large or rare with probability 0.3, and 0--2 series are added; about one in five series spans several topics, deliberately making Rules 3 and 7 incompatible. Arithmetic constraints are designed so that roughly half the instances are unsolvable.
+
+\paragraph{Ground truth.}
+Labels come from an exact solver, not from a language model or by hand. The solver agrees with brute-force enumeration on 400 random small problems drawn independently of the benchmark, and all 30 stored solutions pass the validator. Scoring is strict in both directions: answering \texttt{UNSOLVABLE} on a solvable problem and providing a solution to an unsolvable problem both count as failures.
+
+\paragraph{Coverage.}
+Of the 60 instances, 37 contain a large book, 37 a rare book, 26 a series, and 20 exercise the hierarchy; of the 30 unsolvable ones, 22 fail for a single reason and 8 for a combination of rules.
+
+
+\section{Baseline Experiments, Initial Model Evaluation and Selection}
+\label{sec:baseline}
+
+We first ran a baseline experiment to categorize models and identify trends to build upon later with in-depth experiments. We tested all the available models (list in the appendix) on 10 problem instances, using three feedback modes: Detailed, Raw, and Minimal. Table~\ref{tab:feedback_modes} in the appendix compares the three feedback modes.  The 10 problems consist of 3 Easy, 3 Medium, and 4 Hard instances. 3 of the instances, one of each difficulty level, were unsolvable. Each experiment is executed twice, totaling 6 experiment runs and 840 problems attempted ($14~\text{models} \times 6~\text{runs} \times 10~\text{problems}$). The default temperature of 0.7 is used.
+
+\subsection{Metrics}
+To objectively score model performance, we calculated a grading metric,
+Balanced Task Success Rate (BTSR).
+
+BTSR is the average of two success rates: the solve rate on solvable problems
+and the detection rate on unsolvable problems:
+\begin{equation}
+  \mathrm{BTSR} = \frac{1}{2}\left(
+    \frac{S_{\text{solved}}}{N_{\text{solvable}}}
+    + \frac{U_{\text{detected}}}{N_{\text{unsolvable}}}
+  \right),
+\end{equation}
+where $S_{\text{solved}}$ is the number of solvable problems that are solved,
+$N_{\text{solvable}}$ is the total number of solvable problems,
+$U_{\text{detected}}$ is the number of unsolvable problems correctly
+identified as unsolvable, and $N_{\text{unsolvable}}$ is the total number
+of unsolvable problems.
+
+\subsection{Model Categorization}
+
+Model performance can be divided into two categories, \emph{Strong} and
+\emph{Weak}, by their BTSR scores. Due to the generally high solution rate of
+the problem set, we chose a high cutoff point of 80\%.
+
+\begin{table}[htbp]
+  \centering
+  \caption{BTSR scores per model and feedback mode.}
+  \label{tab:btsr}
+  \begin{tabular}{llcccc}
+    \toprule
+    Categorization & Model & \shortstack{Minimal\\Average} & \shortstack{Raw SHACL\\Average} & \shortstack{Detailed\\Average} & Overall \\
+    \midrule
+    Strong   & qwen3.8-27b-thinking  & 1.00 & 1.00 & 1.00 & 1.00 \\
+    Strong   & qwen3.8-27b-short     & 1.00 & 0.92 & 1.00 & 0.97 \\
+    Strong   & gemma4-12b            & 0.89 & 1.00 & 1.00 & 0.96 \\
+    Strong   & maki-chat             & 0.96 & 0.92 & 1.00 & 0.96 \\
+    Strong & gemma4-26b-thinking   & 0.93 & 1.00 & 0.93 & 0.95 \\
+    Strong & qwen3.8-27b           & 0.96 & 0.92 & 0.96 & 0.95 \\
+    Strong & qwen3.6-36b-thinking  & 0.88 & 1.00 & 0.92 & 0.93 \\
+    Strong & qwen3.5-122b          & 0.81 & 1.00 & 0.92 & 0.91 \\
+    Strong & qwen3.5-122b-thinking & 0.92 & 0.92 & 0.88 & 0.91 \\
+    \midrule
+    Weak       & minicpm5-2b           & 0.79 & 0.82 & 0.79 & 0.79 \\
+    Weak       & ministral-3-14b       & 0.75 & 0.79 & 0.75 & 0.76 \\
+    Weak       & qwen3.8-flash-next    & 0.69 & 0.62 & 0.62 & 0.64 \\
+    Weak       & qwen3.6-36b           & 0.37 & 0.51 & 0.55 & 0.48 \\
+    Weak       & llama-3.3-70b         & 0.23 & 0.21 & 0.37 & 0.27 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Further analysis of the initial success rate and the contribution of feedback
+revealed another classification point as shown in Table~\ref{tab:feedback} . Models that solved more than 85\% of all
+problems in their initial responses were classified as \emph{Baseline}, and the
+rest as \emph{Improvable} and \emph{Weak}, according to their increase in score after feedback.
+A characteristic of the Improvable models is that they are weaker in the first
+round, but rally to a completion rate above 90\% thanks to feedback from the
+pipeline. Finally, Weak models have solution rates below 50\% in the initial
+round, and recover to around 75\% after feedback. The experiment was run with a maximum of five rounds. 
+
+\begin{table}[htbp]
+  \centering
+  \caption{Initial success rate and feedback contribution per model.}
+  \label{tab:feedback}
+  \begin{tabular}{ll*{5}{>{\centering\arraybackslash}p{1.9cm}}}
+    \toprule
+    Group & Model & Solvable solved, Round 1 & Solvable solved
+      & Avg.\ rounds to solve & Failed Round 1 fixed later
+      & Unsolvable identified \\
+    \midrule
+    Baseline & qwen3.8-27b-thinking  & 86\% & 100\% & 1.14 & 6/6   & 18/18 \\
+    Baseline & qwen3.8-27b-short     & 88\% & 100\% & 1.19 & 5/5   & 17/18 \\
+    Baseline & qwen3.6-36b-thinking  & 88\% & 98\%  & 1.12 & 4/5   & 16/18 \\
+    Baseline & qwen3.5-122b-thinking & 95\% & 98\%  & 1.02 & 1/2   & 15/18 \\
+    \midrule
+    Improvable & maki-chat             & 74\% & 98\%  & 1.27 & 10/11 & 17/18 \\
+    Improvable & qwen3.8-27b           & 76\% & 95\%  & 1.25 & 8/10  & 17/18 \\
+    Improvable & gemma4-12b            & 81\% & 93\%  & 1.13 & 5/8   & 18/18 \\
+    Improvable & qwen3.5-122b          & 76\% & 93\%  & 1.18 & 7/10  & 16/18 \\
+    Improvable & gemma4-26b-thinking   & 79\% & 90\%  & 1.37 & 5/9   & 18/18 \\
+    \midrule
+    Weak       & qwen3.6-36b           & 50\% & 79\%  & 1.39 & 12/21 & 3/18  \\
+    Weak       & qwen3.8-flash-next    & 38\% & 62\%  & 1.73 & 10/26 & 12/18 \\
+    Weak       & minicpm5-2b           & 40\% & 60\%  & 1.52 & 8/25  & 18/18 \\
+    Weak       & ministral-3-14b       & 31\% & 52\%  & 1.64 & 9/29  & 18/18 \\
+    Weak       & llama-3.3-70b         & 26\% & 43\%  & 1.78 & 7/31  & 2/18  \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+
+% ========================================================================
+% 6. EXPLORATORY EXPERIMENTS & FINDINGS
+% ========================================================================
+\section{Exploratory Experiments and Findings}
+
+% ----------------------------------------------------------------
+% 6.1 Time-Matched Feedback Loop on Hard Problems
+% Author: Yi-Ting Lin
+% ----------------------------------------------------------------
+\subsection{Time-Matched Feedback Loop on Hard Problems}
+\label{sec:e4h}
+
+\paragraph{Research question.}
+Can smaller models, supported by the SHACL feedback loop, match a larger reasoning model within the time the larger model needs for the same problem?
+
+\paragraph{Experimental design.}
+The reference model \texttt{qwen3.5-122b-thinking} answered once. Four challengers---\texttt{gemma4-12b}, \texttt{qwen3.8-flash-next}, \texttt{qwen3.6-36b}, and \texttt{ministral-3-14b}---received up to ten rounds of Detailed feedback, but only within the reference's time on the same problem. An earlier evaluation over all difficulties guided the design (Table~\ref{tab:e4h_q1}): the challengers already solved 83\% of Easy and 88\% of Medium problems in the first round, but only 60\% of Hard ones, where feedback added seven successful runs; six of them corrected rule violations in parseable answers, four in book placements. The main comparison therefore used 30 new Hard problems (15 solvable, 15 unsolvable). We report BTSR; all models used temperature 0.7 and the same output limit and validation. As in Section~\ref{sec:feedback}, \texttt{UNSOLVABLE} variants (e.g.\ \texttt{UNSATISFIABLE}) are accepted; with exact matching, the reference scores 0.867 and \texttt{qwen3.6-36b} 0.533.
+
+\begin{table}[h!]
+\centering
+\small
+\caption{Earlier evaluation across all difficulties. Reference results are shown alongside pooled results for the four challengers over three blocks.}
+\label{tab:e4h_q1}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Difficulty} & \textbf{Reference} & \textbf{Round 1} & \textbf{Within budget} & \textbf{Gain} & \textbf{Logical corr.} \\
+\midrule
+Easy   & 12/12 & 40/48 (83\%) & 42/48 (88\%) & +2 & 2 of 2 \\
+Medium & 11/12 & 42/48 (88\%) & 43/48 (90\%) & +1 & 0 of 0 \\
+Hard   & 12/12 & 29/48 (60\%) & 36/48 (75\%) & +7 & 6 of 10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.}
+Table~\ref{tab:e4h_q2} reports BTSR@1 (first answer only), BTSR within the time budget, and the 95\% confidence interval (CI) of the difference to the reference.
+
+Two challengers, \texttt{qwen3.8-flash-next} and \texttt{qwen3.6-36b}, exceeded the reference model's BTSR of 0.900, reaching 1.000 and 0.967, respectively, in about one-third of the reference's time. \texttt{gemma4-12b} reached 0.867, with a CI that includes zero. \texttt{ministral-3-14b} reached only 0.500: it often answered \texttt{UNSOLVABLE} to solvable problems, and further feedback did not change this.
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Results of the time-matched comparison on Hard problems.}
+\label{tab:e4h_q2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model} & \textbf{BTSR@1} & \textbf{BTSR} & \textbf{95\% CI} & \textbf{Solvable} & \textbf{Unsolvable} & \textbf{Time} & \textbf{Tokens} \\
+\midrule
+qwen3.5-122b-thinking (ref.) & 0.900 & 0.900 & -- & 13/15 & 14/15 & 92 (1.00) & 11,792 (1.00) \\
+qwen3.8-flash-next & 0.967 & \textbf{1.000} & [0.00, +0.23] & 15/15 & 15/15 & 32 (0.32) & 6,878 (0.58) \\
+qwen3.6-36b & 0.767 & \textbf{0.967} & [0.00, +0.17] & 14/15 & 15/15 & 33 (0.33) & 6,694 (0.57) \\
+gemma4-12b & 0.767 & 0.867 & [-0.17, +0.10] & 11/15 & 15/15 & 24 (0.26) & 2,757 (0.23) \\
+ministral-3-14b & 0.500 & 0.500 & [-0.57, -0.23] & 3/15 & 12/15 & 22 (0.23) & 5,777 (0.49) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+To understand where the gains came from, we examined runs in which an initially incorrect answer became correct within the budget. Neither of the two initially unparseable answers recovered; all nine corrections started from a parseable answer with SHACL violations (nine of 14 such cases). We split them by the first-round violations. Six were \emph{graph-completeness} corrections: the answer omitted required \texttt{ParentTopic} links or misstated given book facts, and the next answer resolved exactly these violations, in five cases without moving any book. Only three were \emph{assignment} corrections of violated placement rules (Rules 2--7), two of them by \texttt{qwen3.6-36b}. Much of the gain therefore reflects more complete answer graphs rather than better assignment reasoning, consistent with Section~\ref{sec:feedback}.
+
+To check whether placement repairs follow the feedback, we took the seven round-to-round transitions that started from an answer with placement violations and compared the books the model moved with the books the violations named (\emph{flagged}). As shown in Table~\ref{tab:e4h_lift}, moved books were flagged about 1.4 times as often as random moves of the same number of books would predict (\emph{lift}; $p$ from an exact one-sided test). This evidence rests on only seven transitions from two models.
+
+\begin{table}[h!]
+\centering
+\small
+\caption{Edit locality for placement violations: moved books that the feedback flagged, compared with random moves.}
+\label{tab:e4h_lift}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Transitions} & \textbf{Moved} & \textbf{Flagged} & \textbf{Expected (random)} & \textbf{Lift} & \textbf{$p$} \\
+\midrule
+All with placement violations (7) & 30 & 22 (73\%) & 15.8 (53\%) & 1.39 & 0.002 \\
+In runs ending valid (4) & 20 & 13 (65\%) & 8.9 (45\%) & 1.46 & 0.011 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.}
+The experiment shows that feedback can allow some smaller models to match or exceed a larger reasoning model on Hard problems while using considerably less time. However, the benefit depends on the model: the strongest improvements came from models that could produce a reasonable initial answer and then act on the validator's feedback. Most corrections completed the answer graph rather than repairing book placements; where placements were repaired, models mostly moved the books the feedback named. Models that struggled to generate a valid initial response benefited much less from additional rounds.
+
+
+% ----------------------------------------------------------------
+% 6.2 Feedback Type Ablation
+% Authors: Xi Liu & Zheng Fu
+% ----------------------------------------------------------------
+\subsection{Feedback Type Ablation}
+\label{sec:feedback}
+
+\paragraph{Research question.}
+Does identifying specific violations help models correct their answers more effectively than a general failure message? We compare Minimal, Raw SHACL, and Detailed feedback.
+
+\paragraph{Experimental design.}
+We ran the feedback comparison on ten Hard problems: six solvable and four unsolvable. Five models---\texttt{maki-chat}, \texttt{qwen3.8-27b}, \texttt{qwen3.6-36b}, \texttt{qwen3.5-122b}, and \texttt{gemma4-12b}---were evaluated once under each mode. All modes used the same problems, initial prompt template, ontology, validator, temperature of 0.7, and a maximum of three rounds. Table~\ref{tab:feedback_modes} in the appendix summarizes the information provided by each feedback mode. Full results and trajectory-level checks are available in the \href{https://github.com/itinglin/TP_Logically_Constrained_Answer_Generation_with_LLMs/blob/dec60d93fcb361780ddbad3de381851510429a84/loop_pipeline/analysis/shared_hard_10_feedback_ablation/feedback_type_analysis.md}{repository analysis}.
+
+\paragraph{Results.} All 150 trajectories completed without execution errors. Table~\ref{tab:ablation_overall} summarizes final correctness, BTSR, successful repairs, and token usage across the five models. Solvable success requires both a valid shelf assignment and a complete RDF graph consistent with the original problem.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Overall performance and token usage across feedback modes.}
+\label{tab:ablation_overall}
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Feedback} & \textbf{\shortstack{Solvable\\correct}} & \textbf{\shortstack{Unsolvable\\correct}} & \textbf{\shortstack{Overall\\correct}} & \textbf{BTSR} & \textbf{\shortstack{Initial errors\\repaired}} & \textbf{\shortstack{Mean tokens\\per problem}} \\
+\midrule
+Minimal   & 19/30 & 15/20 & 34/50 (68\%) & 0.692 & 2/18  & 17,096 \\
+Raw SHACL & 27/30 & 16/20 & 43/50 (86\%) & 0.850 & 8/14  & 14,602 \\
+Detailed  & 28/30 & 16/20 & 44/50 (88\%) & \textbf{0.867} & 11/17 & 13,986 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Raw and Detailed achieved higher final correctness and used fewer tokens per problem than Minimal. BTSR increased from 0.692 under Minimal to 0.850 under Raw and 0.867 under Detailed. Most of this gain came from solvable problems, while unsolvable detection changed by only one problem. Detailed used approximately 4.2\% fewer tokens than Raw overall. However, the two modes differed by only one correct final answer: four paired model--problem outcomes favored Detailed, while three favored Raw. Initial answers were sampled independently, so the repair denominators represent different sets of initial errors rather than repeated corrections of the same answers.
+
+To examine the composition of these initial errors and understand why Detailed feedback outperformed Minimal feedback despite Minimal using 22\% more tokens, we traced the fine-grained trajectory of all 33 initial Round 1 failures across solvable instances (Table~\ref{tab:error_taxonomy}). Of the 33 Round 1 failures on solvable instances, 22 violated no placement rule but omitted given facts that the answer was required to restate (mostly \texttt{ParentTopic} hierarchy assertions); only 3 were pure placement errors violating domain rules (Rules 3--7), alongside 1 mixed violation and 7 false infeasibility declarations. In 14 of the 16 successful repairs under Raw and Detailed feedback, the initial answer already contained such an omission. Minimal feedback repaired none of the 8 pure graph omissions (0/8), whereas Raw and Detailed repaired 13 of 14 cases. On this problem set, diagnostic feedback therefore helped primarily by informing the model which given background facts were missing; our setup does not establish whether feedback systematically improves combinatorial placement reasoning. On unsolvable instances, feedback modes showed no divergence (15--16/20) because capable models identified infeasibility in Round 1 without needing feedback, while for failed runs, the validator flagged localized violations rather than proving global infeasibility.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Round 1 failure breakdown and repairs on solvable problems.}
+\label{tab:error_taxonomy}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Initial Violation Type} & \textbf{Minimal} & \textbf{Raw} & \textbf{Detailed} & \textbf{Repaired / Total} \\
+\midrule
+Pure Graph Completeness      & 0/8  & 5/6 & 8/8   & 13/22 (59\%) \\
+Mixed (Graph + Assignment)   & 0/0  & 0/0 & 1/1   & 1/1 (100\%)  \\
+Pure Assignment (Rules 3--7) & 0/0  & 1/1 & 1/2   & 2/3 (67\%)   \\
+False \texttt{UNSOLVABLE}    & 1/4  & 0/2 & 0/1   & 1/7 (14\%)   \\
+\midrule
+\textbf{Total}               & \textbf{1/12} & \textbf{6/9} & \textbf{10/12} & \textbf{17/33 (52\%)} \\
+\bottomrule
+\end{tabular}
+\vspace{1ex}
+\begin{minipage}{\linewidth}
+\footnotesize
+\textit{Note:} Pure Graph Completeness: missing background schema triples despite valid assignments. Mixed: both missing schema triples and placement errors. Pure Assignment: violated placement rules (Rules 3--7). False \texttt{UNSOLVABLE}: solvable problems mistakenly classified as unsolvable.
+\end{minipage}
+\end{table}
+
+This divergence between schema recovery and assignment shuffling is illustrated concretely by case \texttt{hard\_012}. In Round 1, the model generated a valid shelf placement satisfying all dimension, capacity, and subject restrictions, but failed validation solely because it omitted the given background assertion \texttt{:Optics :ParentTopic :Physics}. Under Detailed feedback, the validator pinpointed the exact missing relation, prompting the model in Round 2 to keep its shelf assignments completely unchanged while merely inserting the missing statement to pass immediately. Under Minimal feedback (``\emph{Your solution is not valid yet}''), however, the model received no indication that the failure stemmed from an omitted fact. Lacking this diagnostic visibility, it altered its shelf mappings across subsequent rounds, ultimately triggering shelf capacity violations and failing to converge.
+
+Table~\ref{tab:termination_outcomes} summarizes the termination states across modes. Minimal feedback resulted in the highest rate of stalled trajectories (13 cases exhausting all three rounds), dominated by repeated topic hierarchy omissions and shelf overflow. In contrast, Detailed feedback eliminated stalls on solvable problems, reducing multi-round exhaustion primarily to formatting barriers.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Termination outcomes and predominant remaining errors across modes.}
+\label{tab:termination_outcomes}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Feedback} & \textbf{\shortstack{Solvable\\(Ok/Stall/False)}} & \textbf{\shortstack{Unsolv.\\(Ok/Stall)}} & \textbf{\shortstack{Exhausted\\3 Rds}} & \textbf{Predominant Final Violations} \\
+\midrule
+Minimal   & 19 / 8 / 3 & 15 / 5 & 13 & $9\times$ TopicHierarchy, $2\times$ Shelf \\
+Raw SHACL & 27 / 1 / 2 & 16 / 4 & 5  & $4\times$ qwen3.6-36b Syntax \\
+Detailed  & 28 / 0 / 2 & 16 / 4 & 4  & $4\times$ qwen3.6-36b Syntax \\
+\bottomrule
+\end{tabular}
+\vspace{1ex}
+\begin{minipage}{\linewidth}
+\footnotesize
+\textit{Note:} \textbf{Stall} indicates failing to converge within three rounds (repeated constraint failures on solvable instances, or failing to recognize infeasibility on unsolvable ones).
+\end{minipage}
+\end{table}
+
+A qualitative review of the trajectories further revealed that model capability was occasionally obscured by rigid format adherence and protocol artifacts. Under the exact-keyword rule requiring the uppercase string \texttt{UNSOLVABLE}, \texttt{qwen3.6-36b} was credited on only 1 of its 12 unsolvable runs (evaluating 4 distinct unsolvable problems across three feedback modes). In 10 of the other 11 runs, the text preceding the final line stated that no valid assignment exists; in the remaining run, the completion consisted solely of a typographical variant. Re-scoring the final completions with a relaxed termination rule (allowing standard synonyms such as \texttt{UNSATISFIABLE} and minor spelling variations above a string-similarity threshold of 0.70--0.80) identifies infeasibility in 11--12 of the 12 runs. Under this relaxed filter, its false-refusal rate on solvable problems was 1--2 of 18 runs, which is comparable to that of other evaluated models (1--2 of 18) and confirms that the model was not indiscriminately predicting infeasibility. We note that the formal reasoning steps in the text were not independently verified against the ground-truth solver, and these re-scored values reflect post-hoc completion analysis rather than pipeline re-execution.
+
+\paragraph{Conclusion.}
+Providing specific validator feedback substantially improved final correctness compared with a generic failure message. However, Raw and Detailed performed similarly, suggesting that the diagnostic information already present in standard SHACL reports was sufficient for most observed corrections. Trajectory-level analysis demonstrates that the primary benefit of structured feedback was guiding models to restore omitted schema relations and background facts, rather than improving combinatorial assignment reasoning. Furthermore, performance plateaus across feedback modes on unsolvable problems were largely artifacts of rigid terminal keyword matching in specific models rather than reasoning failures.
+
+
+% ----------------------------------------------------------------
+% 6.3 Temperature Sensitivity
+% Authors: Özlem Ölcer & Guotao Hu
+% ----------------------------------------------------------------
+\subsection{Temperature Sensitivity}
+\label{sec:temperature}
+
+\paragraph{Research question.}
+Does sampling temperature affect how often a model solves the constrained assignment task, and is it a parameter worth tuning?
+
+\paragraph{Experimental design.}
+The experiment was run in two stages. The first stage (pilot) evaluated eight models at temperatures 0.0, 0.3, 0.5, and 1.0 on ten benchmark problems (seven solvable, three unsolvable) with up to five rounds of Detailed feedback. Results were compared against the pipeline default of 0.7 from the baseline run. The second stage (extended sweep) focused on four model representatives: \texttt{gemma4-26b-thinking}, \texttt{minicpm5-2b}, \texttt{ministral-3-14b}, and \texttt{qwen3.5-122b-thinking}, selected to span the performance categories identified in the baseline. Each model was evaluated at the same four temperatures on the same ten problems with up to five feedback rounds and Detailed feedback, using BTSR as the primary metric.
+
+Three of the 32 planned runs in the pilot stage could not be completed: \texttt{gemma4-26b-thinking} at 0.0 and 0.3 failed with repeated API queue timeouts on Medium and Hard cases, and these cells are reported as missing. Easy cases (\texttt{easy\_001}--\texttt{easy\_003}) completed successfully for all models, confirming that the timeout is specific to longer, more constrained problem instances rather than a general API failure.
+
+\paragraph{Results.}
+Temperature has no consistent effect on the number of correct answers (Table~\ref{tab:temperature}). \texttt{qwen3.8-27b-thinking} answers all ten problems correctly at every setting and \texttt{qwen3.5-122b-thinking} nine or ten, so there is nothing left for temperature to improve. \texttt{qwen3.8-27b} scores 7 wherever it was run, and \texttt{qwen3.8-flash-next} (6--7) and \texttt{gemma4-26b-thinking} (8--10) move by at most two problems. \texttt{minicpm5-2b} (3--5) and \texttt{ministral-3-14b} (2--4) stay low at every setting. Averaged over the five models with complete results, the score varies between 6.2 (at 0.3) and 6.8 (at 0.5), less than one problem and without a trend in temperature.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Correct answers out of ten, by model and temperature, one run per cell. Dashes mark cells that could not be completed; 0.7 is the pipeline default (baseline run). The last row is the mean over the five models with results at all five settings.}
+\label{tab:temperature}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{0.0} & \textbf{0.3} & \textbf{0.5} & \textbf{0.7 (default)} & \textbf{1.0} \\
+\midrule
+qwen3.8-27b-thinking     & 10 & 10 & 10 & 10 & 10 \\
+qwen3.5-122b-thinking    & 10 & 10 & 10 &  9 & 10 \\
+gemma4-26b-thinking      & --  & --  & 10 & 10 &  8 \\
+qwen3.8-27b              &  7 &  7 &  7 &  7 & -- \\
+qwen3.8-flash-next       &  7 &  6 &  7 &  7 &  7 \\
+minicpm5-2b              &  5 &  3 &  4 &  4 &  4 \\
+ministral-3-14b          &  4 &  2 &  3 &  2 &  2 \\
+\midrule
+Mean (5 models)          & 7.2 & 6.2 & 6.8 & 6.4 & 6.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conclusion.}
+Temperature is not a key parameter in this pipeline: no model benefits consistently from a higher or lower setting, and the differences are mostly one or two problems. With ten problems and one run per cell, this no large effect on performance.
+
+This is consistent with how the pipeline is structured: because models receive up to five rounds of corrective feedback, the feedback loop absorbs much of the variance that temperature would otherwise introduce on the first attempt. Temperature matters most in single-shot settings; here it largely does not get the chance to.
+
+For the consistently low-scoring models such as \texttt{minicpm5-2b} and \texttt{ministral-3-14b}, the flat performance across temperatures also suggests that their failures are not a randomness problem. They score between 2 and 5 regardless of setting, which points to a capability gap that temperature adjustment cannot address.
+
+Since temperature can be set aside, the remaining levers for improving performance are feedback content, model capability, and round budget, each of which is examined in the other experiments in this report. All other experiments therefore use the pipeline default $T = 0.7$.
+
+
+% ========================================================================
+% 7. DISCUSSION
+% ========================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The first feedback rounds are the most beneficial.}
+Most of the benefit of feedback comes from the first correction round. When a Baseline or Improvable model's first answer was wrong, it was usually corrected in the second round. Only a handful of solutions took three or more rounds, and most of those came from \texttt{gemma4-26b-thinking} on Hard problems. Weak models rely more on feedback: they need more rounds on average, especially on Hard problems, but even there most successful corrections happened by the third round, and only a few needed four or five. Beyond the third round, additional rounds rarely changed the outcome; models that had not converged by then mostly kept failing. We therefore consider three rounds a reasonable limit for this problem set.
+
+\paragraph{Raw and Detailed feedback lead to more improvement than Minimal feedback.} As expected, feedback with content is better suited to improving model performance. Averaged over all models, Detailed and Raw feedback scored similarly, while Minimal feedback scored slightly lower for mixed settings. The difference becomes clear for specific types of mistakes that a model cannot find by checking its answer again, such as a syntax error the model has deemed correct but is not accepted by the pipeline. Feedback therefore helps most when it names the exact fix. It is also worth noting the performance increase with Detailed feedback is higher on Hard problems. Many successful corrections involved completing the RDF graph, particularly by restoring missing facts and ontology relations, rather than changing the underlying shelf assignments.
+
+\paragraph{Raw feedback requires more tokens than Detailed feedback for similar results.} Raw and Detailed feedback produce comparable results, and the differences between them in the baseline experiment can be attributed to noise. They do, however, differ in the number of tokens processed. Reading the full error message in every round increases the models' input tokens, which makes Raw feedback the most expensive mode per round. Detailed feedback therefore wins this tradeoff. Minimal feedback uses about as many tokens per round as Detailed feedback, but because models need more rounds to converge with it, its total token usage is higher. The number of rounds is the main driver of token usage, so any method that increases the number of rounds also increases the token
+cost.
+
+
+\paragraph{The time-matched experiment showed that model performance does not depend solely on model size.} Both \texttt{qwen3.8-flash-next} and \texttt{qwen3.6-36b} achieved higher BTSR than the larger reference model while using approximately one-third of its response time. However, this did not apply to all models, highlighting that the ability to use feedback is as important as initial model capability.
+
+\paragraph{In contrast, the temperature experiment revealed no consistent effect on final performance.} Differences between models were considerably larger than across temperature settings, suggesting that temperature adjustment does not affect model performance.
+
+\paragraph{Shelf compatibility and capacity violations were fixed most often.} Measured across all three feedback modes shelf compatibility (Rule 3) and shelf capacity (Rule 4) violations were fixed the most, due to the exact locations and natures of the errors being passed to the LLMs. Violations of the Special-collection and Oversized-shelf rules (Rules 5--6) and missing or changed given facts persisted most. This is most likely due to the weaker models reaching their capacity. Some models also consistently struggled with formatting their answers. 
+
+\paragraph{Measured against the Sprint~1 deliverables, the experimentation pipeline is working.} The experiments clearly show that logically constraining LLM responses increases model performance. Feedback rounds enforcing logic constraints help weaker models answer more accurately, and Detailed feedback achieves the same and even better results for fewer tokens. 
+
+
+% ========================================================================
+% APPENDIX
+% ========================================================================
+\clearpage
+\appendix
+\section*{Appendix}
+\addcontentsline{toc}{section}{Appendix}
+
+\section{Full Model List}
+\label{app:models}
+\begin{table}[htbp]
+\centering
+\small
+\caption{LLMs used across experiments.}
+\begin{tabular}{ll}
+\toprule
+\textbf{Model} & \textbf{Notes} \\
+\midrule
+gemma4-12b & -- \\
+gemma4-26b-thinking & -- \\
+llama-3.3-70b & -- \\
+maki-chat & -- \\
+minicpm5-2b & -- \\
+ministral-3-14b & Tendency to answer \texttt{UNSOLVABLE} \\
+qwen3.5-122b & -- \\
+qwen3.5-122b-thinking & -- \\
+qwen3.6-36b & Struggles with formatting of responses, unreliable.  \\
+qwen3.6-36b-thinking & -- \\
+qwen3.8-27b & -- \\
+qwen3.8-27b-short & -- \\
+qwen3.8-27b-thinking & -- \\
+qwen3.8-flash-next &  Output Token limit is capped at the server.  \\
+gemma4-26b & Excluded from experiments due to frequent unavailability. \\
+minimax-m2.7 & Excluded from experiments due to frequent unavailability. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Comparison of the three feedback modes using an example missing-link violation.}
+\label{tab:feedback_modes}
+\begin{tabular}{@{}p{0.12\linewidth}p{0.27\linewidth}p{0.55\linewidth}@{}}
+\toprule
+\textbf{Feedback} & \textbf{Information provided} & \textbf{Example received by the model} \\
+\midrule
+Minimal & States that the answer is invalid, without identifying individual violations. & ``Your solution is not valid yet.'' \\
+\addlinespace
+Raw SHACL & Provides the validator report, including constraint metadata and human-readable error messages. & ``Conforms: False \ldots\ Source Shape: problem:TopicHierarchyShape \ldots\ Message: Topic OrganicChemistry has the parent topic(s) Chemistry in Rule 9, but your answer leaves them out.'' \\
+\addlinespace
+Detailed & Presents violations as numbered explanations, without the surrounding SHACL report metadata. & ``1. [Topic Hierarchy Consistency] \ldots\ Topic OrganicChemistry has the parent topic(s) Chemistry in Rule 9, but your answer leaves them out.'' \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Example Problem Instance in Turtle}
+\label{app:turtle-example}
+
+The following Turtle excerpt illustrates how the ontology is used to represent a problem instance:
+
+\begin{verbatim}
+@prefix : <http://example.org/bookshelf#> .
+
+# Topic hierarchy
+:Physics a :Topic .
+:Optics a :Topic ;
+    :ParentTopic :Physics .
+
+# Shelf definition
+:S1 a :Shelf ;
+    :capacity 5 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+# Book assignment
+:B1 a :Book ;
+    :bookTopic :Physics ;
+    :storedOn :S1 .
+\end{verbatim}
+
+In this example, Physics and Optics are represented as topics, with Optics linked to Physics through \texttt{ParentTopic}. Shelf S1 has a capacity of five, is classified as Oversized, and belongs to the General collection. Book B1 is assigned to the Physics topic and stored on S1.
+
+
+\section{Team Member Contributions}
+
+\begin{description}
+
+\item[Özlem Ölcer (2265825)]
+Sprint overview and objectives (Section~\ref{sec:overview}); general literature review; temperature sensitivity experiments and analysis (Section~\ref{sec:temperature}); \LaTeX{} compilation and report integration.
+
+\item[Maximilian Alp Gr\"uder (2300618)] \leavevmode\\
+Problem Constraints and Rule Configuration; Pipeline Setup; Experiment Workflow Setup; Evaluation Metrics Implementation; Extractor Fix and corresponding rule and ontology changes; Baseline Experiments.\\
+System Architecture and Workflow (Section~\ref{sec:architecture}); Baseline Experiments, Initial Model Evaluation and Selection (Section~\ref{sec:baseline}); Discussion (Section~\ref{sec:discussion}); Report Integration.
+
+\item[Mohamed Mortaji (2191611)] \leavevmode\\
+Rule Definition; Ontology Design; SHACL-Based Constraint Validation and Consistency Checks.\\
+Knowledge Representation, Ontology, and Constraint Validation (Section~\ref{sec:ontology}); Discussion (Section~\ref{sec:discussion}); restructuring and revision of report sections.
+
+\item[Guotao Hu (2272118)]
+Test case and dataset generator implementation; rule catalogue definition and benchmark dataset verification (Section~\ref{sec:dataset}).
+
+\item[Xi Liu (2113820)]
+Feedback type ablation experiment execution and baseline analysis (Section~\ref{sec:feedback}).
+
+\item[Yi-Ting Lin (2266283)] \leavevmode\\
+Initial Solution Validator and Verbalizer; Tiered Rules with Initial Solver and Instance Generator; Multi-Model Batch Runs; Time-Matched Feedback Loop Experiment.\\
+Time-Matched Feedback Loop on Hard Problems (Section~\ref{sec:e4h}).
+
+\item[Zheng Fu (2266817)]
+Trajectory-level error analysis, case walkthrough, format artifact evaluation for Section~\ref{sec:feedback}, and recommendations for Sprint~2.
+
+\end{description}
+
+\end{document}

@@ -22,13 +22,22 @@ Run from the repository root:
     python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --tag my_test --limit 2
     python loop_pipeline/run_batch.py --difficulty Easy --limit 1 --note "quick check"
     python loop_pipeline/run_batch.py loop_pipeline/configs/example_batch_loop.toml --model qwen3.8-27b
+    python loop_pipeline/run_batch.py loop_pipeline/configs/example_batch_loop.toml --parallel 4
+
+--parallel N runs up to N models at the same time (one thread per model, all in the same experiment
+folder). Every model still works through its instances one after another. Console lines of a model
+are prefixed with [model]. If a model fails, no further models are started; the running ones finish,
+then the error is raised. N = 1 (default) is the old sequential run.
 """
 
 import argparse
+import copy
 import json
 import os
+import queue
 import re
 import sys
+import threading
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -45,7 +54,8 @@ for path in (BASE_DIR, BASE_DIR.parent):   # loop_pipeline/ (for loop_checker) a
 
 from openai import OpenAI  # noqa: E402
 
-from loop_pipeline.answer_generation import check_consistency_mode, is_solvable, problem_from_text, run_loop  # noqa: E402
+from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, check_max_tokens, is_solvable,  # noqa: E402
+                                             problem_from_text, run_loop)
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
 from loop_pipeline.verbalizer import MODES  # noqa: E402
@@ -86,6 +96,7 @@ def load_batch_config(path):
     if cfg["feedback"]["mode"] not in MODES:
         raise ValueError(f"{path}: feedback mode must be one of {MODES}")
     check_consistency_mode(inp, path)
+    check_max_tokens(cfg["llm"], path)
     models = cfg["llm"]["model"]
     if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
         raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')
@@ -143,8 +154,88 @@ def load_selection(config_path, limit=None, difficulty=None, models=None):
     return cfg, select_instances(cfg)
 
 
+class ThreadPrefixedStdout:
+    """sys.stdout wrapper: lines printed by a worker thread get the prefix "[name] ".
+
+    Each thread buffers its text until a line is complete, so lines of different models never mix.
+    Threads without a name (the main thread) write unchanged.
+    """
+
+    def __init__(self, stream):
+        self.stream, self.local, self.lock = stream, threading.local(), threading.Lock()
+
+    def set_name(self, name):
+        self.local.name, self.local.buffer = name, ""
+
+    def write(self, text):
+        name = getattr(self.local, "name", None)
+        if name is None:
+            return self.stream.write(text)
+        *lines, self.local.buffer = (self.local.buffer + text).split("\n")
+        with self.lock:
+            for line in lines:
+                self.stream.write(f"[{name}] {line}\n")
+        return len(text)
+
+    def finish(self):
+        """Write the rest of this thread's buffer (a last line without newline)."""
+        if getattr(self.local, "buffer", ""):
+            self.write("\n")
+
+    def flush(self):
+        self.stream.flush()
+
+    def __getattr__(self, attribute):
+        return getattr(self.stream, attribute)
+
+
+def run_parallel(items, work, workers):
+    """work(item) for every item, at most `workers` at a time, in daemon threads.
+
+    After the first error no new item is started; running items finish, then that error is raised
+    (later errors are printed). Daemon threads let Ctrl-C end the process without waiting for open
+    LLM requests.
+    """
+    todo = queue.Queue()
+    for item in items:
+        todo.put(item)
+    errors, stop = [], threading.Event()
+    stdout = sys.stdout if isinstance(sys.stdout, ThreadPrefixedStdout) else ThreadPrefixedStdout(sys.stdout)
+    original, sys.stdout = sys.stdout, stdout
+
+    def worker():
+        while not stop.is_set():
+            try:
+                item = todo.get_nowait()
+            except queue.Empty:
+                return
+            stdout.set_name(item)
+            try:
+                work(item)
+            except BaseException as e:   # noqa: BLE001 - reported to the main thread below
+                errors.append((item, e))
+                stop.set()
+            finally:
+                stdout.finish()
+
+    threads = [threading.Thread(target=worker, daemon=True, name=f"model-worker-{i}")
+               for i in range(min(workers, len(items)))]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            while t.is_alive():
+                t.join(0.5)   # a timeout keeps the main thread responsive to Ctrl-C
+    finally:
+        sys.stdout = original
+    for item, e in errors[1:]:
+        print(f"Model {item} also failed: {type(e).__name__}: {e}")
+    if errors:
+        raise errors[0][1]
+
+
 def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None,
-         on_model_done=None, models=None):
+         on_model_done=None, models=None, parallel=1):
     """Run all selected instances.
 
     extra_info      fields added to every log line (e.g. experiment_id)
@@ -152,7 +243,10 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
     on_model_done   called as on_model_done(model, timing) after each model (also after an error), with
                     timing = {"started", "finished", "seconds", "batch_seconds", "llm_seconds"}
     models          list of model names that replaces [llm] model of the config (None = keep it)
+    parallel        number of models that run at the same time (1 = one after another)
     """
+    if parallel < 1:
+        raise ValueError(f"parallel must be at least 1, not {parallel}")
     cfg, instances = load_selection(config_path, limit, difficulty, models)
     run, llm = cfg["run"], cfg["llm"]
     if experiment_dir:
@@ -170,20 +264,26 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
     ontology = cfg["input"]["ontology_file"].read_text(encoding="utf-8")
     run_id = f"{datetime.now().astimezone().isoformat(timespec='seconds')}_{Path(config_path).stem}"
     print(f"Config: {Path(config_path).name}  models: {', '.join(models)}  instances: {len(instances)}  "
-          f"max rounds: {run['max_rounds']}  feedback: {cfg['feedback']['mode']}")
+          f"max rounds: {run['max_rounds']}  feedback: {cfg['feedback']['mode']}  parallel: {parallel}")
+
+    # prepared once, before any model runs: problem files are written by one thread only
+    prepared = []
+    for instance in instances:
+        problem_text, problem, rules = prepare(instance, cfg)
+        if cfg["output"]["problem_dir"]:
+            cfg["output"]["problem_dir"].mkdir(parents=True, exist_ok=True)
+            (cfg["output"]["problem_dir"] / f"{instance['case_id']}.txt").write_text(problem_text, encoding="utf-8")
+        prepared.append((instance, problem_text, problem, rules))
 
     summaries = []
+    done_lock = threading.Lock()   # on_model_done writes experiment.json
 
-    def run_model(model, timing):
+    def run_model(model, timing, model_cfg):
         """All instances with one model; adds the LLM time of every run to timing["llm_seconds"]."""
-        for n, instance in enumerate(instances, 1):
+        for n, (instance, problem_text, problem, rules) in enumerate(prepared, 1):
             case_id, difficulty = instance["case_id"], instance["difficulty"]
             print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
                   f"{'solvable' if instance['solvable'] else 'unsolvable'}) - {model}")
-            problem_text, problem, rules = prepare(instance, cfg)
-            if cfg["output"]["problem_dir"]:
-                cfg["output"]["problem_dir"].mkdir(parents=True, exist_ok=True)
-                (cfg["output"]["problem_dir"] / f"{case_id}.txt").write_text(problem_text, encoding="utf-8")
 
             if run["precheck"] and not is_solvable(problem):
                 print("unsolvable (pre-check): the problem is not sent to the LLM")
@@ -207,14 +307,15 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                 "max_rounds": run["max_rounds"],
                 **(extra_info or {}),
             }
-            summary = run_loop(cfg, problem_text, problem, rules, ontology, run_info,
+            summary = run_loop(model_cfg, problem_text, problem, rules, ontology, run_info,
                                file_prefix=f"{case_id}_", client=client)
             timing["llm_seconds"] += summary["llm_seconds"]
             summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
                               "outcome": summary["outcome"], "rounds": summary["rounds"]})
 
-    for model in models:
-        llm["model"] = model   # run_loop reads the model from the config
+    def run_one_model(model):
+        model_cfg = copy.deepcopy(cfg)    # run_loop reads the model from the config; one copy per thread
+        model_cfg["llm"]["model"] = model
         print(f"\n\n==================================== MODEL: {model}")
         # seconds: wall-clock time of the whole pipeline for this model (LLM calls, checks, files);
         # llm_seconds: only the LLM response time (sum of the per-round "seconds" in stats.jsonl)
@@ -222,7 +323,7 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                   "seconds": None, "batch_seconds": None, "llm_seconds": 0.0}
         start = time.perf_counter()
         try:
-            run_model(model, timing)
+            run_model(model, timing, model_cfg)
         finally:   # also records the time of a model that stopped with an error
             batch_seconds = round(time.perf_counter() - start, 1)
             timing.update(finished=datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -231,8 +332,17 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                           llm_seconds=round(timing["llm_seconds"], 1))
             print(f"\nModel {model}: {timing['seconds']} s in total, {timing['llm_seconds']} s LLM response time")
             if on_model_done:
-                on_model_done(model, timing)
+                with done_lock:
+                    on_model_done(model, timing)
 
+    if parallel == 1:
+        for model in models:
+            run_one_model(model)
+    else:
+        run_parallel(models, run_one_model, parallel)
+
+    order = {m: i for i, m in enumerate(models)}
+    summaries.sort(key=lambda s: order[s["model"]])   # parallel models finish in any order
     print_summary(summaries)
     print(f"\nStatistics appended to {cfg['output']['log_file']}")
     return summaries
@@ -256,7 +366,8 @@ def write_experiment(path, experiment):
     Path(path).write_text(json.dumps(experiment, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None, models=None):
+def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None, models=None,
+                   parallel=1):
     """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md."""
     cfg, instances = load_selection(config_path, limit, difficulty, models)
     if not instances:   # checked before the folder is created, so no empty experiment is left behind
@@ -290,6 +401,8 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "temperature": cfg["llm"]["temperature"],
         "feedback_mode": cfg["feedback"]["mode"],
         "consistency": cfg["input"]["consistency"],
+        "prompt_version": PROMPT_VERSION,   # output format + Rule 8, see answer_generation.PROMPT_VERSION
+        "parallel": parallel,     # models that ran at the same time; model_times then overlap
         "errors": {},
     }
     experiment_file = experiment_dir / "experiment.json"
@@ -301,7 +414,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
 
     try:
         main(config_path, limit=limit, difficulty=difficulty, extra_info={"experiment_id": experiment_id},
-             experiment_dir=experiment_dir, on_model_done=model_done, models=models)
+             experiment_dir=experiment_dir, on_model_done=model_done, models=models, parallel=parallel)
     except Exception as e:   # keep what was logged so far; the summary is still written below
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
@@ -325,6 +438,10 @@ if __name__ == "__main__":
     parser.add_argument("--note", default="", help="free text stored in experiment.json (what you are testing)")
     parser.add_argument("--model", nargs="+", default=None, metavar="NAME",
                         help="run only these models instead of [llm] model of the config, e.g. --model qwen3.8-27b")
+    parser.add_argument("--parallel", type=int, default=1, metavar="N",
+                        help="run up to N models at the same time (default 1: one after another)")
     args = parser.parse_args()
+    if args.parallel < 1:
+        parser.error("--parallel must be at least 1")
     run_experiment(args.config, tag=args.tag, note=args.note, limit=args.limit, difficulty=args.difficulty,
-                   models=args.model)
+                   models=args.model, parallel=args.parallel)

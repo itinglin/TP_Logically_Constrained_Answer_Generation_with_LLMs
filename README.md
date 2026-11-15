@@ -104,8 +104,17 @@ of the instance's difficulty becomes the system prompt.
 | 5 | `:Large` books go on `:Oversized` shelves |
 | 6 | Rare books go on `:Special` shelves |
 | 7 | All books of a series share one shelf, and a shelf with a series book holds only series books |
-| 8 | If no valid assignment exists, the reply starts with `UNSOLVABLE` and gives the reason |
+| 8 | If no valid assignment exists, the reply explains why and ends with a last line that contains only `UNSOLVABLE` |
 | 9 | Topic hierarchy (`Genetics` → `Biology`, `Optics` → `Physics`, ...) |
+
+**Answer format** (prompt version `final_answer_v1`): the model may reason first. Only the end of the
+reply is graded: a last line that is exactly `UNSOLVABLE` (case, Markdown emphasis and a trailing period
+are ignored), otherwise the last complete fenced ```` ```turtle ```` graph. A reply without a fenced block
+is parsed as Turtle as a whole and logged with `format_followed = false`. An `UNSOLVABLE` counts only when
+it is confirmed: the loop replies "Are you sure? Check again for a valid answer." and two consecutive
+`UNSOLVABLE` answers end the run. An `UNSOLVABLE` in the last round (also with `max_rounds = 1`) counts
+without confirmation. The previous format ("return only Turtle", `UNSOLVABLE` first) is the git tag
+`turtle-only-format`; all results before 2026-11-07 used it.
 
 Rule numbers are the same on every level, so statistics per rule stay comparable. Attributes that
 are not given take the defaults in the rules (size Normal, not rare, no series, collection General).
@@ -281,13 +290,18 @@ finished models. A model that stops with an error also gets its time, next to it
 | `round`, `timestamp`, `answer_source`, `answer_file` | Round number, end time, `"llm"` or `"file"`, saved answer |
 | `conforms` | The answer is a valid solution |
 | `syntax_valid` | 1 = valid Turtle or `UNSOLVABLE`, 0 = could not be parsed |
-| `unsolvable` | The reply starts with `UNSOLVABLE` (ends the run without feedback) |
+| `unsolvable` | The final answer is `UNSOLVABLE` (last line); the run ends once it is confirmed |
+| `format_followed` | The reply ends with `UNSOLVABLE` or contains a fenced block; `false` = the whole reply was parsed as Turtle |
+| `graded_block` | Which fenced block was graded, e.g. `"3/4"`; `"whole_text"` without fences; `null` for `UNSOLVABLE` or unparsable replies |
+| `confirmation_requested`, `unsolvable_confirmed` | This `UNSOLVABLE` got the confirmation question; this `UNSOLVABLE` confirmed the previous one |
+| `prompt_version` | Version of the output format and Rule 8 (`final_answer_v1`); missing in older runs |
 | `n_violations`, `by_rule`, `by_source` | Number of violations, per rule (`Rule 1`–`Rule 9`, `Given facts`, `Turtle syntax`) and per source (`parse`, `compare`, `shacl`) |
 | `fixed`, `persisting`, `new` | Compared with the previous round, by (rule, book/shelf); `null` in round 1 |
 | `fixed_violations`, `new_violations` | Which ones, e.g. `"Rule 4 @ S1"` |
 | `prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_seconds`, `finish_reason` | LLM call; `llm_seconds` is per-round API latency and `finish_reason = "length"` means the answer was cut off |
 | `seconds` | Legacy alias of the per-round `llm_seconds` field |
 | `final` | `true` on the last round of a run (one line per run) |
+| `stop_reason` | `conforms`, `unsolvable_confirmed`, `unsolvable_last_round`, `max_rounds`, `time_budget` (older runs: `unsolvable`) |
 | `outcome` | Final round only, see below |
 | `total_rounds` | Final round only: rounds used |
 | `unsolvable_identified` | Final round, unsolvable instances only: 1 = answered `UNSOLVABLE` |

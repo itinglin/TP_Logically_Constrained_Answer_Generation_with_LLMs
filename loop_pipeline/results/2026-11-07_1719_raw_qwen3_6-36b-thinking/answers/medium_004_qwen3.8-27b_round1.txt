@@ -1,0 +1,200 @@
+To solve this problem, we need to assign each book (B1-B8) to a shelf (S1-S4) while satisfying all the given rules.
+
+**1. Analyze the Books:**
+
+*   **B1**: Topic: Physics, Size: Normal, Rare: true, Series: Series1
+*   **B2**: Topic: Chemistry, Size: Normal (default), Rare: false, Series: Series1
+*   **B3**: Topic: Chemistry, Size: Normal, Rare: false (default), Series: Series2
+*   **B4**: Topic: Biology, Size: Normal (default), Rare: false (default), Series: Series2
+*   **B5**: Topic: Physics, Size: Normal, Rare: true, Series: Series2
+*   **B6**: Topic: Physics, Size: Normal (default), Rare: false (default), Series: Series1
+*   **B7**: Topic: Physics, Size: Normal (default), Rare: true, Series: None
+*   **B8**: Topic: Chemistry, Size: Normal (default), Rare: false (default), Series: None
+
+**2. Analyze the Shelves:**
+
+*   **S1**: Capacity: 1, Size: Normal, Collection: Special
+*   **S2**: Capacity: 4, Size: Normal, Collection: Special
+*   **S3**: Capacity: 1, Size: Oversized, Collection: Special
+*   **S4**: Capacity: 2, Size: Oversized, Collection: Special
+
+**3. Apply Constraints:**
+
+*   **Rule 6 (Rare Books):** All rare books (B1, B5, B7) must be on a shelf with `:collection` `:Special`. All shelves (S1, S2, S3, S4) are `:Special`. So this rule doesn't restrict the choice of shelf for rare books, other than they must go on one of these shelves (which is all of them).
+*   **Rule 5 (Large Books):** No books are designated as `:Large`. All are `:Normal`. So any shelf size is acceptable.
+*   **Rule 3 (Topic Consistency):** All books on a shelf must have the same topic.
+    *   This means we cannot mix Physics, Chemistry, and Biology books on the same shelf.
+    *   Let's group books by topic:
+        *   **Physics**: B1, B5, B6, B7
+        *   **Chemistry**: B2, B3, B8
+        *   **Biology**: B4
+*   **Rule 7 (Series Consistency):** Books in the same series must be on the same shelf. Also, a shelf holding a series book can *only* hold series books.
+    *   **Series1**: B1, B2, B6. These three must be on the same shelf.
+        *   Wait, B1 is Physics, B2 is Chemistry, B6 is Physics.
+        *   Rule 3 says all books on a shelf must have the same topic.
+        *   Rule 7 says B1, B2, B6 must be on the same shelf.
+        *   Therefore, B1, B2, and B6 must all have the same topic to be on the same shelf.
+        *   However, B1 is Physics, B2 is Chemistry. They have different topics.
+        *   This creates a direct contradiction. B1 and B2 are in Series1, so they must be on the same shelf. But they have different topics (Physics vs Chemistry), so they cannot be on the same shelf (Rule 3).
+
+Let's double-check the rules.
+*   **Rule 3:** "All books stored on the same shelf must have the same topic."
+*   **Rule 7:** "All books of a series must be stored on the same shelf."
+
+If B1 (Physics) and B2 (Chemistry) are in Series1, they must be on the same shelf. Let's call this Shelf X.
+On Shelf X, we have B1 (Topic: Physics) and B2 (Topic: Chemistry).
+Rule 3 requires all books on Shelf X to have the same topic.
+Physics != Chemistry.
+Therefore, it is impossible to place B1 and B2 on the same shelf without violating Rule 3.
+Since Rule 7 *requires* them to be on the same shelf, the problem is unsolvable.
+
+Let's verify if I missed any nuance.
+- "A shelf that holds a book of a series may only hold books that belong to a series."
+- Does Rule 3 apply to the *top-level* topic? The prompt mentions `:ParentTopic` in the ontology comments for Rule 9 (Hard only), but the problem statement for Medium difficulty (Rules 1-8) does not define a hierarchy. It says "topic" must be the same. In the absence of a defined hierarchy linking Physics and Chemistry to a common parent (like "Science"), they are distinct topics.
+- Even if we assumed a common parent "Science", the rule says "same topic". Usually, in these logic puzzles, unless a hierarchy is explicitly provided in the problem data (e.g., "Physics is a subtopic of Science"), we treat the given topics as the atomic units for comparison. The ontology provided in the prompt includes `:ParentTopic` but the problem data does *not* list any parent-child relationships between the topics. Therefore, Physics and Chemistry are distinct.
+
+Let's re-read carefully.
+"Topics can form a hierarchy via :ParentTopic."
+"Topics with a common ancestor have the same top-level topic (Rule 3)."
+The prompt says: "if the rules contain Rule 9, every topic of Rule 9 with its :ParentTopic links".
+The current difficulty is Medium (Rules 1-8). Rule 9 is not included in the active rules list for this specific instance ("Rules 1-8"). Furthermore, no `:ParentTopic` relationships are provided in the problem input. Thus, we must treat "Physics" and "Chemistry" as distinct topics.
+
+Therefore:
+1.  B1 and B2 are in Series1.
+2.  Rule 7 requires B1 and B2 to be on the same shelf.
+3.  B1 has topic Physics. B2 has topic Chemistry.
+4.  Rule 3 requires all books on a shelf to have the same topic.
+5.  Physics != Chemistry.
+6.  Contradiction.
+
+The problem is unsolvable.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:BookShelfOntology a owl:Ontology ;
+    rdfs:label "Bookshelf ontology" ;
+    rdfs:comment "Vocabulary for assigning books to library shelves, shared by all difficulty levels (Easy, Medium, Hard). Placement rules that OWL cannot express (Rules 3-7) are checked with SHACL." .
+
+# ---------------------------------------------------------------- classes
+
+:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book that must be stored on exactly one shelf." ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :bookTopic ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Topic
+    ] ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :storedOn ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass :Shelf
+    ] .
+
+:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf without a topic. All books on it must have the same top-level topic (Rule 3). It may have a size and a collection." ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty :capacity ;
+        owl:cardinality "1"^^xsd:nonNegativeInteger
+    ] .
+
+:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "The subject of a book. Topics can form a hierarchy via :ParentTopic." .
+
+:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A group of books that must be stored together on one shelf (Rule 7). A shelf holding a series book only holds series books. Series books follow the topic rule (Rule 3) like all other books." .
+
+:BookSize a owl:Class ;
+    rdfs:label "Book size" .
+
+:ShelfSize a owl:Class ;
+    rdfs:label "Shelf size" .
+
+:Collection a owl:Class ;
+    rdfs:label "Collection" .
+
+# ---------------------------------------------------------------- individuals
+
+:Normal a :BookSize, :ShelfSize ;
+    rdfs:comment "Default size of books and shelves when no size is given (Rule 5)." .
+
+:Large a :BookSize ;
+    rdfs:comment "A large book; must be stored on an :Oversized shelf (Rule 5)." .
+
+:Oversized a :ShelfSize ;
+    rdfs:comment "A shelf that can hold :Large books (Rule 5)." .
+
+:General a :Collection ;
+    rdfs:comment "Default collection of a shelf when none is given (Rule 6)." .
+
+:Special a :Collection ;
+    rdfs:comment "Collection for rare books (Rule 6)." .
+
+# ---------------------------------------------------------------- object properties
+
+:bookTopic a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book topic" ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic .
+
+:storedOn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "stored on" ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf .
+
+:ParentTopic a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Links a topic to its parent topic (Rule 9, Hard only). Transitive, so it also reaches every ancestor topic; topics with a common ancestor have the same top-level topic (Rule 3)." ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic .
+
+:bookSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "book size" ;
+    rdfs:comment "Optional. If missing, the book counts as :Normal." ;
+    rdfs:domain :Book ;
+    rdfs:range :BookSize .
+
+:series a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "series" ;
+    rdfs:comment "Optional. A book belongs to at most one series (functional property, so this is not repeated in the rules text)." ;
+    rdfs:domain :Book ;
+    rdfs:range :Series .
+
+:shelfSize a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Oversized." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :ShelfSize .
+
+:collection a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "collection" ;
+    rdfs:comment "Optional. If missing, the shelf is not :Special." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+# ---------------------------------------------------------------- datatype properties
+
+:capacity a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Maximum number of books on the shelf; a non-negative integer (Rule 4)." ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:integer .
+
+:isRare a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Optional. If true, the book must be stored on a :Special shelf (Rule 6)." ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean .
+```
+
+UNSOLEVABLE
