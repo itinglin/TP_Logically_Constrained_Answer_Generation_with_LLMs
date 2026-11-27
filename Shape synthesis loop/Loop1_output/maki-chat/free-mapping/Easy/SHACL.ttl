@@ -1,0 +1,73 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix bkp: <http://example.org/bookshelf#> .
+
+# Rule 1: Every book has exactly one topic
+bkp:BookTopicShape a sh:NodeShape ;
+    sh:targetClass bkp:Book ;
+    sh:property [
+        sh:path bkp:hasTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class bkp:Topic ;
+        sh:description "Rule 1"
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+bkp:BookStoredOnShape a sh:NodeShape ;
+    sh:targetClass bkp:Book ;
+    sh:property [
+        sh:path bkp:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class bkp:Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+# Rule 3: A shelf contains books of only one topic
+bkp:ShelfTopicConsistencyShape a sh:NodeShape ;
+    sh:targetClass bkp:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX bkp: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 bkp:storedOn $this .
+                ?book1 bkp:hasTopic ?topic1 .
+                ?book2 bkp:storedOn $this .
+                ?book2 bkp:hasTopic ?topic2 .
+                FILTER(?topic1 != ?topic2)
+            }
+        """ ;
+        sh:message "Shelf contains books of more than one topic" ;
+        sh:description "Rule 3"
+    ] .
+
+# Rule 4: Shelf capacity
+bkp:ShelfCapacityShape a sh:NodeShape ;
+    sh:targetClass bkp:Shelf ;
+    sh:property [
+        sh:path bkp:capacity ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:min 0 ;
+        sh:description "Rule 4"
+    ] ;
+    sh:sparql [
+        sh:select """
+            PREFIX bkp: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bkp:capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book bkp:storedOn $this .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """ ;
+        sh:message "Shelf exceeds its capacity" ;
+        sh:description "Rule 4"
+    ] .

@@ -1,0 +1,960 @@
+# BROKEN on purpose: Rule 3 ignores Rule 9 and demands exactly the same topic,
+# so Genetics and Biology may not share a shelf.
+
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix problem: <http://example.org/problem#> .
+
+
+# SHACL shapes for pipeline_input/rules_{easy,medium,hard}.txt, using the vocabulary of pipeline_input/Ontology.ttl.
+# One file for all difficulty levels: the shapes for Rules 5-7 and 9 only fire when the answer
+# contains sizes, rare flags, series or :ParentTopic links, which Easy instances do not have.
+# pySHACL runs with RDFS inference only, so the transitive :ParentTopic is followed
+# with the SPARQL property path :ParentTopic* instead of OWL reasoning.
+
+
+# ---------------------------------------------------------------- Rule 1: every book has exactly one topic
+
+:BookTopicShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :bookTopic ;
+        sh:minCount 1 ;
+        sh:message "Every book must have a topic." ;
+    ] ;
+
+    sh:property [
+        sh:path :bookTopic ;
+        sh:maxCount 1 ;
+        sh:message "A book cannot have more than one topic." ;
+    ] ;
+
+    sh:property [
+        sh:path :bookTopic ;
+        sh:class :Topic ;
+        sh:message "The book's topic must be a :Topic." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 2: every book is stored exactly once on a shelf
+
+:BookShelfShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:message "Every book must be stored on a shelf." ;
+    ] ;
+
+    sh:property [
+        sh:path :storedOn ;
+        sh:maxCount 1 ;
+        sh:message "Every book must be stored exactly once." ;
+    ] ;
+
+    sh:property [
+        sh:path :storedOn ;
+        sh:class :Shelf ;
+        sh:message "A book must be stored on a :Shelf." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 3: a shelf contains books of compatible topics
+# Two topics are compatible if they have the same top-level topic, i.e. both reach a common
+# topic via :ParentTopic* (the same topic, one is the parent of the other, or the same parent).
+# Easy / Medium have no :ParentTopic links, so this reduces to "the same topic".
+# The rule applies to every book, including books of a series (no exception).
+# One result per incompatible pair of books; the pair is ordered so it is reported once.
+
+:TopicCompatibilityShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Books on the same shelf must have compatible topics: shelf {$this} holds book {?book1} ({?topic1}) and book {?book2} ({?topic2}), but these topics do not have the same top-level topic." ;
+
+        sh:select """
+            SELECT $this ?book1 ?topic1 ?book2 ?topic2
+            WHERE {
+                ?book1 :storedOn $this ;
+                       :bookTopic ?topic1 .
+                ?book2 :storedOn $this ;
+                       :bookTopic ?topic2 .
+                FILTER (STR(?book1) < STR(?book2))
+                FILTER (?topic1 != ?topic2)
+            }
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 4: shelf capacity
+# Every shelf has exactly one non-negative integer capacity (required property);
+# otherwise the count check below is skipped.
+
+:ShelfCapacityShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:property [
+        sh:path :capacity ;
+        sh:minCount 1 ;
+        sh:message "Every shelf must have a capacity." ;
+    ] ;
+
+    sh:property [
+        sh:path :capacity ;
+        sh:maxCount 1 ;
+        sh:message "A shelf cannot have more than one capacity." ;
+    ] ;
+
+    sh:property [
+        sh:path :capacity ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:message "The shelf's capacity must be a non-negative integer (e.g. 3, not \"3\" or -1)." ;
+    ] ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "A shelf cannot contain more books than its capacity: shelf {$this} holds {?bookCount} books, but its capacity is {?capacity}." ;
+
+        sh:select """
+            SELECT $this ?bookCount ?capacity
+            WHERE {
+                $this :capacity ?capacity .
+                {
+                    SELECT $this (COUNT(?book) AS ?bookCount)
+                    WHERE {
+                        ?book :storedOn $this .
+                    }
+                    GROUP BY $this
+                }
+                FILTER (?bookCount > ?capacity)
+            }
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 5: large books on oversized shelves
+# A book without :bookSize counts as :Normal; a shelf without :shelfSize is not :Oversized.
+
+:BookSizeShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :bookSize ;
+        sh:maxCount 1 ;
+        sh:in ( :Normal :Large ) ;
+        sh:message "A book's size must be either :Normal or :Large, and a book has at most one size." ;
+    ] ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Large books must be stored on an oversized shelf: book {$this} is :Large, but shelf {?shelf} is not :Oversized." ;
+
+        sh:select """
+            SELECT $this ?shelf
+            WHERE {
+                $this :bookSize :Large ;
+                      :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :shelfSize :Oversized . }
+            }
+        """ ;
+    ] .
+
+:ShelfSizeShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:property [
+        sh:path :shelfSize ;
+        sh:maxCount 1 ;
+        sh:in ( :Normal :Oversized ) ;
+        sh:message "A shelf's size must be either :Normal or :Oversized, and a shelf has at most one size." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 6: rare books in the special collection
+# A book without :isRare has no restriction; a shelf without :collection is not :Special.
+
+:RareBookShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :isRare ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:message "A book's :isRare value must be a single boolean (true or false)." ;
+    ] ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Rare books must be stored on a shelf of the special collection: book {$this} is rare, but shelf {?shelf} is not :Special." ;
+
+        sh:select """
+            SELECT $this ?shelf
+            WHERE {
+                $this :isRare true ;
+                      :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :collection :Special . }
+            }
+        """ ;
+    ] .
+
+:ShelfCollectionShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:property [
+        sh:path :collection ;
+        sh:maxCount 1 ;
+        sh:in ( :General :Special ) ;
+        sh:message "A shelf's collection must be either :General or :Special, and a shelf has at most one collection." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Rule 7: books of a series are shelved together
+
+:BookSeriesShape
+    a sh:NodeShape ;
+    sh:targetClass :Book ;
+
+    sh:property [
+        sh:path :series ;
+        sh:maxCount 1 ;
+        sh:class :Series ;
+        sh:message "A book belongs to at most one series, which must be a :Series." ;
+    ] .
+
+# All books of a series are stored on the same shelf.
+# The SELECT returns ?shelves so the message can name them.
+:SeriesShape
+    a sh:NodeShape ;
+    sh:targetClass :Series ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "All books of a series must be stored on the same shelf: series {$this} is spread over the shelves {?shelves}." ;
+
+        sh:select """
+            SELECT $this ?shelves
+            WHERE {
+                {
+                    SELECT $this (GROUP_CONCAT(DISTINCT STR(?shelf); SEPARATOR=", ") AS ?shelves)
+                                 (COUNT(DISTINCT ?shelf) AS ?shelfCount)
+                    WHERE {
+                        ?book :series $this ;
+                              :storedOn ?shelf .
+                    }
+                    GROUP BY $this
+                }
+                FILTER (?shelfCount > 1)
+            }
+        """ ;
+    ] .
+
+# A shelf holding a series can only hold books of a series. Several series may share a shelf,
+# but Rule 3 (topic compatibility) still applies to them. One result per book without a series on such a shelf.
+:SeriesShelfShape
+    a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "A shelf holding a series can only hold books of a series: shelf {$this} holds book {?seriesBook} of series {?series}, so it cannot also hold book {?book}, which belongs to no series." ;
+
+        sh:select """
+            SELECT $this ?book (SAMPLE(?sb) AS ?seriesBook) (SAMPLE(?s) AS ?series)
+            WHERE {
+                ?book :storedOn $this .
+                FILTER NOT EXISTS { ?book :series ?anySeries . }
+                ?sb :storedOn $this ;
+                    :series ?s .
+            }
+            GROUP BY $this ?book
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Topic hierarchy
+
+:TopicShape
+    a sh:NodeShape ;
+    sh:targetClass :Topic ;
+
+    sh:property [
+        sh:path :ParentTopic ;
+        sh:class :Topic ;
+        sh:message "A parent topic must be a :Topic." ;
+    ] .
+
+
+# ---------------------------------------------------------------- Book Consistency
+# Missing books
+problem:ExpectedBookPresenceShape
+    a sh:NodeShape ;
+    sh:targetNode problem:BookPresenceCheck ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "Books from the problem are missing: {?missingBooks}. Include every book with exactly these IDs." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (GROUP_CONCAT(DISTINCT REPLACE(STR(?book), "^.*#", ""); SEPARATOR=", ") AS ?missingBooks)
+            WHERE {
+                ?book a problem:ExpectedBook .
+
+                FILTER NOT EXISTS {
+                    ?book a :Book .
+                }
+            }
+            GROUP BY $this
+        """ ;
+    ] .
+
+# Invented books
+problem:NoInventedBooksShape
+    a sh:NodeShape ;
+    sh:targetNode problem:BookPresenceCheck ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "These are not books of this problem: {?unknownBooks}. Do not invent or rename books." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                    (GROUP_CONCAT(DISTINCT REPLACE(STR(?book), "^.*#", ""); SEPARATOR=", ") AS ?unknownBooks)
+            WHERE {
+                ?book a :Book .
+
+                FILTER NOT EXISTS {
+                    ?book a problem:ExpectedBook .
+                }
+            }
+            GROUP BY $this
+        """ ;
+    ] .
+
+
+# Book Topic changed
+problem:BookTopicMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedBook ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has topic {?actualName} in the answer, but the problem specifies {?expectedName}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Book .
+                $this problem:expectedTopic ?expected ;
+                      :bookTopic ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] .
+
+# Book Size changed, omitted, or invented
+# If specified, the generated size must match.
+# If unspecified, only :Normal or no value is allowed.
+problem:BookSizeMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedBook ;
+
+    # 1. Wrong size
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has size {?actualName} in the answer, but the problem specifies {?expectedName}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Book .
+                $this problem:expectedSize ?expected ;
+                      :bookSize ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] ;
+
+    # 2. Missing size
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has size {?expectedName} in the problem, but your answer leaves it out. Include every given fact." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Book .
+                $this problem:expectedSize ?expected .
+
+                FILTER (?expected != :Normal)
+
+                FILTER NOT EXISTS {
+                    $this :bookSize ?actual .
+                }
+            }
+        """ ;
+    ] ;
+
+    # 3. Invented size
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has no size specified in the problem, but you wrote {?actualName}. Only :Normal or no value is allowed." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+            WHERE {
+                $this a :Book .
+                $this :bookSize ?actual .
+
+                FILTER NOT EXISTS {
+                    $this problem:expectedSize ?expected .
+                }
+
+                FILTER (?actual != :Normal)
+            }
+        """ ;
+    ] .
+
+
+# Book isRare changed, omitted, or invented
+# If specified, the generated Rare value must match.
+# If unspecified, only false or no value is allowed.
+problem:BookRareMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedBook ;
+
+    # Changed value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has rare status {?actual} in the answer, but the problem specifies {?expected}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   ?actual ?expected
+            WHERE {
+                $this a :Book .
+                $this problem:expectedRare ?expected ;
+                      :isRare ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] ;
+
+    # Omitted value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has rare status {?expected} in the problem, but your answer leaves it out. Include every given fact." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   ?expected
+            WHERE {
+                $this a :Book .
+                $this problem:expectedRare ?expected .
+
+                FILTER (?expected = true)
+
+                FILTER NOT EXISTS {
+                    $this :isRare ?actual .
+                }
+            }
+        """ ;
+    ] ;
+
+    # Invented value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has no rare status specified in the problem, but you wrote {?actual}. Only false or no value is allowed." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   ?actual
+            WHERE {
+                $this a :Book .
+                $this :isRare ?actual .
+
+                FILTER NOT EXISTS {
+                    $this problem:expectedRare ?expected .
+                }
+
+                FILTER (?actual != false)
+            }
+        """ ;
+    ] .
+
+
+# Book Series changed, omitted, or invented
+# If specified, the generated Series must match.
+# If unspecified, the Series property must be absent.
+problem:BookSeriesMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedBook ;
+
+    # Changed value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} belongs to series {?actualName} in the answer, but the problem specifies {?expectedName}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Book .
+                $this problem:expectedSeries ?expected ;
+                      :series ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] ;
+
+    # Omitted value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} belongs to series {?expectedName} in the problem, but your answer leaves it out. Include every given fact." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Book .
+                $this problem:expectedSeries ?expected .
+
+                FILTER NOT EXISTS {
+                    $this :series ?actual .
+                }
+            }
+        """ ;
+    ] ;
+
+    # Invented value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Book {?bookName} has no series specified in the problem, but you added {?actualName}. Do not add facts that are not given." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?bookName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+            WHERE {
+                $this a :Book .
+                $this :series ?actual .
+
+                FILTER NOT EXISTS {
+                    $this problem:expectedSeries ?expected .
+                }
+            }
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Shelf Consistency
+# Missing shelves
+problem:MissingShelvesShape
+    a sh:NodeShape ;
+    sh:targetNode problem:ShelfPresenceCheck ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "These shelves are missing from the answer: {?missingShelves}. Include every shelf with exactly these IDs." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (GROUP_CONCAT(
+                       DISTINCT ?shelfName;
+                       SEPARATOR=", "
+                   ) AS ?missingShelves)
+            WHERE {
+                ?shelf a problem:ExpectedShelf .
+
+                FILTER NOT EXISTS {
+                    ?shelf a :Shelf .
+                }
+
+                BIND(REPLACE(STR(?shelf), "^.*#", "") AS ?shelfName)
+            }
+            GROUP BY $this
+        """ ;
+    ] .
+
+# Invented shelves
+problem:NoInventedShelvesShape
+    a sh:NodeShape ;
+    sh:targetNode problem:ShelfPresenceCheck ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "These are not shelves of this problem: {?unknownShelves}. Do not invent or rename shelves." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (GROUP_CONCAT(DISTINCT ?shelfName;SEPARATOR=", ") AS ?unknownShelves)
+            WHERE {
+                ?shelf a :Shelf .
+
+                FILTER NOT EXISTS {
+                    ?shelf a problem:ExpectedShelf .
+                }
+
+                BIND(REPLACE(STR(?shelf), "^.*#", "") AS ?shelfName)
+            }
+            GROUP BY $this
+        """ ;
+    ] .
+
+# Shelf Capacity changed
+# The generated capacity must match the capacity specified in the problem.
+problem:ShelfCapacityMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedShelf ;
+
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Shelf {?shelfName} has capacity {?actual} in the answer, but the problem specifies {?expected}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   ?actual ?expected
+            WHERE {
+                $this a :Shelf .
+                $this problem:expectedCapacity ?expected ;
+                      :capacity ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] .
+
+
+# Shelf Size changed, omitted, or invented
+# If unspecified, only :Normal or no value is allowed.
+problem:ShelfSizeMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedShelf ;
+
+    # Changed value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Shelf {?shelfName} has size {?actualName} in the answer, but the problem specifies {?expectedName}. Do not change given facts." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Shelf .
+                $this problem:expectedShelfSize ?expected ;
+                      :shelfSize ?actual .
+
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] ;
+
+    # Omitted value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Shelf {?shelfName} has size {?expectedName} in the problem, but your answer leaves it out. Include every given fact." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Shelf .
+                $this problem:expectedShelfSize ?expected .
+
+                FILTER (?expected = :Oversized)
+
+                FILTER NOT EXISTS {
+                    $this :shelfSize ?actual .
+                }
+            }
+        """ ;
+    ] ;
+
+    # Invented value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+
+        sh:message
+            "Shelf {?shelfName} has no size specified in the problem, but you wrote {?actualName}. Only :Normal or no value is allowed." ;
+
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+            WHERE {
+                $this a :Shelf .
+                $this :shelfSize ?actual .
+
+                FILTER NOT EXISTS {
+                    $this problem:expectedShelfSize ?expected .
+                }
+
+                FILTER (?actual != :Normal)
+            }
+        """ ;
+    ] .
+
+
+
+# Shelf Collection changed, omitted, or invented
+problem:ShelfCollectionMatchShape
+    a sh:NodeShape ;
+    sh:targetClass problem:ExpectedShelf ;
+
+    # Changed value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message
+            "Shelf {?shelfName} has collection {?actualName} in the answer, but the problem specifies {?expectedName}. Do not change given facts." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Shelf .
+                $this problem:expectedCollection ?expected ;
+                      :collection ?actual .
+                FILTER (?actual != ?expected)
+            }
+        """ ;
+    ] ;
+
+    # Omitted value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message
+            "Shelf {?shelfName} has collection {?expectedName} in the problem, but your answer leaves it out. Include every given fact." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?expected), "^.*#", "") AS ?expectedName)
+            WHERE {
+                $this a :Shelf .
+                $this problem:expectedCollection ?expected .
+                FILTER (?expected = :Special)
+                FILTER NOT EXISTS { $this :collection ?actual . }
+            }
+        """ ;
+    ] ;
+
+    # Invented value
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message
+            "Shelf {?shelfName} has no collection specified in the problem, but you wrote {?actualName}. Only :General or no value is allowed." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR($this), "^.*#", "") AS ?shelfName)
+                   (REPLACE(STR(?actual), "^.*#", "") AS ?actualName)
+            WHERE {
+                $this a :Shelf .
+                $this :collection ?actual .
+                FILTER NOT EXISTS {
+                    $this problem:expectedCollection ?expected .
+                }
+                FILTER (?actual != :General)
+            }
+        """ ;
+    ] .
+
+
+# ---------------------------------------------------------------- Topic Hierarchy Consistency
+# Parent/Ancestor Topics must match
+problem:TopicHierarchyShape
+    a sh:NodeShape ;
+    sh:targetNode problem:TopicHierarchyCheck ;
+
+    # Missing direct parent links
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message
+            "Topic {?topicName} has the parent topic(s) {?missingParents} in Rule 9, but your answer leaves them out. Include every :ParentTopic link of Rule 9." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR(?topic), "^.*#", "") AS ?topicName)
+                   (GROUP_CONCAT(DISTINCT ?parentName; SEPARATOR=", ") AS ?missingParents)
+            WHERE {
+                ?topic a problem:ExpectedTopic ;
+                       problem:expectedParent ?parent .
+
+                FILTER NOT EXISTS {
+                    ?topic :ParentTopic ?parent .
+                }
+
+                BIND(REPLACE(STR(?parent), "^.*[#/]", "") AS ?parentName)
+            }
+            GROUP BY $this ?topic
+        """ ;
+    ] ;
+
+    # Invented parent links
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message
+            "Topic {?topicName} does not have the parent topic(s) {?inventedParents} in Rule 9. Do not add or change :ParentTopic links." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX problem: <http://example.org/problem#>
+
+            SELECT $this
+                   (REPLACE(STR(?topic), "^.*#", "") AS ?topicName)
+                   (GROUP_CONCAT(DISTINCT ?parentName; SEPARATOR=", ") AS ?inventedParents)
+            WHERE {
+                ?topic :ParentTopic ?parent .
+
+                FILTER NOT EXISTS {
+                    ?topic problem:allowedAncestor ?parent .
+                }
+
+                BIND(REPLACE(STR(?parent), "^.*[#/]", "") AS ?parentName)
+            }
+            GROUP BY $this ?topic
+        """ ;
+    ] .
