@@ -6,7 +6,7 @@ for every instance of the CSV files in the config, the instance is converted to 
 generate -> check -> feedback loop. Every round is logged with case_id, difficulty and the
 solver's ground truth (expected_solvable); the final round also has the outcome.
 
-Every command-line run is one experiment with its own folder (as in run_models.py), so runs never mix:
+Every command-line run is one experiment with its own folder, so runs never mix:
 
     loop_pipeline/results/{YYYY-MM-DD_HHMM}_{tag}/
         experiment.json   settings of this experiment (models, case_ids, max_rounds, ...)
@@ -24,83 +24,48 @@ Run from the repository root:
     python loop_pipeline/run_batch.py loop_pipeline/configs/example_batch_loop.toml --model qwen3.8-27b
     python loop_pipeline/run_batch.py loop_pipeline/configs/example_batch_loop.toml --parallel 4
 
+    python loop_pipeline/run_batch.py loop_pipeline/configs/batch_loop.toml --resume loop_pipeline/results/2026-11-16_1200_my_test
+
 --parallel N runs up to N models at the same time (one thread per model, all in the same experiment
 folder). Every model still works through its instances one after another. Console lines of a model
 are prefixed with [model]. If a model fails, no further models are started; the running ones finish,
 then the error is raised. N = 1 (default) is the old sequential run.
+
+--resume FOLDER continues an interrupted experiment in its folder: every (model, case) that already
+has a final row in stats.jsonl is skipped, the others run (again, from round 1) with a new run_id.
+Give the same config and options as in the first call. Reports use the latest run of each pair.
+
+A failed LLM request stops the run ([run] on_llm_error = "raise", the default) or is recorded as the
+outcome "llm_error" of that problem while the run goes on (on_llm_error = "continue").
 """
 
 import argparse
 import copy
 import json
-import os
 import queue
 import re
 import sys
 import threading
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
 import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-for path in (BASE_DIR, BASE_DIR.parent):   # loop_pipeline/ (for loop_checker) and the repo root
-    if str(path) not in sys.path:
-        sys.path.append(str(path))
+from openai import OpenAI
 
-from openai import OpenAI  # noqa: E402
+if not __package__:   # run as a script (python loop_pipeline/run_batch.py): make the repo root importable
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, check_max_tokens, is_solvable,  # noqa: E402
-                                             problem_from_text, run_loop)
+from Problem_instance_generator.solver import passes_precheck  # noqa: E402
+from loop_pipeline.answer_generation import PROMPT_VERSION, problem_from_text, run_loop  # noqa: E402
+from loop_pipeline.config import BASE_DIR, DIFFICULTIES, client_options, load_batch_config  # noqa: E402
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
-from loop_pipeline.summarize import write_summary  # noqa: E402
-from loop_pipeline.verbalizer import MODES  # noqa: E402
+from loop_pipeline.loop_checker import CHECKER_VERSION  # noqa: E402
+from loop_pipeline.summarize import completed_pairs, load_rows, write_summary  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "batch_loop.toml"
-DIFFICULTIES = ("Easy", "Medium", "Hard")
 RESULTS_DIR = BASE_DIR / "results"
-
-
-def load_batch_config(path):
-    """Read a batch config. Paths in it are relative to loop_pipeline/."""
-    with open(path, "rb") as f:
-        cfg = tomllib.load(f)
-    # [output] is optional: command-line runs write to results/{date_time}_{tag}/ instead
-    inp, run, out = cfg["input"], cfg["run"], cfg.setdefault("output", {})
-
-    inp["instances_files"] = [BASE_DIR / p for p in inp["instances_files"]]
-    inp["rules_files"] = {d: BASE_DIR / p for d, p in inp["rules_files"].items()}
-    for key in ("ontology_file", "shacl_file"):
-        inp[key] = BASE_DIR / inp[key]
-    out["dir"] = BASE_DIR / out.get("dir", "runs/batch")
-    out["log_file"] = BASE_DIR / out.get("log_file", "stats.jsonl")
-    out["problem_dir"] = BASE_DIR / out["problem_dir"] if out.get("problem_dir") else None
-    run["answer_file"] = None   # a batch always starts with an LLM answer
-
-    for file in [*inp["instances_files"], *inp["rules_files"].values(), inp["ontology_file"], inp["shacl_file"]]:
-        if not file.is_file():
-            raise ValueError(f"{path}: file not found: {file}")
-    unknown = set(run["difficulties"]) - set(DIFFICULTIES)
-    if unknown:
-        raise ValueError(f"{path}: unknown difficulties {sorted(unknown)} (use {DIFFICULTIES})")
-    if run["max_rounds"] < 1:
-        raise ValueError(f"{path}: max_rounds must be at least 1")
-    if not run["check"] and run["max_rounds"] > 1:
-        raise ValueError(f"{path}: max_rounds > 1 needs check = true")
-    if not isinstance(run["precheck"], bool):
-        raise ValueError(f"{path}: precheck must be true or false")
-    if cfg["feedback"]["mode"] not in MODES:
-        raise ValueError(f"{path}: feedback mode must be one of {MODES}")
-    check_consistency_mode(inp, path)
-    check_max_tokens(cfg["llm"], path)
-    models = cfg["llm"]["model"]
-    if not models or not all(isinstance(m, str) and m for m in ([models] if isinstance(models, str) else models)):
-        raise ValueError(f'{path}: [llm] model must be a model name or a list of names, e.g. ["qwen3.5-122b", "llama-3.3-70b"]')
-    return cfg
+RUN_OVERRIDES = ("max_rounds", "precheck", "case_ids", "on_llm_error")   # [run] keys a caller may replace
 
 
 def model_list(llm):
@@ -137,12 +102,20 @@ def prepare(instance, cfg):
     return problem_text, problem, rules
 
 
-def load_selection(config_path, limit=None, difficulty=None, models=None):
+def load_selection(config_path, limit=None, difficulty=None, models=None, overrides=None):
     """Batch config with the command-line filters applied, and the instances it selects.
 
-    models: list of model names that replaces [llm] model of the config (None = keep the config's).
+    models     list of model names that replaces [llm] model of the config (None = keep the config's)
+    overrides  {key: value} that replaces keys of [run] (only RUN_OVERRIDES; None values are ignored)
     """
     cfg = load_batch_config(config_path)
+    for key, value in (overrides or {}).items():
+        if key not in RUN_OVERRIDES:
+            raise ValueError(f"Cannot override [run] {key} (allowed: {RUN_OVERRIDES})")
+        if value is not None:
+            cfg["run"][key] = value
+    if cfg["run"]["max_rounds"] < 1 or (not cfg["run"]["check"] and cfg["run"]["max_rounds"] > 1):
+        raise ValueError("max_rounds must be at least 1, and max_rounds > 1 needs check = true")
     if models:
         if not all(isinstance(m, str) and m.strip() for m in models):
             raise ValueError(f"--model needs model names, got {models!r}")
@@ -235,7 +208,7 @@ def run_parallel(items, work, workers):
 
 
 def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None,
-         on_model_done=None, models=None, parallel=1):
+         on_model_done=None, models=None, parallel=1, overrides=None, skip=()):
     """Run all selected instances.
 
     extra_info      fields added to every log line (e.g. experiment_id)
@@ -244,11 +217,14 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                     timing = {"started", "finished", "seconds", "batch_seconds", "llm_seconds"}
     models          list of model names that replaces [llm] model of the config (None = keep it)
     parallel        number of models that run at the same time (1 = one after another)
+    overrides       {key: value} that replaces keys of [run], see load_selection
+    skip            (model, case_id) pairs that are not run (--resume: they are finished already);
+                    a model without any pair left is not started
     """
     if parallel < 1:
         raise ValueError(f"parallel must be at least 1, not {parallel}")
-    cfg, instances = load_selection(config_path, limit, difficulty, models)
-    run, llm = cfg["run"], cfg["llm"]
+    cfg, instances = load_selection(config_path, limit, difficulty, models, overrides)
+    run, llm, skip = cfg["run"], cfg["llm"], set(skip)
     if experiment_dir:
         cfg["output"].update(dir=experiment_dir / "answers", problem_dir=experiment_dir / "problems",
                              log_file=experiment_dir / "stats.jsonl")
@@ -257,9 +233,7 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
         print("No instances selected.")
         return []
 
-    if "MAKI_API_KEY" not in os.environ:
-        raise SystemExit("Set the environment variable MAKI_API_KEY.")
-    client, models = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"]), model_list(llm)
+    client, models = OpenAI(**client_options(llm)), model_list(llm)
 
     ontology = cfg["input"]["ontology_file"].read_text(encoding="utf-8")
     run_id = f"{datetime.now().astimezone().isoformat(timespec='seconds')}_{Path(config_path).stem}"
@@ -285,7 +259,11 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
             print(f"\n################ [{n}/{len(instances)}] {case_id} ({difficulty}, "
                   f"{'solvable' if instance['solvable'] else 'unsolvable'}) - {model}")
 
-            if run["precheck"] and not is_solvable(problem):
+            if (model, case_id) in skip:
+                print("already finished in this experiment folder: skipped (--resume)")
+                continue
+
+            if run["precheck"] and not passes_precheck(problem):
                 print("unsolvable (pre-check): the problem is not sent to the LLM")
                 summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
                                   "outcome": "precheck_skipped"})
@@ -335,11 +313,15 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                 with done_lock:
                     on_model_done(model, timing)
 
+    todo = [m for m in models if any((m, i["case_id"]) not in skip for i in instances)]
+    for model in models:
+        if model not in todo:
+            print(f"\nModel {model}: every instance is finished already, nothing to do (--resume)")
     if parallel == 1:
-        for model in models:
+        for model in todo:
             run_one_model(model)
     else:
-        run_parallel(models, run_one_model, parallel)
+        run_parallel(todo, run_one_model, parallel)
 
     order = {m: i for i, m in enumerate(models)}
     summaries.sort(key=lambda s: order[s["model"]])   # parallel models finish in any order
@@ -353,6 +335,9 @@ def print_summary(summaries):
     counts = Counter((s["model"], s["difficulty"], s["outcome"]) for s in summaries)
     outcomes = sorted({s["outcome"] for s in summaries}, key=str)
     models = list(dict.fromkeys(s["model"] for s in summaries))
+    if not models:
+        print("(nothing was run)")
+        return
     width = max(len(m) for m in models) + 2
     print(f"{'model':{width}}{'difficulty':10} " + " ".join(f"{o:>18}" for o in outcomes))
     for model in models:
@@ -367,32 +352,23 @@ def write_experiment(path, experiment):
 
 
 def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None, difficulty=None, models=None,
-                   parallel=1):
-    """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md."""
-    cfg, instances = load_selection(config_path, limit, difficulty, models)
+                   parallel=1, overrides=None, resume=None):
+    """main() in a new folder results/{YYYY-MM-DD_HHMM}_{tag}/ with experiment.json and summary.md.
+
+    resume: an existing experiment folder to continue instead of creating a new one (see --resume).
+    """
+    cfg, instances = load_selection(config_path, limit, difficulty, models, overrides)
     if not instances:   # checked before the folder is created, so no empty experiment is left behind
         print("No instances selected.")
         return None
-    if "MAKI_API_KEY" not in os.environ:
-        raise SystemExit("Set the environment variable MAKI_API_KEY.")
+    client_options(cfg["llm"])   # stops here if the API key is not set
 
     started, start = datetime.now().astimezone(), time.perf_counter()
-    experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
-    experiment_dir = RESULTS_DIR / experiment_id
-    experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
-
     run = cfg["run"]
-    experiment = {
-        "experiment_id": experiment_id,
-        "note": note,
-        "started": started.isoformat(timespec="seconds"),
-        "finished": None,
-        "seconds": None,          # wall-clock time of the whole experiment (all models)
-        "wall_seconds": None,     # explicit alias; keep seconds for older readers
+    settings = {
         "config": Path(config_path).name,
         "models": model_list(cfg["llm"]),
         "models_from": "--model" if models else "config",   # --model replaced [llm] model of the config
-        "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
         "case_ids": sorted({i["case_id"] for i in instances}),
         "difficulties": run["difficulties"],
         "limit_per_file": run["limit"],
@@ -401,26 +377,73 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "temperature": cfg["llm"]["temperature"],
         "feedback_mode": cfg["feedback"]["mode"],
         "consistency": cfg["input"]["consistency"],
-        "prompt_version": PROMPT_VERSION,   # output format + Rule 8, see answer_generation.PROMPT_VERSION
+        "prompt_version": PROMPT_VERSION,     # output format + Rule 8, see answer_generation.PROMPT_VERSION
+        "checker_version": CHECKER_VERSION,   # grading rules, see loop_checker.CHECKER_VERSION
+        "on_llm_error": run["on_llm_error"],
         "parallel": parallel,     # models that ran at the same time; model_times then overlap
-        "errors": {},
     }
-    experiment_file = experiment_dir / "experiment.json"
+    skip = set()
+    if resume:
+        experiment_dir = Path(resume)
+        experiment_file = experiment_dir / "experiment.json"
+        if not experiment_file.is_file():
+            raise ValueError(f"--resume: no experiment.json in {experiment_dir}")
+        experiment = json.loads(experiment_file.read_text(encoding="utf-8"))
+        experiment_id = experiment["experiment_id"]
+        # settings that change the results must be the same as in the first call
+        changed = [k for k in ("max_rounds", "precheck", "temperature", "feedback_mode", "consistency",
+                               "prompt_version", "checker_version")
+                   if k in experiment and experiment[k] != settings[k]]
+        if changed:
+            raise ValueError(f"--resume: these settings differ from {experiment_file}: {', '.join(changed)}. "
+                             f"Start a new experiment instead.")
+        stats_file = experiment_dir / "stats.jsonl"
+        skip = completed_pairs(load_rows(stats_file)) if stats_file.is_file() else set()
+        experiment.setdefault("resumed", []).append(started.isoformat(timespec="seconds"))
+        experiment.setdefault("model_times", {})
+        experiment.setdefault("errors", {})
+        experiment["models"] = list(dict.fromkeys([*experiment.get("models", []), *settings["models"]]))
+        experiment["case_ids"] = sorted({*(experiment.get("case_ids") or []), *settings["case_ids"]})
+        print(f"Resuming {experiment_id}: {len(skip)} finished (model, case) pair(s) are skipped.")
+    else:
+        experiment_id = f"{started:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9_-]+', '_', tag)}"
+        experiment_dir = RESULTS_DIR / experiment_id
+        experiment_dir.mkdir(parents=True, exist_ok=False)   # never overwrite an earlier experiment
+        experiment = {
+            "experiment_id": experiment_id,
+            "note": note,
+            "started": started.isoformat(timespec="seconds"),
+            "finished": None,
+            "seconds": None,          # wall-clock time of the whole experiment (all models)
+            "wall_seconds": None,     # explicit alias; keep seconds for older readers
+            **settings,
+            "model_times": {},        # per model: timestamps, batch/legacy seconds, llm_seconds
+            "errors": {},
+        }
+        experiment_file = experiment_dir / "experiment.json"
+    earlier_seconds = experiment.get("wall_seconds") or 0 if resume else 0
     write_experiment(experiment_file, experiment)
 
     def model_done(model, timing):   # saved after every model, so an interrupted run keeps the finished ones
+        if resume and model in experiment["model_times"]:
+            earlier = experiment["model_times"][model]   # add the time of this call to the earlier ones
+            for key in ("seconds", "batch_seconds", "llm_seconds"):
+                timing[key] = round((timing[key] or 0) + (earlier.get(key) or 0), 1)
+            timing["started"], timing["resumed"] = earlier.get("started", timing["started"]), True
         experiment["model_times"][model] = timing
         write_experiment(experiment_file, experiment)
 
     try:
         main(config_path, limit=limit, difficulty=difficulty, extra_info={"experiment_id": experiment_id},
-             experiment_dir=experiment_dir, on_model_done=model_done, models=models, parallel=parallel)
+             experiment_dir=experiment_dir, on_model_done=model_done, models=models, parallel=parallel,
+             overrides=overrides, skip=skip)
+        experiment["errors"].pop("run", None)   # a resumed run that now finished
     except Exception as e:   # keep what was logged so far; the summary is still written below
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
     finally:
         experiment["finished"] = datetime.now().astimezone().isoformat(timespec="seconds")
-        experiment["seconds"] = round(time.perf_counter() - start, 1)
+        experiment["seconds"] = round(time.perf_counter() - start + earlier_seconds, 1)
         experiment["wall_seconds"] = experiment["seconds"]
         write_experiment(experiment_file, experiment)
         summary = write_summary(experiment_dir)
@@ -440,8 +463,11 @@ if __name__ == "__main__":
                         help="run only these models instead of [llm] model of the config, e.g. --model qwen3.8-27b")
     parser.add_argument("--parallel", type=int, default=1, metavar="N",
                         help="run up to N models at the same time (default 1: one after another)")
+    parser.add_argument("--resume", default=None, metavar="FOLDER",
+                        help="continue an interrupted experiment in its results folder: finished "
+                             "(model, case) pairs are skipped; --tag and --note are ignored")
     args = parser.parse_args()
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")
     run_experiment(args.config, tag=args.tag, note=args.note, limit=args.limit, difficulty=args.difficulty,
-                   models=args.model, parallel=args.parallel)
+                   models=args.model, parallel=args.parallel, resume=args.resume)

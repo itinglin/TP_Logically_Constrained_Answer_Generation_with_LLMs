@@ -22,7 +22,7 @@ for path in (ROOT, ROOT / "loop_pipeline"):
 from loop_pipeline import run_batch  # noqa: E402
 from loop_pipeline.instances import solution_to_turtle  # noqa: E402
 
-CONFIG = run_batch.BASE_DIR / "configs" / "example_batch_loop.toml"
+CONFIG = ROOT / "tests" / "configs" / "batch_test.toml"   # frozen: experiment configs change
 MODELS = ["fake-a", "fake-b", "fake-c"]
 
 

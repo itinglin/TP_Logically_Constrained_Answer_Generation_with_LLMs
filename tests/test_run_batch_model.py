@@ -18,7 +18,7 @@ for path in (ROOT, ROOT / "loop_pipeline"):
 
 from loop_pipeline import run_batch  # noqa: E402
 
-CONFIG = run_batch.BASE_DIR / "configs" / "example_batch_loop.toml"
+CONFIG = ROOT / "tests" / "configs" / "batch_test.toml"   # frozen: experiment configs change
 
 
 def test_without_model_the_config_models_are_used():

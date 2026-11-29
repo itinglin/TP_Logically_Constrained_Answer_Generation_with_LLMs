@@ -11,6 +11,12 @@ Reads stats.jsonl (+ experiment.json if present) and writes five tables:
 
 Older stats.jsonl files without the newer fields (syntax_valid, fixed_violations, ...) show "-" there.
 
+Incomplete runs: a (model, case) whose latest run has no final row (the experiment was interrupted
+or a request failed with on_llm_error = "raise") has no outcome. All reports (this file, extract.py,
+results_table.py) use is_complete() and leave such runs out of every ratio and average; summary.md
+shows them as "incomplete" in table 1 and counts them per model in table 2. A run that ended with
+the outcome "llm_error" is complete and counts as not solved / not identified.
+
 Run from the repository root:
     python loop_pipeline/summarize.py loop_pipeline/results/2026-10-18_1300_first_run
 """
@@ -23,7 +29,22 @@ from pathlib import Path
 DIFFICULTY_ORDER = {"Easy": 0, "Medium": 1, "Hard": 2}
 SHORT = {"solved": "solved", "unsolvable_correct": "UNSOLVABLE ok", "unsolvable_wrong": "UNSOLVABLE wrong",
          "failed": "failed", "checker_mismatch": "CHECKER BUG", "llm_timeout": "LLM timeout",
-         None: "incomplete"}
+         "llm_error": "LLM error", None: "incomplete"}
+
+
+def is_complete(rounds):
+    """A run is complete when its last round is final (then it has an outcome)."""
+    return bool(rounds) and bool(rounds[-1].get("final"))
+
+
+def complete_runs(runs):
+    """group_runs() without the incomplete runs."""
+    return {pair: rounds for pair, rounds in runs.items() if is_complete(rounds)}
+
+
+def completed_pairs(rows):
+    """{(model, case_id)} whose latest run is complete (run_batch --resume skips them)."""
+    return set(complete_runs(group_runs(rows)))
 
 
 def unsolvable_label(r):
@@ -45,9 +66,9 @@ def format_rows(models, runs):
             for r, nxt in zip(rs, rs[1:]):
                 if r.get("confirmation_requested"):
                     requested += 1
-                    if not nxt["unsolvable"]:
+                    if not nxt.get("unsolvable"):
                         withdrawn += 1
-                        withdrawn_solved += rs[-1]["outcome"] == "solved"
+                        withdrawn_solved += rs[-1].get("outcome") == "solved"
         rows.append([m, f"{sum(followed)}/{len(followed)}" if followed else "-", requested, withdrawn,
                      withdrawn_solved])
     return rows
@@ -111,7 +132,7 @@ def summarize(exp_dir):
 
     if experiment:
         keys = ["note", "started", "finished", "max_rounds", "temperature", "feedback_mode", "precheck",
-                "prompt_version", "case_ids"]
+                "prompt_version", "checker_version", "case_ids"]
         out += [f"- **{k}**: {experiment[k]}" for k in keys if experiment.get(k) not in (None, "", [])]
         wall_seconds = experiment.get("wall_seconds", experiment.get("seconds"))
         if wall_seconds is not None:
@@ -135,7 +156,8 @@ def summarize(exp_dir):
         row = [m]
         for c in cases:
             rounds = runs.get((m, c))
-            row.append(f"{SHORT[rounds[-1]['outcome']]} (r{rounds[-1]['round']})" if rounds else "-")
+            label = SHORT.get(rounds[-1].get("outcome"), rounds[-1].get("outcome")) if rounds else None
+            row.append(f"{label} (r{rounds[-1]['round']})" if rounds else "-")
         rows.append(row)
     out += ["## 1. Outcome per case (rN = rounds used)", "", table(header, rows), ""]
 
@@ -143,7 +165,8 @@ def summarize(exp_dir):
     model_times = experiment.get("model_times", {})
     rows = []
     for m in models:
-        mine = [(c, rs) for (mm, c), rs in runs.items() if mm == m]
+        every = [(c, rs) for (mm, c), rs in runs.items() if mm == m]
+        mine = [(c, rs) for c, rs in every if is_complete(rs)]   # incomplete runs have no outcome
         sol = [rs for c, rs in mine if solvable[c]]
         uns = [rs for c, rs in mine if not solvable[c]]
         solved = [rs for rs in sol if rs[-1]["outcome"] == "solved"]
@@ -151,19 +174,20 @@ def summarize(exp_dir):
         first_round = sum(1 for rs in solved if rs[-1]["round"] == 1)
         all_rounds = [r for _, rs in mine for r in rs]
         syntax = [r["syntax_valid"] for r in all_rounds if r.get("syntax_valid") is not None]
-        tokens = sum((r["completion_tokens"] or 0) for r in all_rounds)
+        tokens = sum((r.get("completion_tokens") or 0) for r in all_rounds)
         seconds = sum((round_llm_seconds(r) or 0) for r in all_rounds)
         problem_llm_seconds = [sum((round_llm_seconds(r) or 0) for r in rs) for _, rs in mine]
         model_time = model_times.get(m, {})
         batch_seconds = model_time.get("batch_seconds", model_time.get("seconds"))
-        rows.append([m, f"{len(solved)}/{len(sol)}", len(sol) - len(solved), first_round, avg_rounds,
+        rows.append([m, f"{len(solved)}/{len(sol)}", len(sol) - len(solved), len(every) - len(mine),
+                     first_round, avg_rounds,
                      f"{sum(rs[-1]['outcome'] == 'unsolvable_correct' for rs in uns)}/{len(uns)}",
                      sum(rs[-1]["outcome"] == "unsolvable_wrong" for rs in sol),
                      f"{sum(syntax)}/{len(syntax)}" if syntax else "-",
                      tokens, fmt(mean([r.get("total_tokens") for r in all_rounds]), 0),
                      fmt(batch_seconds, 0), round(seconds), fmt(mean(problem_llm_seconds)),
                      fmt(mean([round_llm_seconds(r) for r in all_rounds]))])
-    header = ["model", "solved", "unsolved", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
+    header = ["model", "solved", "unsolved", "incomplete", "solved in r1", "avg rounds (solved)", "UNSOLVABLE correct",
               "gave up on solvable", "syntax valid rounds", "completion tokens", "avg tokens/round",
               "model batch e2e s", "model LLM s", "avg problem LLM s", "avg LLM response s/round"]
     out += ["## 2. Per model", "", table(header, rows), ""]
@@ -183,14 +207,15 @@ def summarize(exp_dir):
                 continue
             steps = []
             for r in rounds:
-                step = unsolvable_label(r) if r["unsolvable"] else str(r["n_violations"])
-                if r["fixed"] is not None:
+                step = (unsolvable_label(r) if r.get("unsolvable") else
+                        "LLM error" if r.get("outcome") == "llm_error" else fmt(r.get("n_violations")))
+                if r.get("fixed") is not None:
                     step += f" (-{r['fixed']}/+{r['new']})"
                 steps.append(step)
             trend = " -> ".join(steps)
             rules = Counter()
             for r in rounds:
-                rules.update(r["by_rule"] or {})
+                rules.update(r.get("by_rule") or {})
             rows.append([m, c, trend, ", ".join(f"{k} x{v}" for k, v in rules.most_common(3)) or "-"])
     out += ["## 3. Violations per round (-fixed/+new compared with the previous round)", "",
             table(["model", "case", "violations per round", "top rules (all rounds)"], rows), ""]
@@ -201,9 +226,11 @@ def summarize(exp_dir):
         for c in cases:
             for r in runs.get((m, c), []):
                 rows.append([m, c, r["round"], fmt(r.get("syntax_valid")),
-                             unsolvable_label(r) if r["unsolvable"] else fmt(r["n_violations"]),
+                             unsolvable_label(r) if r.get("unsolvable") else
+                             "LLM error" if r.get("outcome") == "llm_error" else fmt(r.get("n_violations")),
                              names(r.get("fixed_violations")), names(r.get("new_violations")),
-                             fmt(r["prompt_tokens"]), fmt(r["completion_tokens"]), fmt(round_llm_seconds(r))])
+                             fmt(r.get("prompt_tokens")), fmt(r.get("completion_tokens")),
+                             fmt(round_llm_seconds(r))])
     header = ["model", "case", "round", "syntax valid", "violations", "fixed", "new",
               "prompt tokens", "completion tokens", "LLM response s"]
     out += ["## 4. Per round", "", table(header, rows), ""]

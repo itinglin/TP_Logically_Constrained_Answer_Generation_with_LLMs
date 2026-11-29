@@ -1,4 +1,4 @@
-"""Feedback verbalizer: check result (from checker.py) -> feedback text for the next LLM round.
+"""Feedback verbalizer: check result (loop_checker.check) -> feedback text for the next LLM round.
 
 Modes (the variable we compare in the evaluation), from least to most informative:
     self      neutral self-review instruction, independent of any check result
@@ -13,11 +13,13 @@ Modes (the variable we compare in the evaluation), from least to most informativ
 
 External-feedback modes use the same header and footer. Self-review uses neither.
 
-Two texts do not depend on the mode:
-    CONFIRMATION  sent instead of the feedback after an unconfirmed UNSOLVABLE answer (all modes,
-                  including self/blind: it is neutral and contains no check result)
-    FORMAT_HINT   first line of the feedback when the reply did not end with a final answer
-                  (no fenced block, no final UNSOLVABLE line); not in self/blind
+Three texts do not depend on the mode:
+    CONFIRMATION     sent instead of the feedback after an unconfirmed UNSOLVABLE answer (all modes,
+                     including self/blind: it is neutral and contains no check result)
+    FORMAT_HINT      first line of the feedback when the reply did not end with a final answer
+                     (no fenced block, no final UNSOLVABLE line); not in self/blind
+    TRUNCATION_HINT  first line of the feedback (instead of FORMAT_HINT) when the reply was cut off
+                     at the output-token limit (finish_reason = "length"); not in self/blind
 """
 
 MODES = ("minimal", "raw", "detailed", "self", "blind")
@@ -32,6 +34,8 @@ FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, before you 
 FORMAT_HINT = ("Your reply did not end with a final answer. The last part of your reply must be the complete "
                "graph in a block that starts with ```turtle and ends with ```, or a last line containing only "
                "UNSOLVABLE.")
+TRUNCATION_HINT = ("Your reply was cut off because it reached the output length limit, so the final answer is "
+                   "missing or incomplete. Keep your reasoning short, so that the complete final answer fits.")
 CONFIRMATION = ("Are you sure? Check again for a valid answer. If there is one, end your reply with the complete "
                 "graph in a ```turtle block. If there is none, end your reply with a last line containing only "
                 "UNSOLVABLE.")
@@ -52,13 +56,15 @@ def describe(v):
     return f"[{v['rule']}] {text}"
 
 
-def verbalize(result, mode="detailed", max_items=20):
+def verbalize(result, mode="detailed", max_items=20, truncated=False):
+    """Feedback text for a checked answer. truncated: the reply ended at the output-token limit."""
     # Deliberately independent of result, including pass/fail and violation counts.
     if mode in DEFERRED_MODES:
         return SELF_REVIEW
     if result["conforms"]:
         return "Your solution satisfies all rules."
-    hint = f"{FORMAT_HINT}\n" if result.get("format_followed") is False else ""
+    hint = (f"{TRUNCATION_HINT}\n" if truncated else
+            f"{FORMAT_HINT}\n" if result.get("format_followed") is False else "")
 
     if mode == "minimal":
         return f"{hint}{HEADER}\n{FOOTER}"

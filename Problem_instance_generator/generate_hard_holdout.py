@@ -51,12 +51,18 @@ def content_key(instance):
 
 
 def known_instances(files=KNOWN_CSV_FILES, output=None):
-    """(seeds, content keys) of all instances that exist already (the output file itself is ignored)."""
+    """(seeds, content keys) of all instances that exist already (the output file itself is ignored).
+
+    A listed file that does not exist is an error: skipping it silently could put instances that
+    were used before into the held-out set.
+    """
     seeds, contents = set(), set()
     for path in files:
         path = Path(path)
-        if not path.is_file() or (output is not None and path.resolve() == Path(output).resolve()):
+        if output is not None and path.resolve() == Path(output).resolve():
             continue
+        if not path.is_file():
+            raise FileNotFoundError(f"Known instance file not found: {path} (see KNOWN_CSV_FILES)")
         for row in load_csv(path):
             seeds.add(row["seed"])
             contents.add(content_key(row))

@@ -146,19 +146,6 @@ def generate_instance(difficulty, seed=None):
     }
 
 
-# Names as in Xi's version
-def generate_easy_instance(seed=None):
-    return generate_instance("Easy", seed)
-
-
-def generate_medium_instance(seed=None):
-    return generate_instance("Medium", seed)
-
-
-def generate_hard_instance(seed=None):
-    return generate_instance("Hard", seed)
-
-
 # ---------------------------------------------------------------- labelling
 
 def to_problem(instance):

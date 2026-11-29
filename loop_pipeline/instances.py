@@ -20,13 +20,11 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.append(str(ROOT))
+if not __package__:   # run as a script (python loop_pipeline/instances.py): make the repo root importable
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from Problem_instance_generator.generate_instances import load_csv, to_problem  # noqa: E402
-
-EX = "http://example.org/bookshelf#"
+from loop_pipeline.vocab import EX  # noqa: E402
 
 
 def _number(item):

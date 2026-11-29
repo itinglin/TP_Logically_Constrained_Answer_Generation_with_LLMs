@@ -1,32 +1,19 @@
+"""Expected graph: the given facts of a problem as RDF, for consistency = "shacl".
 
-from rdflib import Graph, Namespace, RDF, Literal, URIRef
+loop_checker merges this graph into the answer graph, so the problem: shapes of shacl.ttl can compare
+what the model wrote (:bookTopic, :capacity, ...) with what the problem gives (problem:expectedTopic, ...).
+"""
 
-EX = Namespace("http://example.org/bookshelf#")
-PROBLEM = Namespace("http://example.org/problem#")
+from rdflib import RDF, Graph, Literal
 
-def to_rdf_value(value, attribute):
-    """
-    Convert a Python problem attribute into its expected RDF representation.
-    """
-    if attribute == "rare":
-        return Literal(value, datatype=None)
-    if isinstance(value, bool):
-        return Literal(value)
-    if isinstance(value, int):
+from loop_pipeline.vocab import EX, PROBLEM, ancestors
+
+
+def to_rdf_value(value):
+    """A problem attribute as RDF: booleans and integers as typed literals, names as :Name."""
+    if isinstance(value, (bool, int)):
         return Literal(value)
     return EX[str(value)]
-
-def get_ancestors(topic, topics):
-    """Return all transitive ancestors of a topic."""
-    ancestors = set()
-    todo = list(topics.get(topic, []))
-
-    while todo:
-        parent = todo.pop()
-        if parent not in ancestors:
-            ancestors.add(parent)
-            todo.extend(topics.get(parent, []))
-    return ancestors
 
 
 def build_expected_graph(problem):
@@ -55,10 +42,7 @@ def build_expected_graph(problem):
 
         for attribute, property_uri in attribute_mapping.items():
             if attribute in attributes:
-                value = to_rdf_value(
-                    attributes[attribute],
-                    attribute
-                )
+                value = to_rdf_value(attributes[attribute])
                 expected.add((
                     node,
                     property_uri,
@@ -81,10 +65,7 @@ def build_expected_graph(problem):
 
         for attribute, property_uri in attribute_mapping.items():
             if attribute in attributes:
-                value = to_rdf_value(
-                    attributes[attribute],
-                    attribute
-                )
+                value = to_rdf_value(attributes[attribute])
                 expected.add((
                     node,
                     property_uri,
@@ -110,12 +91,12 @@ def build_expected_graph(problem):
             ))
 
         # All valid ancestors (including direct parents)
-        for ancestor in get_ancestors(topic, topics):
+        for ancestor in ancestors(topic, topics):
             expected.add((
                 node,
                 PROBLEM.allowedAncestor,
                 EX[ancestor]
             ))
-            
+
     return expected
 

@@ -22,9 +22,14 @@ Run from the repository root:
 import argparse
 import csv
 import json
+import sys
 from pathlib import Path
 
-from summarize import fmt, group_runs, load_rows, mean, round_llm_seconds, table
+if not __package__:   # run as a script (python loop_pipeline/results_table.py): make the repo root importable
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loop_pipeline.summarize import (complete_runs, fmt, group_runs, load_rows, mean, round_llm_seconds,  # noqa: E402
+                                     table)
 
 RESULTS = Path(__file__).parent / "results"
 HEADER = ["Model", "run_id", "solvable correct", "solvable correct (only hard problems)",
@@ -51,11 +56,11 @@ def ratio(hits, total):
 
 def experiment_rows(folder, exp):
     """Rows with raw values (numbers or None); finished cases only."""
-    runs = group_runs(load_rows(folder / "stats.jsonl"))   # {(model, case): [rounds]}
+    runs = complete_runs(group_runs(load_rows(folder / "stats.jsonl")))   # {(model, case): [rounds]}
     models = exp.get("models") or list(dict.fromkeys(m for m, _ in runs))
     rows = []
     for m in models:
-        mine = [rs for (mm, _), rs in runs.items() if mm == m and rs[-1].get("final")]
+        mine = [rs for (mm, _), rs in runs.items() if mm == m]
         if not mine:
             continue
         solvable = [rs for rs in mine if rs[0]["expected_solvable"]]
@@ -82,8 +87,7 @@ def experiment_rows(folder, exp):
 
 def experiment_info(folder, exp):
     """One row for the Experiments sheet."""
-    runs = group_runs(load_rows(folder / "stats.jsonl"))
-    finished = sum(1 for rs in runs.values() if rs[-1].get("final"))
+    finished = len(complete_runs(group_runs(load_rows(folder / "stats.jsonl"))))
     planned = len(exp.get("models", [])) * len(exp.get("case_ids", []))
     errors = "; ".join(f"{k}: {v}" for k, v in exp.get("errors", {}).items())
     return [exp.get("experiment_id", folder.name), exp.get("feedback_mode"), exp.get("consistency"),
@@ -126,7 +130,7 @@ def write_xlsx(path, rows, infos):
         ws.append(["-" if v is None else v for v in row])
     model_index = -1
     previous_model = None
-    for r, row in enumerate(ws.iter_rows(min_row=2), start=2):
+    for row in ws.iter_rows(min_row=2):
         model = row[0].value
         if model != previous_model:
             model_index, previous_model = model_index + 1, model
