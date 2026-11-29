@@ -217,13 +217,13 @@ def is_solvable(problem):
     return passes_precheck(problem)
 
 
-def build_system_prompt(rules, ontology):
+def build_system_prompt(rules, ontology, output_format=OUTPUT_FORMAT):
     return (
         "You are managing a library. Assign each book to exactly one shelf.\n\n"
         f"{rules.strip()}\n\n"
         "The solution must use this OWL ontology (Turtle):\n\n"
         f"{ontology.strip()}\n\n"
-        f"{OUTPUT_FORMAT}"
+        f"{output_format}"
     )
 
 
@@ -325,7 +325,8 @@ def append_log(log_file, record):
 
 # ---------------------------------------------------------------- runtime
 
-def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix="", client=None):
+def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix="", client=None,
+             *, system_prompt=None, check_answer=None):
     """Generate -> check -> feedback loop for one problem. Used by main() and run_batch.py.
 
     cfg          run config (load_config / run_batch.load_batch_config); uses run, llm, feedback, output
@@ -333,6 +334,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     run_info     fields written to every log line (run_id, model, case_id, difficulty, expected_solvable, ...)
     file_prefix  prefix of the answer files, e.g. "easy_001_" in a batch run
     client       OpenAI-compatible client; None = create the MAKI client on the first LLM call
+    system_prompt, check_answer: optional replacement prompt and callable taking the model reply
     Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n,
              "llm_seconds": LLM response time of all rounds,
              "problem_seconds": end-to-end time of this problem loop}.
@@ -365,8 +367,16 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     # imported here, not at the top: loop_checker imports from this file
     from loop_pipeline.loop_checker import check, claims_unsolvable, print_result
 
+    if system_prompt is None:
+        system_prompt = build_system_prompt(rules, ontology)
+    if check_answer is None and run["check"]:
+        inp = cfg["input"]
+        def check_answer(answer):
+            return check(answer, problem, inp["shacl_file"], inp["ontology_file"],
+                         inp.get("consistency", "python"))
+    file_label = llm.get("file_label", model)
     messages = [
-        {"role": "system", "content": build_system_prompt(rules, ontology)},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": problem_text},
     ]
     previous_keys = None
@@ -424,14 +434,12 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             llm_seconds += response_seconds
 
             # one file per round; {prefix}{model}_raw.txt always holds the latest answer (default input of loop_checker.py)
-            output_file = output_dir / f"{file_prefix}{model}_round{round_no}.txt"
+            output_file = output_dir / f"{file_prefix}{file_label}_round{round_no}.txt"
             output_file.write_text(output, encoding="utf-8")
-            (output_dir / f"{file_prefix}{model}_raw.txt").write_text(output, encoding="utf-8")
+            (output_dir / f"{file_prefix}{file_label}_raw.txt").write_text(output, encoding="utf-8")
             print(f"Response saved in {output_file}")
 
-        inp = cfg["input"]
-        result = (check(output, problem, inp["shacl_file"], inp["ontology_file"], inp.get("consistency", "python"))
-                  if run["check"] and not self_review else None)
+        result = check_answer(output) if run["check"] and not self_review else None
         if result:
             print()
             print_result(result, output_file.name)
@@ -469,7 +477,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "time_budget_s": time_budget,
             "time_budget_basis": budget_basis if time_budget is not None else None,
             "stopped_by_budget": bool(final and over_budget and not stopped_regularly),
-            "prompt_version": PROMPT_VERSION,
+            "prompt_version": run_info.get("prompt_version", PROMPT_VERSION),
             "confirmation_requested": unsolvable and not final,   # this UNSOLVABLE gets the confirmation
             "unsolvable_confirmed": unsolvable and previous_unsolvable,
             "stop_reason": ("unsolvable_confirmed" if confirmed and previous_unsolvable else
@@ -511,8 +519,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if self_review:
         previous_keys = None
         for answer, record in deferred_rounds:
-            result = check(answer, problem, inp["shacl_file"], inp["ontology_file"],
-                           inp.get("consistency", "python"))
+            result = check_answer(answer)
             evaluated_outcome = outcome(result, expected_solvable)
             record.update(round_stats(result, previous_keys),
                           round_outcome=evaluated_outcome, violations=result["violations"],

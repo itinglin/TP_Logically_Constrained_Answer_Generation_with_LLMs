@@ -240,7 +240,7 @@ def parse_prose(text, variant):
 
 
 def validate_text(text, variant, expected):
-    """Raise ValueError when a text changes facts or uses an unknown template."""
+    """Return parsed facts, or raise ValueError when a text changes facts or uses an unknown template."""
     require(variant in VARIANTS, f"Unknown variant: {variant}")
     parsed = parse_structured(text, variant) if variant in ("pv1", "pv2a", "pv2b", "pv2c") else parse_prose(text, variant)
     actual, gold = normalize(parsed), normalize(expected)
@@ -252,6 +252,7 @@ def validate_text(text, variant, expected):
                 "Anonymous book counts or attributes differ from the source")
     else:
         require(actual["books"] == gold["books"], "Book IDs, topics, sizes, rare flags or series differ from the source")
+    return parsed
 
 
 def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE):
