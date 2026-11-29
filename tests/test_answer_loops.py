@@ -65,8 +65,9 @@ def test_gold_is_post_check_in_v1_and_round_feedback_in_v2(tmp_path):
     assert second["outcome"] == "solved"
     assert "capacity" in v2.calls[1]["messages"][-1]["content"].lower()
     assert v1.calls[0]["messages"][1]["content"] == v2.calls[0]["messages"][1]["content"] == case.text
-    assert "Generated SHACL for this ontology" not in v1.calls[0]["messages"][0]["content"]
-    assert bundle.shacl.read_text(encoding="utf-8") in v2.calls[0]["messages"][0]["content"]
+    # Both versions see the same prompt, including the Loop 1 SHACL.
+    assert bundle.shacl.read_text(encoding="utf-8") in v1.calls[0]["messages"][0]["content"]
+    assert v1.calls[0]["messages"][0]["content"] == v2.calls[0]["messages"][0]["content"]
 
 
 def test_generated_shacl_sends_feedback_when_its_rule_fails(tmp_path):

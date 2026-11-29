@@ -23,7 +23,12 @@ Give each anonymous book its own unique local ID, even when several have identic
 For example, use :B1, :B2, and so on. Only the counts and attributes determine which books are expected."""
 
 
-def make_prompt(rules, ontology, bundle, case, *, gold_in_loop):
+def make_prompt(rules, ontology, bundle, case):
+    """Build the answer prompt shared by V1 and V2.
+
+    Both versions show the Loop 1 ontology and the Loop 1 SHACL, so the prompt is
+    identical and the versions differ only in the validator used in the loop.
+    """
     vocabulary = bundle.vocabulary
     answer_format = OUTPUT_FORMAT.replace("http://example.org/bookshelf#", str(vocabulary.namespace))
     if case.variant == "pv2c":
@@ -35,8 +40,7 @@ def make_prompt(rules, ontology, bundle, case, *, gold_in_loop):
         renamed = [f"{canonical} -> :{name}" for canonical, name in vocabulary.terms.items() if canonical != name]
         if renamed:
             prompt += "\n\nVocabulary used in this answer (standard label -> Turtle name):\n" + "\n".join(renamed)
-    if gold_in_loop:
-        prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+    prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
     return prompt
 
 
@@ -59,11 +63,11 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
         "expected_solvable": case.expected_solvable,
         "feedback_mode": cfg["feedback"]["mode"],
         "max_rounds": cfg["run"]["max_rounds"],
-        "prompt_version": "sprint2_answer_v1",
+        "prompt_version": "sprint2_answer_v2",  # v2: Loop 1 SHACL shown in V1 and V2
     }
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
-        system_prompt=make_prompt(rules, ontology, bundle, case, gold_in_loop=gold_in_loop),
+        system_prompt=make_prompt(rules, ontology, bundle, case),
         check_answer=checker.gold if gold_in_loop else checker.generated,
     )
 

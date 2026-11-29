@@ -58,7 +58,7 @@ flowchart TD
     V2 -->|"Pass"| R
 ```
 
-The ontology goes into the model's prompt in both versions. V2 also puts the generated SHACL into the prompt. V2 converts the answer to the team's standard vocabulary for validation and reports violations in the model's vocabulary. With fixed naming, the vocabularies already match.
+The Loop 1 ontology and the Loop 1 SHACL go into the model's prompt in both versions, so the prompts are identical and only the validator in the loop differs. V2 converts the answer to the team's standard vocabulary for validation and reports violations in the model's vocabulary. With fixed naming, the vocabularies already match.
 
 If the round limit is reached, the run saves the last reply and its outcome. Both versions use the existing confirmation protocol for a final `UNSOLVABLE` claim and grade the claim against the exact solver.
 
