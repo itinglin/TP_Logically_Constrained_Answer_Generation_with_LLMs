@@ -47,13 +47,21 @@ fact{hierarchy_clause}.{defaults_clause}
 """
 
 
-def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard"):
-    """(system_prompt, user_message) for LLM call A."""
+def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard",
+                 with_mapping=True, extra="", output=None):
+    """(system_prompt, user_message) for LLM call A.
+
+    with_mapping  free naming only: False leaves the MAPPING section out (the mapping is
+                  then written in Loop 2 by call B, or by call C as a variant;
+                  see loop_pipeline/answer_loop/mapping_call.py)
+    extra         text added before the output format (e.g. the self-test instructions)
+    output        replaces the output format section
+    """
     if naming == "fixed":
         vocabulary = f"""- Use the namespace @prefix : <{GOLD_NS}> .
 - Use exactly these names, and no other classes, properties or individuals:
 {vocabulary_list(concepts)}"""
-        output = OUTPUT_FIXED
+        output = output or OUTPUT_FIXED
     elif naming == "free":
         vocabulary = """- Choose your own namespace and your own names for classes, properties and
   individuals. The rules text uses names like :bookTopic; you do not have to reuse them.
@@ -61,7 +69,7 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
 - Do not add classes, properties or individuals that the rules do not need."""
         keys = concept_keys(concepts)
         skeleton = json.dumps({"namespace": "", **{k: "" for k in keys}}, indent=1)
-        output = OUTPUT_FREE.replace("{SKELETON}", skeleton)
+        output = output or (OUTPUT_FREE.replace("{SKELETON}", skeleton) if with_mapping else OUTPUT_FIXED)
     else:
         raise ValueError(f"naming must be 'fixed' or 'free', not {naming!r}")
 
@@ -109,11 +117,11 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
   (p*) instead of relying on a transitive property.
 {defaults}- The shapes must work for any problem with these rules. Do not refer to specific
   books, shelves or values.
-{facts}
+{facts}{extra}
 ## Output format
 {output}"""
     user = "Write the ontology and the SHACL shapes for these rules." + (
-        " Also give the mapping." if naming == "free" else "")
+        " Also give the mapping." if naming == "free" and with_mapping else "")
     return system, user
 
 
@@ -152,8 +160,10 @@ _SECTION = re.compile(r"^#{1,4}\s*(ONTOLOGY|SHACL|MAPPING)\b[^\n]*$", re.IGNOREC
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
 
 
-def parse_reply(text, naming, concepts):
+def parse_reply(text, naming, concepts, need_mapping=True):
     """-> (sections, problems).
+
+    need_mapping=False: free naming without a MAPPING section; sections["mapping"] is None.
 
     sections: {"ontology": str, "shacl": str, "mapping": {"namespace": str, "terms": {...}}}
     problems: list of strings describing what is wrong with the format (empty = OK)
@@ -173,7 +183,9 @@ def parse_reply(text, naming, concepts):
         if not blocks:
             problems.append("The reply has no ### ONTOLOGY / ### SHACL sections and no ``` code blocks.")
 
-    needed = ["ontology", "shacl"] + (["mapping"] if naming == "free" else [])
+    if naming == "free" and not need_mapping:
+        sections["mapping"] = None
+    needed = ["ontology", "shacl"] + (["mapping"] if naming == "free" and need_mapping else [])
     for name in needed:
         if not sections.get(name):
             problems.append(f"Section ### {name.upper()} is missing or empty.")
@@ -181,7 +193,7 @@ def parse_reply(text, naming, concepts):
     keys = concept_keys(concepts)
     if naming == "fixed":
         sections["mapping"] = {"namespace": GOLD_NS, "terms": {k: k for k in keys}}
-    elif sections.get("mapping"):
+    elif need_mapping and sections.get("mapping"):
         try:
             raw = json.loads(sections["mapping"])
         except json.JSONDecodeError as e:

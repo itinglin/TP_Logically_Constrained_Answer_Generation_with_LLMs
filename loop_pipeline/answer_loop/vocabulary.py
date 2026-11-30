@@ -53,15 +53,69 @@ class Vocabulary:
         return {EX[name] for name, mapped in self.terms.items() if name != mapped and name not in self.inverse}
 
 
+def load_mapping(path):
+    """Read a mapping.json (gold term -> model term) and return its Vocabulary.
+
+    The file may come from call A (old free-naming runs) or from the separate call C
+    (mapping_call.py); both write {"namespace": ..., "terms": {...}}.
+    """
+    mapping = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(mapping, dict):
+        raise ValueError(f"{path}: mapping.json must contain an object")
+    namespace, terms = mapping.get("namespace"), mapping.get("terms")
+    if (not isinstance(namespace, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:[^\s<>]+", namespace)
+            or not isinstance(terms, dict) or not terms
+            or any(not isinstance(name, str) or not name.strip() for name in terms.values())
+            or len(set(terms.values())) != len(terms)):
+        raise ValueError(f"{path}: invalid or ambiguous mapping")
+    return Vocabulary(Namespace(namespace), terms)
+
+
+def ontology_namespace(path):
+    """The namespace bound to the empty prefix of an ontology file (else the most common one)."""
+    graph = Graph().parse(path, format="turtle")
+    for prefix, namespace in graph.namespaces():
+        if prefix == "":
+            return Namespace(str(namespace))
+    counts = {}
+    for subject in set(graph.subjects()):
+        if isinstance(subject, URIRef):
+            text = str(subject)
+            ns = text.rsplit("#", 1)[0] + "#" if "#" in text else text.rsplit("/", 1)[0] + "/"
+            counts[ns] = counts.get(ns, 0) + 1
+    return Namespace(max(counts, key=counts.get)) if counts else EX
+
+
 @dataclass(frozen=True)
 class ShapeBundle:
+    """A verified Loop 1 result and where its mapping comes from.
+
+    mapping_source
+      "none"    fixed naming: the names are the gold names, no mapping
+      "file"    free naming with a mapping.json (call C, or an old call A run)
+      "call_b"  free naming, default: the answering model writes the mapping in every answer;
+                vocabulary then only holds the ontology namespace (no terms)
+    """
     ontology: Path
     shacl: Path
     status: dict
     vocabulary: Vocabulary
+    mapping_file: Path | None = None
+    mapping_source: str = "none"
+
+    @property
+    def name(self):
+        return self.ontology.parent.name
 
     @classmethod
-    def load(cls, directory, difficulty):
+    def load(cls, directory, difficulty, mapping=None):
+        """Load a verified Loop 1 result.
+
+        mapping  path of a mapping.json (call C). Without it, a free-naming result uses the
+                 mapping.json in its own folder if there is one (old call A runs), otherwise
+                 call B writes the mapping. A fixed-naming result needs no mapping.
+        """
+        directory = Path(directory)
         status = json.loads((directory / "status.json").read_text(encoding="utf-8"))
         if (not isinstance(status, dict) or status.get("verified") is not True
                 or status.get("difficulty") != difficulty):
@@ -70,19 +124,26 @@ class ShapeBundle:
         for file in (ontology, shacl):
             if not file.is_file():
                 raise FileNotFoundError(file)
-        if status.get("naming") == "fixed":
-            vocabulary = Vocabulary(EX, {})
-        elif status.get("naming") == "free":
-            mapping = json.loads((directory / "mapping.json").read_text(encoding="utf-8"))
-            if not isinstance(mapping, dict):
-                raise ValueError(f"{directory}: mapping.json must contain an object")
-            namespace, terms = mapping.get("namespace"), mapping.get("terms")
-            if (not isinstance(namespace, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:[^\s<>]+", namespace)
-                    or not isinstance(terms, dict) or not terms
-                    or any(not isinstance(name, str) or not name.strip() for name in terms.values())
-                    or len(set(terms.values())) != len(terms)):
-                raise ValueError(f"{directory}: invalid or ambiguous Loop 1 mapping")
-            vocabulary = Vocabulary(Namespace(namespace), terms)
-        else:
+        naming = status.get("naming")
+        if naming not in ("fixed", "free"):
             raise ValueError(f"{directory}: Loop 1 status must specify fixed or free naming")
-        return cls(ontology, shacl, status, vocabulary)
+        if mapping is None and naming == "free" and (directory / "mapping.json").is_file():
+            mapping = directory / "mapping.json"
+        if mapping is not None:
+            return cls(ontology, shacl, status, load_mapping(mapping), Path(mapping), "file")
+        if naming == "free":
+            return cls(ontology, shacl, status, Vocabulary(ontology_namespace(ontology), {}), None, "call_b")
+        return cls(ontology, shacl, status, Vocabulary(EX, {}))
+
+
+def find_bundles(level_dir):
+    """Every verified Loop 1 result for one model, naming and level.
+
+    The self gate keeps each run in its own subfolder (<experiment>_r<n>); an older layout
+    keeps one result directly in the level folder. Unverified runs are skipped.
+    """
+    level_dir = Path(level_dir)
+    candidates = [level_dir] if (level_dir / "status.json").is_file() else sorted(
+        d for d in level_dir.iterdir() if (d / "status.json").is_file()) if level_dir.is_dir() else []
+    return [d for d in candidates
+            if json.loads((d / "status.json").read_text(encoding="utf-8")).get("verified") is True]

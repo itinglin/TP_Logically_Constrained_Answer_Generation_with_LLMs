@@ -11,10 +11,12 @@ from tempfile import mkdtemp
 from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, check_max_tokens, outcome, run_loop
 
 from .checking import AnswerChecker
+from .mapping_call import load_concepts, mapping_instructions
 from .problems import PIPELINE, ROOT, VARIANTS, ProblemCase
-from .vocabulary import ShapeBundle
+from .vocabulary import ShapeBundle, find_bundles
 
-LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"
+LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
+LOOP1_SELF = ROOT / "Shape synthesis loop" / "Loop1_output_self"  # Loop 1 with the self-test gate
 DEFAULT_MODEL = "maki-chat"
 
 GIVEN_IDS = "Include every book and every shelf of the problem with exactly the IDs and values given:"
@@ -33,6 +35,12 @@ def make_prompt(rules, ontology, bundle, case):
     answer_format = OUTPUT_FORMAT.replace("http://example.org/bookshelf#", str(vocabulary.namespace))
     if case.variant == "pv2c":
         answer_format = answer_format.replace(GIVEN_IDS, ANONYMOUS_IDS)
+    if bundle.mapping_source == "call_b":
+        # The model maps the standard names itself and reports the mapping in its answer.
+        answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
+        prompt = build_system_prompt(rules, ontology, output_format=answer_format)
+        prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+        return prompt
     rules = vocabulary.model_terms(rules)
     answer_format = vocabulary.model_terms(answer_format)
     prompt = build_system_prompt(rules, ontology, output_format=answer_format)
@@ -42,6 +50,22 @@ def make_prompt(rules, ontology, bundle, case):
             prompt += "\n\nVocabulary used in this answer (standard label -> Turtle name):\n" + "\n".join(renamed)
     prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
     return prompt
+
+
+def loop_vs_gold(round_result, gold_result):
+    """Compare the loop validator's last verdict with the gold score (the 2 x 2 table).
+
+    both_pass     the loop validator and gold accept the answer
+    false_accept  the loop validator accepts an answer gold rejects
+    false_alarm   the loop validator rejects an answer gold accepts
+    both_fail     both reject the answer
+    None          the final answer is UNSOLVABLE (graded against the solver instead)
+    """
+    if gold_result is None or round_result["unsolvable"]:
+        return None
+    return {(True, True): "both_pass", (True, False): "false_accept",
+            (False, True): "false_alarm", (False, False): "both_fail"}[
+        (bool(round_result["conforms"]), bool(gold_result["conforms"]))]
 
 
 def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
@@ -57,6 +81,9 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
         "temperature": cfg["llm"]["temperature"],
         "shape_model": bundle.status["model"],
         "shape_experiment": bundle.status.get("experiment_id"),
+        "shape_run": bundle.name,
+        "shape_gate": bundle.status.get("gate", "gold"),
+        "mapping_source": bundle.mapping_source,
         "difficulty": bundle.status["difficulty"],
         "naming": bundle.status["naming"],
         "validator": mode,
@@ -64,6 +91,8 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
         "feedback_mode": cfg["feedback"]["mode"],
         "max_rounds": cfg["run"]["max_rounds"],
         "prompt_version": "sprint2_answer_v2",  # v2: Loop 1 SHACL shown in V1 and V2
+        "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
+        "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
@@ -71,24 +100,25 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
         check_answer=checker.gold if gold_in_loop else checker.generated,
     )
 
+    # Every final answer gets the same gold score, whichever validator ran in the loop.
     round_result = loop["result"]
-    gold_result = None
-    if not round_result["unsolvable"]:
-        if gold_in_loop:
-            gold_result = round_result
-        elif round_result["conforms"]:
-            gold_result = checker.gold(loop["output"])
-
-    final_outcome = outcome(gold_result, case.expected_solvable) if gold_result else loop["outcome"]
-    if not gold_in_loop and gold_result is not None and not gold_result["conforms"]:
-        final_outcome = "gold_rejected"
+    if round_result["unsolvable"]:
+        gold_result = None
+        final_outcome = loop["outcome"]          # graded against the exact solver
+    else:
+        gold_result = checker.score(loop["output"])
+        final_outcome = outcome(gold_result, case.expected_solvable)
 
     return {
         **run_info,
         "rounds": loop["rounds"],
         "answer": loop["output"],
         "round_validator_result": round_result,
+        "loop_conforms": None if round_result["unsolvable"] else round_result["conforms"],
         "gold_result": gold_result,
+        "gold_conforms": gold_result["conforms"] if gold_result else None,
+        "loop_vs_gold": loop_vs_gold(round_result, gold_result),
+        "answer_mapping": (gold_result or round_result).get("mapping"),   # call B: the mapping of the final answer
         "outcome": final_outcome,
         "llm_seconds": loop["llm_seconds"],
         "problem_seconds": loop["problem_seconds"],
@@ -107,8 +137,18 @@ def main(*, gold_in_loop, argv=None):
                         help="Hard prompt variant (default: pv1 for Hard, csv otherwise)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Model that generates the answers")
     parser.add_argument("--shape-model", default=DEFAULT_MODEL, help="Model that generated the Loop 1 shapes")
-    parser.add_argument("--naming", choices=("fixed", "free"), default="fixed", help="Loop 1 naming mode")
-    parser.add_argument("--bundle", type=Path, help="Explicit Loop 1 output directory")
+    # Defaults = main pipeline (P3): self-gate shapes, free naming, mapping written by call B,
+    # every verified Loop 1 run. Upper bound (P1 / P2): --shape-gate gold --naming fixed.
+    parser.add_argument("--naming", choices=("fixed", "free"), default="free", help="Loop 1 naming mode")
+    parser.add_argument("--shape-gate", choices=("gold", "self"), default="self",
+                        help="Which Loop 1 results to load: self-test gate (Loop1_output_self, default) "
+                             "or gold-judge gate (Loop1_output, upper bound)")
+    parser.add_argument("--shape-run", default="all",
+                        help="Self gate: 'all' verified Loop 1 runs (default) or the name of one run folder")
+    parser.add_argument("--bundle", type=Path, help="Explicit Loop 1 output directory (one run)")
+    parser.add_argument("--mapping", type=Path,
+                        help="mapping.json from call C (variant); without it, free naming lets call B "
+                             "write the mapping in every answer")
     parser.add_argument("--max-rounds", type=int, help="Default: 3, or 1 when checking a saved answer")
     parser.add_argument("--max-tokens", type=int, help="Optional completion token limit per round")
     parser.add_argument("--temperature", type=float, default=0.7)
@@ -132,11 +172,25 @@ def main(*, gold_in_loop, argv=None):
     if (not args.answer_file or rounds > 1) and not os.getenv("MAKI_API_KEY"):
         parser.error("Set MAKI_API_KEY for a model run, or use --answer-file to check a saved response.")
 
-    bundle_dir = LOOP1 / args.shape_model
-    if args.naming == "free":
-        bundle_dir /= "free-mapping"
+    if args.bundle:
+        bundle_dirs = [args.bundle]
+    elif args.shape_gate == "self":
+        level_dir = LOOP1_SELF / args.shape_model / args.naming / level
+        bundle_dirs = find_bundles(level_dir) if args.shape_run == "all" else [level_dir / args.shape_run]
+        if not bundle_dirs:
+            parser.error(f"No verified Loop 1 run in {level_dir}. Run Loop 1 first: "
+                         "python shape_loop.py configs/self_gate.toml")
+    else:
+        bundle_dir = LOOP1 / args.shape_model
+        if args.naming == "free":
+            bundle_dir /= "free-mapping"
+        bundle_dirs = [bundle_dir / level]
+    if args.mapping and not args.mapping.is_file():
+        parser.error(f"Mapping not found: {args.mapping}")
+    if args.mapping and len(bundle_dirs) > 1:
+        parser.error("--mapping belongs to one Loop 1 run: add --shape-run NAME or --bundle.")
     try:
-        bundle = ShapeBundle.load(args.bundle or bundle_dir / level, level)
+        bundles = [ShapeBundle.load(d, level, mapping=args.mapping) for d in bundle_dirs]
         rules = (PIPELINE / "pipeline_input" / f"rules_{level.lower()}.txt").read_text(encoding="utf-8")
         cases = ProblemCase.load(level, case_ids, variants, rules)
         llm = {
@@ -154,17 +208,26 @@ def main(*, gold_in_loop, argv=None):
     mode = "gold_shacl" if gold_in_loop else "generated_shacl"
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output = Path(mkdtemp(prefix=f"{stamp}_{mode}_", dir=args.output_dir))
+    for bundle in bundles:
+        print(f"Loop 1 shapes: {bundle.ontology.parent} (mapping: {bundle.mapping_source})")
+        bundle_output = output / bundle.name if len(bundles) > 1 else output
+        bundle_output.mkdir(exist_ok=True)
+        run_bundle(bundle, cases, rules, llm, rounds, args.answer_file, bundle_output, gold_in_loop)
+    print(f"Results: {output}")
+
+
+def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop):
+    """Run every case with one Loop 1 result and write one folder per case."""
     for case in cases:
         case_dir = output / case.label
         case_dir.mkdir()
         (case_dir / "problem.txt").write_text(case.text, encoding="utf-8")
         cfg = {
             "llm": llm,
-            "run": {"max_rounds": rounds, "check": True, "answer_file": args.answer_file},
+            "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},
             "feedback": {"mode": "detailed"},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
         result = run_case(case, bundle, rules, cfg, gold_in_loop=gold_in_loop)
         (case_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"{case.label}: {result['outcome']} ({result['rounds']} round(s))")
-    print(f"Results: {output}")
