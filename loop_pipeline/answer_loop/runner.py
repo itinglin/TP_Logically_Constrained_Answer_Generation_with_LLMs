@@ -25,11 +25,14 @@ Give each anonymous book its own unique local ID, even when several have identic
 For example, use :B1, :B2, and so on. Only the counts and attributes determine which books are expected."""
 
 
-def make_prompt(rules, ontology, bundle, case):
+def make_prompt(rules, ontology, bundle, case, show_shacl=True):
     """Build the answer prompt shared by V1 and V2.
 
     Both versions show the Loop 1 ontology and the Loop 1 SHACL, so the prompt is
     identical and the versions differ only in the validator used in the loop.
+
+    show_shacl=False is variant A: the model sees the ontology and the problem but not the SHACL.
+    The SHACL is still used in the loop to check every answer.
     """
     vocabulary = bundle.vocabulary
     answer_format = OUTPUT_FORMAT.replace("http://example.org/bookshelf#", str(vocabulary.namespace))
@@ -39,7 +42,8 @@ def make_prompt(rules, ontology, bundle, case):
         # The model maps the standard names itself and reports the mapping in its answer.
         answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
-        prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+        if show_shacl:
+            prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
         return prompt
     rules = vocabulary.model_terms(rules)
     answer_format = vocabulary.model_terms(answer_format)
@@ -48,7 +52,8 @@ def make_prompt(rules, ontology, bundle, case):
         renamed = [f"{canonical} -> :{name}" for canonical, name in vocabulary.terms.items() if canonical != name]
         if renamed:
             prompt += "\n\nVocabulary used in this answer (standard label -> Turtle name):\n" + "\n".join(renamed)
-    prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+    if show_shacl:
+        prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
     return prompt
 
 
@@ -68,7 +73,7 @@ def loop_vs_gold(round_result, gold_result):
         (bool(round_result["conforms"]), bool(gold_result["conforms"]))]
 
 
-def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
+def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=True):
     """Run the shared feedback loop and judge its final answer."""
     checker = AnswerChecker(bundle, case)
     ontology = bundle.ontology.read_text(encoding="utf-8")
@@ -87,16 +92,18 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None):
         "difficulty": bundle.status["difficulty"],
         "naming": bundle.status["naming"],
         "validator": mode,
+        "loop2_variant": "B" if gold_in_loop else ("C" if show_shacl else "A"),
+        "shacl_in_prompt": show_shacl,
         "expected_solvable": case.expected_solvable,
         "feedback_mode": cfg["feedback"]["mode"],
         "max_rounds": cfg["run"]["max_rounds"],
-        "prompt_version": "sprint2_answer_v2",  # v2: Loop 1 SHACL shown in V1 and V2
+        "prompt_version": "sprint2_answer_v2" if show_shacl else "sprint2_answer_v2_no_shacl",  # v2: Loop 1 SHACL shown in V1 and V2
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
-        system_prompt=make_prompt(rules, ontology, bundle, case),
+        system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl),
         check_answer=checker.gold if gold_in_loop else checker.generated,
     )
 
@@ -152,6 +159,9 @@ def main(*, gold_in_loop, argv=None):
     parser.add_argument("--max-rounds", type=int, help="Default: 3, or 1 when checking a saved answer")
     parser.add_argument("--max-tokens", type=int, help="Optional completion token limit per round")
     parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--hide-shacl", action="store_true",
+                        help="Variant A: do not show the Loop 1 SHACL in the answer prompt "
+                             "(it still checks every answer in the loop)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
     args = parser.parse_args(argv)
@@ -165,6 +175,8 @@ def main(*, gold_in_loop, argv=None):
     rounds = args.max_rounds if args.max_rounds is not None else (1 if args.answer_file else 3)
     if rounds < 1:
         parser.error("--max-rounds must be at least 1.")
+    if args.hide_shacl and gold_in_loop:
+        parser.error("--hide-shacl applies to the generated-SHACL loop only (variant A).")
     if args.answer_file and (case_ids is None or len(case_ids) != 1 or len(variants) != 1):
         parser.error("--answer-file requires a single case and variant.")
     if args.answer_file and not args.answer_file.is_file():
@@ -205,18 +217,19 @@ def main(*, gold_in_loop, argv=None):
         parser.error(str(exc))
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    mode = "gold_shacl" if gold_in_loop else "generated_shacl"
+    mode = "gold_shacl" if gold_in_loop else ("generated_shacl_hidden" if args.hide_shacl else "generated_shacl")
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output = Path(mkdtemp(prefix=f"{stamp}_{mode}_", dir=args.output_dir))
     for bundle in bundles:
         print(f"Loop 1 shapes: {bundle.ontology.parent} (mapping: {bundle.mapping_source})")
         bundle_output = output / bundle.name if len(bundles) > 1 else output
         bundle_output.mkdir(exist_ok=True)
-        run_bundle(bundle, cases, rules, llm, rounds, args.answer_file, bundle_output, gold_in_loop)
+        run_bundle(bundle, cases, rules, llm, rounds, args.answer_file, bundle_output, gold_in_loop,
+                   show_shacl=not args.hide_shacl)
     print(f"Results: {output}")
 
 
-def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop):
+def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop, show_shacl=True):
     """Run every case with one Loop 1 result and write one folder per case."""
     for case in cases:
         case_dir = output / case.label
@@ -228,6 +241,6 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             "feedback": {"mode": "detailed"},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
-        result = run_case(case, bundle, rules, cfg, gold_in_loop=gold_in_loop)
+        result = run_case(case, bundle, rules, cfg, gold_in_loop=gold_in_loop, show_shacl=show_shacl)
         (case_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"{case.label}: {result['outcome']} ({result['rounds']} round(s))")
