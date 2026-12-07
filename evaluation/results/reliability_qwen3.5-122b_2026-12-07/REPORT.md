@@ -27,6 +27,7 @@ implementation, structurally invalid responses are empty predictions, with zero
 per-trial semantic scores. Well-formed wrong/unknown-URI assertions would count
 as false positives. High micro precision therefore does not imply overall
 reliability. Mean per-trial decision accuracy, including abstentions, is **82.14%**.
+High Micro F1 does not guarantee a valid `mapping.json` for every case.
 
 ## Observed failures
 
@@ -45,6 +46,12 @@ is **0/3**, and decision accuracy is **3/4**. Stable outputs can still be wrong.
 The real-case output correctly maps three classes and three properties, including
 `hasTopic -> bookTopic`. An example is
 [`real_free_easy/run_001/mapping.json`](real_free_easy/run_001/mapping.json).
+
+## Next steps
+
+Improve the handling of `unmapped` / `uncertain` decisions and their required null
+target/direction fields. Ensure every mapped property includes `direction`; keep
+the current failures as the baseline for any future comparison.
 
 ## Interpretation and reproducibility
 
