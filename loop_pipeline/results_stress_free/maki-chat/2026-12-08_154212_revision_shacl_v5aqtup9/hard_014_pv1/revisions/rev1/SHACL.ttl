@@ -1,0 +1,175 @@
+@prefix : <http://example.org/library#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+:Rule1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [
+        sh:path :hasTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:message "Rule 1: Book must have exactly one topic."
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+:Rule2Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:message "Rule 2: Book must be stored on exactly one shelf."
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?b1 :storedOn ?this .
+                ?b2 :storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 :hasTopic ?t1 .
+                ?b2 :hasTopic ?t2 .
+                
+                # Check if they are INCOMPATIBLE
+                # Compatible if:
+                # 1. Same topic
+                # 2. One is ancestor of the other
+                # 3. They have the same parent
+                #
+                # We use FILTER with boolean logic to check for compatibility.
+                # If they are NOT compatible, the filter passes (violation found).
+                FILTER (
+                    !(
+                        (?t1 = ?t2) || 
+                        EXISTS { ?t2 :hasParentTopic+ ?t1 } || 
+                        EXISTS { ?t1 :hasParentTopic+ ?t2 } || 
+                        EXISTS { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p }
+                    )
+                )
+            }
+        """
+    ] ;
+    sh:message "Rule 3: Books on the same shelf must have compatible topics." .
+
+# Rule 4: Shelf capacity
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?this :capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book :storedOn ?this .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:message "Rule 4: Number of books on shelf must not exceed capacity." .
+
+# Rule 5: Large books must be stored on oversized shelves
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :bookSize :Large .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 5: Large books must be on oversized shelves." .
+
+# Rule 6: Rare books must be stored in the special collection
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :isRare true .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 6: Rare books must be on shelves in Special collection." .
+
+# Rule 7a: Books of the same series must be shelved together
+:Rule7aShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :hasSeries ?series .
+                ?this :storedOn ?shelf1 .
+                ?otherBook :hasSeries ?series .
+                ?otherBook :storedOn ?shelf2 .
+                FILTER(?this != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Books of the same series must be on the same shelf." .
+
+# Rule 7b: A shelf that holds a book of a series may only hold books that belong to a series
+:Rule7bShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?book1 :storedOn ?this .
+                ?book1 :hasSeries ?series .
+                ?book2 :storedOn ?this .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 :hasSeries ?s2 .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Shelf with series books can only hold series books." .
+
+# Rule 9: Topics and their parent topics
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:property [
+        sh:path :hasParentTopic ;
+        sh:class :Topic ;
+        sh:message "Rule 9: Parent topic must be a Topic."
+    ] .

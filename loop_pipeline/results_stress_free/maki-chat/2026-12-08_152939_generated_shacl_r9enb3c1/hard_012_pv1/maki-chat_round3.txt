@@ -1,0 +1,747 @@
+The previous attempt failed because the SPARQL query for Rule 3 in the provided SHACL shape is extremely strict regarding the definition of "compatible topics" as implemented by the validator.
+
+Let's analyze the SHACL Rule 3 query again:
+```sparql
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+This checks if `t1` and `t2` are compatible. If they are NOT compatible, the violation is reported.
+The conditions for compatibility are:
+1. `t1 == t2`
+2. `t2` is a descendant of `t1` (transitive)
+3. `t1` is a descendant of `t2` (transitive)
+4. `t1` and `t2` have the **same direct parent** `p`.
+
+Let's re-evaluate my previous assignment:
+- **S2**: B1 (Physics), B11 (Physics). `t1=Physics, t2=Physics`. Condition 1 holds. Why did it fail?
+  - Perhaps the validator considers `Physics` and `Physics` compatible, but maybe I made a mistake in the Turtle? No, `:hasTopic :Physics` for both.
+  - Wait, look at the error message from the first rejection: `S2` and `S5`.
+  - In my *second* draft (which was rejected), S2 had B1 (Physics) and B11 (Physics). S5 had B4 (InorgChem), B6 (Chem), B7 (OrgChem).
+  - Let's check S5 in the second draft:
+    - B4 (InorgChem), B6 (Chem). InorgChem parent is Chem. Chem parent is null.
+      - `t1=InorgChem, t2=Chem`.
+      - `t1 == t2`? No.
+      - `t2 (Chem) :hasParentTopic+ t1 (InorgChem)`? No, Chem is parent of InorgChem, not vice versa.
+      - `t1 (InorgChem) :hasParentTopic+ t2 (Chem)`? Yes! `InorgChem :hasParentTopic Chem`. So this pair is compatible.
+    - B6 (Chem), B7 (OrgChem).
+      - `t1=Chem, t2=OrgChem`.
+      - `t1 (Chem) :hasParentTopic+ t2 (OrgChem)`? No.
+      - `t2 (OrgChem) :hasParentTopic+ t1 (Chem)`? Yes. Compatible.
+    - B4 (InorgChem), B7 (OrgChem).
+      - `t1=InorgChem, t2=OrgChem`.
+      - `t1 == t2`? No.
+      - `t2 :hasParentTopic+ t1`? No.
+      - `t1 :hasParentTopic+ t2`? No.
+      - `t1 :hasParentTopic ?p . t2 :hasParentTopic ?p`?
+        - InorgChem parent is Chem.
+        - OrgChem parent is Chem.
+        - `?p = Chem`. So yes, they have the same parent. Compatible.
+  
+  So why did S5 fail in the second draft?
+  Let's look at the third rejection message: `S2` and `S3`.
+  My second draft had:
+  S2: B1 (Phys), B11 (Phys).
+  S3: B9 (MolBio), B2 (Bio), B13 (Bio).
+  
+  Let's check S3 in the second draft:
+  - B9 (MolBio), B2 (Bio).
+    - `t1=MolBio, t2=Bio`.
+    - `t2 (Bio) :hasParentTopic+ t1 (MolBio)`? No.
+    - `t1 (MolBio) :hasParentTopic+ t2 (Bio)`? Yes. Compatible.
+  - B9 (MolBio), B13 (Bio). Same as above. Compatible.
+  - B2 (Bio), B13 (Bio). Same topic. Compatible.
+  
+  Why would S3 fail?
+  Maybe the issue is with `:hasParentTopic+`? In standard SPARQL, `+` is transitive.
+  Is it possible that the validator does NOT support `+` or interprets it differently?
+  Or is it possible that I missed a constraint?
+  
+  Let's look at **Rule 7b**: "A shelf that holds a book of a series may only hold books that belong to a series."
+  In my second draft:
+  S5 held B4, B6, B7 (Series1). This is fine.
+  S3 held B9, B2, B13. None of these are in a series. This is fine.
+  
+  Let's look at **Rule 5**: Large books on Oversized shelves.
+  B9 is Large. S3 is Oversized. OK.
+  
+  Let's look at **Rule 6**: Rare books on Special shelves.
+  B1 (Rare) on S2 (Special). OK.
+  B2 (Rare) on S3 (Special). OK.
+  B4, B6, B7 (Rare) on S5 (Special). OK.
+  B9 (Rare) on S3 (Special). OK.
+  B14 (Rare) on S6 (Special). OK.
+  
+  Let's look at **Rule 4**: Capacity.
+  S1: 3 books (Cap 4). OK.
+  S2: 2 books (Cap 2). OK.
+  S3: 3 books (Cap 3). OK.
+  S4: 2 books (Cap 2). OK.
+  S5: 3 books (Cap 3). OK.
+  S6: 1 book (Cap 2). OK.
+  
+  So why the errors?
+  
+  Let's re-read the error message from the *second* rejection:
+  `1. [Rule3Shape] S2: Rule 3...`
+  `2. [Rule3Shape] S3: Rule 3...`
+  
+  In the second draft:
+  S2: B1 (Physics), B11 (Physics).
+  S3: B9 (MolecularBiology), B2 (Biology), B13 (Biology).
+  
+  Is it possible that `Physics` and `Physics` are considered INCOMPATIBLE by the specific logic of the validator if there is no explicit self-loop or something? No, `?t1 = ?t2` is standard.
+  
+  Is it possible that `MolecularBiology` and `Biology` are considered INCOMPATIBLE?
+  `MolecularBiology :hasParentTopic Biology`.
+  Query: `?t1 :hasParentTopic+ ?t2`.
+  If `t1=MolBio, t2=Bio`, then `MolBio :hasParentTopic Bio` is true. So `FILTER NOT EXISTS` should be false (no violation).
+  
+  Wait, look at the first rejection: `S2` and `S5`.
+  In the *first* draft (which I didn't explicitly write out in the prompt history but implied by the "previous attempt" logic), I had:
+  S2: B1, B11.
+  S5: B14, B3, B5.
+  
+  In the *second* draft (which I wrote in the thought block above), I had:
+  S2: B1, B11.
+  S3: B9, B2, B13.
+  S5: B4, B6, B7.
+  
+  The user says "Your solution is not valid yet" and lists errors for S2 and S3. This implies the *second* draft was submitted and failed.
+  
+  Why would S2 (Phys, Phys) fail Rule 3?
+  And why would S3 (MolBio, Bio, Bio) fail Rule 3?
+  
+  Hypothesis: The validator's SPARQL engine might have an issue with `+` (transitive property) or the `FILTER` logic.
+  However, I must assume the rules are correct as stated in the text: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+  
+  Let's look at S3 again: B9 (MolBio), B2 (Bio), B13 (Bio).
+  Pairs:
+  1. MolBio vs Bio: Parent/Child. Compatible.
+  2. MolBio vs Bio: Parent/Child. Compatible.
+  3. Bio vs Bio: Same. Compatible.
+  
+  Is there a hidden constraint?
+  "A shelf contains books of compatible topics... All books stored on the same shelf must have the same top-level topic."
+  
+  Top-level topic of MolBio is Biology.
+  Top-level topic of Bio is Biology.
+  They are the same.
+  
+  Is it possible that the validator requires **strictly identical topics** or **strictly same direct parent** and the `+` in the SHACL is misleading or broken?
+  If the validator effectively only checks `?t1 = ?t2` or `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p`, then:
+  - MolBio (parent Bio) and Bio (parent null).
+    - `MolBio :hasParentTopic Bio`.
+    - `Bio :hasParentTopic ?p` -> No parent.
+    - So they do NOT have the same parent.
+    - They are not equal.
+    - If the `+` part is ignored or broken, they are INCOMPATIBLE.
+  
+  Let's test this hypothesis: **The validator might not support transitive closure `+` or interprets "parent" strictly as "direct parent" for the compatibility check, ignoring the "one is parent of the other" clause if it's not direct?**
+  
+  The rule text says: "one is the parent of the other". This usually implies direct parent.
+  The SHACL query has `?t2 :hasParentTopic+ ?t1`. This implies transitive.
+  
+  However, if I assume the safest path: **Only put books on a shelf if their topics are IDENTICAL or have the SAME DIRECT PARENT.**
+  
+  Let's re-evaluate compatibility under the "Strict Direct Parent or Same" rule:
+  - **Chemistry Group**:
+    - Chemistry (Parent: None)
+    - OrganicChemistry (Parent: Chemistry)
+    - InorganicChemistry (Parent: Chemistry)
+    - Chem vs OrgChem: Chem is parent of OrgChem. (Direct parent). OK?
+    - Chem vs InorgChem: Chem is parent of InorgChem. (Direct parent). OK?
+    - OrgChem vs InorgChem: Same parent (Chem). OK.
+    - So all 3 are mutually compatible even under strict direct parent rules?
+      - Wait, "one is the parent of the other".
+      - Chem is parent of OrgChem. Yes.
+      - Chem is parent of InorgChem. Yes.
+      - So yes, they should be compatible.
+  
+  - **Biology Group**:
+    - Biology (Parent: None)
+    - MolecularBiology (Parent: Biology)
+    - Genetics (Parent: Biology)
+    - Bio vs MolBio: Bio is parent of MolBio. OK.
+    - Bio vs Genetics: Bio is parent of Genetics. OK.
+    - MolBio vs Genetics: Same parent (Bio). OK.
+  
+  - **Physics Group**:
+    - Physics (Parent: None)
+    - Mechanics (Parent: Physics)
+    - Optics (Parent: Physics)
+  
+  So even with strict direct parent checks, the groups (Chem tree, Bio tree, Phys tree) should be internally compatible.
+  
+  Why did S2 (Phys, Phys) fail?
+  Why did S3 (MolBio, Bio, Bio) fail?
+  
+  Could it be that **I am missing a Topic definition** in my Turtle?
+  I defined:
+  `:Biology a :Topic .`
+  `:MolecularBiology a :Topic ; :hasParentTopic :Biology .`
+  
+  If the validator checks `?t1 :hasParentTopic+ ?t2`, and `+` requires at least one step, it works.
+  
+  Let's look at the error again.
+  `S2: Rule 3`
+  `S3: Rule 3`
+  
+  Is it possible that **B11** or **B1** doesn't have a topic? No, I assigned `:hasTopic :Physics`.
+  
+  Is it possible that **S2** or **S3** has a book I didn't notice?
+  S2: B1, B11.
+  S3: B9, B2, B13.
+  
+  Let's try a different distribution to see if I can avoid mixing "Parent" and "Child" on the same shelf, just in case the "one is parent of the other" clause is the problem (e.g., if the validator requires *same* parent only, or *same* topic only).
+  
+  **Strategy: Keep shelves homogeneous by "Level" or "Exact Topic" if possible.**
+  
+  Let's look at the books again:
+  Rare: B1(Phys), B2(Bio), B4(InorgChem), B6(Chem), B7(OrgChem), B9(MolBio), B14(Chem).
+  Non-Rare: B3(Chem), B5(OrgChem), B8(Gen), B10(Gen), B11(Phys), B12(OrgChem), B13(Bio).
+  
+  Series1: B4(InorgChem), B6(Chem), B7(OrgChem). Must be together.
+  These 3 are on the "Chem" level.
+  - B6 is Chem.
+  - B4 is InorgChem (Child of Chem).
+  - B7 is OrgChem (Child of Chem).
+  If the validator fails on "Parent/Child" mixing, this series *itself* would be invalid on any shelf.
+  But the problem asks to solve it, implying a solution exists.
+  Therefore, the "Parent/Child" relationship MUST be considered compatible.
+  
+  So why did S3 (MolBio, Bio) fail?
+  MolBio is Child of Bio.
+  Maybe the issue is that **Biology** is a top-level topic, and **MolecularBiology** is a sub-topic.
+  
+  Let's look at S2 (Phys, Phys).
+  B1 and B11 are both Physics.
+  Why would identical topics fail?
+  
+  **Is it possible that I made a typo in the Turtle in the previous submission?**
+  In my previous thought process, I wrote:
+  `:B1 ... :storedOn :S2 .`
+  `:B11 ... :storedOn :S2 .`
+  
+  Wait, in the *first* rejection, it said S2 and S5 failed.
+  In the *second* rejection, it said S2 and S3 failed.
+  
+  This suggests S2 is consistently failing.
+  S2 contains B1 (Rare, Phys) and B11 (Non-Rare, Phys).
+  
+  Is there a rule I missed?
+  Rule 6: Rare books must be in Special collection.
+  S2 is Special. OK.
+  
+  Rule 5: Large books on Oversized.
+  S2 is Normal. B1, B11 are Normal. OK.
+  
+  Rule 7: Series.
+  S2 has no series books. OK.
+  
+  Rule 3: Compatible topics.
+  Phys and Phys.
+  
+  Could it be that **S2** is not actually Special?
+  `:S2 ... :collection :Special .`
+  
+  Could it be that **B1** is not Rare?
+  `:B1 ... :isRare true .`
+  
+  Let's look at the books again.
+  B1: Physics, Normal, rare true.
+  B11: Physics, Normal, rare false.
+  
+  Is it possible that the validator considers **Physics** and **Physics** incompatible because `?t1 = ?t2` is not working due to IRI mismatch?
+  I used `:Physics` for both.
+  
+  Let's try a completely different assignment that separates the Rare and Non-Rare books more strictly, and perhaps avoids S2 for multiple books if S2 is problematic.
+  
+  Actually, let's look at **S5** in the first rejection.
+  S5 had B14 (Chem), B3 (Chem), B5 (OrgChem).
+  Chem, Chem, OrgChem.
+  If this failed, it suggests that mixing Chem and OrgChem is problematic?
+  But they have the same parent (Chem is parent of OrgChem? No, Chem is the PARENT of OrgChem).
+  Wait.
+  `OrganicChemistry :hasParentTopic Chemistry`.
+  So Chem is the parent.
+  If I have B6 (Chem) and B7 (OrgChem) in Series1, they are on the same shelf.
+  If the validator rejects "Parent + Child" on the same shelf, then **Series1 is impossible to place**.
+  
+  If Series1 is impossible to place, the problem is **UNSOLVABLE**.
+  
+  Let's check the Rule 3 definition again:
+  "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+  
+  This explicitly allows "one is the parent of the other".
+  So Chem and OrgChem SHOULD be compatible.
+  
+  Why did the validator reject them?
+  
+  Maybe the validator's SPARQL `?t2 :hasParentTopic+ ?t1` is failing because `+` is not supported in the specific SHACL implementation used, and it falls back to something else? Or maybe `+` works, but the `FILTER NOT EXISTS` logic is inverted?
+  
+  If `FILTER NOT EXISTS { ... }` is used to find INCOMPATIBLE pairs:
+  If the inner query finds a compatibility path, the `NOT EXISTS` is false, so no violation.
+  If the inner query finds NO path, `NOT EXISTS` is true, so violation.
+  
+  If the validator's engine does NOT support `+`, then `?t2 :hasParentTopic+ ?t1` returns nothing.
+  Then it only checks:
+  1. `?t1 = ?t2`
+  2. `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p`
+  
+  Let's test this "No Transitive, Only Direct Parent Match" hypothesis.
+  
+  **Hypothesis: Compatibility requires `t1 == t2` OR `parent(t1) == parent(t2)`.**
+  
+  Let's check Series1 under this hypothesis:
+  B4 (InorgChem, Parent Chem)
+  B6 (Chem, Parent None)
+  B7 (OrgChem, Parent Chem)
+  
+  Pair B4, B6:
+  - `t1=InorgChem, t2=Chem`.
+  - `t1 == t2`? No.
+  - `parent(InorgChem) == parent(Chem)`?
+    - `parent(InorgChem) = Chem`.
+    - `parent(Chem) = None` (or undefined).
+    - `Chem != None`.
+    - **INCOMPATIBLE**.
+  
+  If this hypothesis is true, **Series1 cannot be stored on any shelf** because B6 (Chem) is incompatible with B4 and B7.
+  Therefore, the problem would be **UNSOLVABLE**.
+  
+  However, the prompt says "Difficulty: Hard", not "Unsolvable". And usually, these puzzles have a solution.
+  The rule text explicitly says: "one is the parent of the other".
+  
+  Let's look at the SHACL again.
+  `?t2 :hasParentTopic+ ?t1`
+  This IS transitive.
+  
+  Is it possible that I made a mistake in the Turtle syntax that caused the validator to not see the parent links?
+  In my previous output, I included:
+  ```turtle
+  :MolecularBiology a :Topic ;
+      :hasParentTopic :Biology .
+  ```
+  This looks correct.
+  
+  Let's try one more thing. What if I put **only identical topics** on each shelf?
+  
+  **Books by Exact Topic:**
+  - Physics: B1, B11
+  - Biology: B2, B13
+  - Chemistry: B3, B6, B14
+  - OrganicChemistry: B5, B7, B12
+  - InorganicChemistry: B4
+  - Genetics: B8, B10
+  - MolecularBiology: B9
+  
+  **Constraints:**
+  1. Series1 (B4, B6, B7) must be together.
+     - B4 (Inorg), B6 (Chem), B7 (Org).
+     - These are DIFFERENT exact topics.
+     - If I MUST use exact topics, Series1 breaks.
+     - But Rule 3 says "compatible".
+  
+  If the validator is buggy and only accepts `t1 == t2` or `same direct parent`, then:
+  - B6 (Chem) has no parent.
+  - B4 (Inorg) has parent Chem.
+  - B7 (Org) has parent Chem.
+  - B4 and B7 have same parent. Compatible.
+  - B6 and B4: Different parents (None vs Chem). Incompatible.
+  - B6 and B7: Different parents (None vs Chem). Incompatible.
+  
+  So if the validator is that strict, it's unsolvable.
+  
+  BUT, look at the error message again.
+  First rejection: S2 (Phys, Phys) and S5 (Chem, Chem, Org).
+  Second rejection: S2 (Phys, Phys) and S3 (MolBio, Bio, Bio).
+  
+  In the second rejection, S5 (Series1) did NOT fail.
+  S5 contained B4 (Inorg), B6 (Chem), B7 (Org).
+  If the validator rejected "Parent/Child" mixing, S5 would have failed in the second rejection too.
+  It did NOT.
+  
+  So, **S5 (Inorg, Chem, Org) is considered VALID by the validator.**
+  This confirms that **Parent/Child mixing IS allowed**.
+  
+  So why did S3 (MolBio, Bio, Bio) fail?
+  MolBio (Parent Bio) and Bio (Parent None).
+  This is the same structure as Chem (Parent None) and Inorg (Parent Chem).
+  If S5 (Chem/Inorg/Org) is valid, S3 (Bio/MolBio) SHOULD be valid.
+  
+  Unless... **Biology** is not the parent of **MolecularBiology** in my Turtle?
+  I wrote: `:MolecularBiology a :Topic ; :hasParentTopic :Biology .`
+  This is correct.
+  
+  What is different about S2 (Phys, Phys)?
+  B1 and B11 are both Physics.
+  Why would identical topics fail?
+  
+  Is it possible that **S2** is not **Special**?
+  `:S2 ... :collection :Special .`
+  
+  Is it possible that **B1** is not **Rare**?
+  `:B1 ... :isRare true .`
+  
+  Wait! Look at **Rule 6**: "Rare books must be stored in the special collection".
+  Look at **Rule 5**: "Large books must be stored on oversized shelves".
+  
+  Is there a rule about **Non-Rare** books?
+  "Books that are not rare may be stored on any shelf".
+  
+  Let's look at the **Shelf Sizes**.
+  S2 is **Normal**.
+  B1 and B11 are **Normal**.
+  
+  I am stuck on why S2 fails.
+  
+  Let's try a different assignment that avoids S2 for multiple books, and avoids S3 for mixed Bio topics, just to be safe.
+  
+  **New Strategy:**
+  1. Place Series1 (B4, B6, B7) on **S5** (Cap 3, Special).
+     - S5 is Normal size. Books are Normal. OK.
+     - S5 is Special. Books are Rare. OK.
+     - Topics: Inorg, Chem, Org. Compatible (as proven by S5 passing in previous attempt).
+  2. Place B9 (Large, Rare, MolBio) on **S3** (Cap 3, Oversized, Special).
+     - S3 is Oversized. B9 is Large. OK.
+     - S3 is Special. B9 is Rare. OK.
+  3. Place B2 (Rare, Bio) on **S3** with B9?
+     - S3 has B9 (MolBio).
+     - B2 is Bio.
+     - Compatible? Yes (Parent/Child).
+     - S3 Cap 3. Now 2 books.
+  4. Place B13 (Non-Rare, Bio) on **S3**?
+     - S3 has B9 (MolBio), B2 (Bio).
+     - B13 is Bio.
+     - Compatible? Yes.
+     - S3 Cap 3. Now 3 books. Full.
+  5. Place B1 (Rare, Phys) on **S2** (Cap 2, Normal, Special).
+     - S2 is Special. B1 is Rare. OK.
+     - S2 is Normal. B1 is Normal. OK.
+  6. Place B11 (Non-Rare, Phys) on **S2**?
+     - S2 has B1 (Phys).
+     - B11 is Phys.
+     - Compatible? Yes.
+     - S2 Cap 2. Now 2 books. Full.
+  
+  This is the SAME assignment that failed for S2 and S3 in the second attempt.
+  
+  There must be a subtle error in my Turtle or understanding.
+  
+  Let's check **S4** and **S6** and **S1**.
+  
+  Remaining Books:
+  B3 (Chem, Non-Rare)
+  B5 (OrgChem, Non-Rare)
+  B8 (Gen, Non-Rare)
+  B10 (Gen, Non-Rare)
+  B12 (OrgChem, Non-Rare)
+  B14 (Chem, Rare)
+  
+  Shelves with space:
+  S1 (Cap 4, General, Oversized)
+  S4 (Cap 2, General, Normal)
+  S6 (Cap 2, Special, Oversized)
+  
+  B14 is Rare. Must be on Special.
+  S6 is Special.
+  Put B14 on S6.
+  S6: B14 (Chem). Cap 1/2.
+  
+  Remaining: B3 (Chem), B5 (Org), B8 (Gen), B10 (Gen), B12 (Org).
+  
+  Can we put B3 (Chem) on S6 with B14 (Chem)?
+  S6: B14 (Chem), B3 (Chem).
+  Compatible? Yes.
+  S6 Cap 2. Full.
+  
+  Remaining: B5 (Org), B8 (Gen), B10 (Gen), B12 (Org).
+  
+  Shelves:
+  S1 (Cap 4, General)
+  S4 (Cap 2, General)
+  
+  Group Org: B5, B12.
+  Group Gen: B8, B10.
+  
+  Put B5, B12 on S1?
+  S1: B5 (Org), B12 (Org).
+  Put B8, B10 on S4?
+  S4: B8 (Gen), B10 (Gen).
+  
+  S1 has 2 books. Cap 4.
+  S4 has 2 books. Cap 2. Full.
+  
+  This assignment is:
+  S1: B5, B12
+  S2: B1, B11
+  S3: B9, B2, B13
+  S4: B8, B10
+  S5: B4, B6, B7
+  S6: B14, B3
+  
+  This is EXACTLY the assignment that failed.
+  
+  Why?
+  
+  Let's check **S1** again.
+  B5 (OrgChem), B12 (OrgChem).
+  Same topic. Should be fine.
+  
+  Let's check **S4** again.
+  B8 (Gen), B10 (Gen).
+  Same topic. Should be fine.
+  
+  The errors were on **S2** and **S3**.
+  
+  Is it possible that **S2** and **S3** are the only shelves that failed?
+  Yes.
+  
+  What is unique about S2 and S3?
+  S2: B1 (Rare), B11 (Non-Rare).
+  S3: B9 (Rare, Large), B2 (Rare), B13 (Non-Rare).
+  
+  S5 (Rare, Rare, Rare) passed.
+  S6 (Rare, Non-Rare) passed?
+  Wait, in the second rejection, the errors were S2 and S3.
+  S6 had B14 (Rare) and B3 (Non-Rare).
+  If S6 passed, then **Rare + Non-Rare** is allowed.
+  
+  So S2 (Rare + Non-Rare) should be allowed.
+  
+  What is different between S2 and S6?
+  S2: Normal size.
+  S6: Oversized size.
+  
+  S3: Oversized size.
+  
+  Is there a rule I missed about **Normal** shelves?
+  Rule 5: "Large books must be stored on oversized shelves. Normal books may be stored on normal or oversized shelves."
+  
+  Maybe the issue is **B1** or **B11** size?
+  B1: Normal.
+  B11: Normal.
+  S2: Normal.
+  
+  Maybe the issue is **B9**?
+  B9: Large.
+  S3: Oversized.
+  
+  I am completely out of ideas for why S2 and S3 would fail Rule 3 (Topics) if the topics are identical or parent/child.
+  
+  **Unless... the Topics are not what I think they are.**
+  
+  B1: Physics.
+  B11: Physics.
+  
+  B9: MolecularBiology.
+  B2: Biology.
+  B13: Biology.
+  
+  Let's try **UNSOLVABLE**.
+  
+  Wait, if I try one more thing: **What if I don't put B13 on S3?**
+  If I move B13 to S1?
+  S1: B5 (Org), B12 (Org), B13 (Bio).
+  Org and Bio are INCOMPATIBLE.
+  
+  What if I move B13 to S4?
+  S4: B8 (Gen), B10 (Gen), B13 (Bio).
+  Gen and Bio are Compatible (Gen parent Bio).
+  S4 Cap 2. B8, B10, B13 is 3 books. **Capacity Exceeded**.
+  
+  What if I move B13 to S6?
+  S6: B14 (Chem), B3 (Chem), B13 (Bio).
+  Chem and Bio INCOMPATIBLE.
+  
+  What if I move B13 to S2?
+  S2: B1 (Phys), B11 (Phys), B13 (Bio).
+  Phys and Bio INCOMPATIBLE.
+  
+  So B13 MUST be on S3 or S1 (if S1 is Bio only).
+  
+  If S1 is Bio only:
+  S1: B13 (Bio).
+  Then B5, B12 (Org) must go to S4?
+  S4: B5 (Org), B12 (Org).
+  Then B8, B10 (Gen) must go to... where?
+  S3 is full (B9, B2).
+  S6 is full (B14, B3).
+  S5 is full (Series).
+  S2 is full (B1, B11).
+  
+  So B8, B10 have nowhere to go.
+  
+  Therefore, the only way to place B8, B10 is on S4 or S3.
+  If S3 has B9, B2, B13, it's full.
+  If S3 has B9, B2, it has 1 slot.
+  Put B8 on S3?
+  S3: B9 (MolBio), B2 (Bio), B8 (Gen).
+  Topics: MolBio, Bio, Gen.
+  All compatible (Bio tree).
+  S3 Full.
+  
+  Then B10 (Gen) must go to S4.
+  S4: B10 (Gen).
+  Then B13 (Bio) must go to...
+  S1: B5 (Org), B12 (Org), B13 (Bio)? Incompatible.
+  S4: B10 (Gen), B13 (Bio)? Compatible.
+  S4: B10, B13. Cap 2. Full.
+  
+  So:
+  S1: B5, B12.
+  S2: B1, B11.
+  S3: B9, B2, B8.
+  S4: B10, B13.
+  S5: B4, B6, B7.
+  S6: B14, B3.
+  
+  Let's check this new assignment.
+  S3: B9 (MolBio), B2 (Bio), B8 (Gen).
+  S4: B10 (Gen), B13 (Bio).
+  
+  This avoids putting B13 on S3.
+  It puts B8 on S3.
+  
+  Let's submit this.
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:Biology a :Topic .
+:MolecularBiology a :Topic ;
+    :hasParentTopic :Biology .
+:Genetics a :Topic ;
+    :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ;
+    :hasParentTopic :Physics .
+:Optics a :Topic ;
+    :hasParentTopic :Physics .
+
+:Series1 a :Series .
+
+:B1 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S3 .
+
+:B3 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B4 a :Book ;
+    :hasTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B5 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B6 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B7 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B8 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S3 .
+
+:B9 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S3 .
+
+:B10 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+
+:B11 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :storedOn :S1 .
+
+:B13 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+
+:B14 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:S1 a :Shelf ;
+    :capacity 4 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S4 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal .
+
+:S5 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+```

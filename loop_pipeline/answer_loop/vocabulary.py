@@ -108,8 +108,8 @@ class ShapeBundle:
         return self.ontology.parent.name
 
     @classmethod
-    def load(cls, directory, difficulty, mapping=None):
-        """Load a verified Loop 1 result.
+    def load(cls, directory, difficulty, mapping=None, require_verified=True):
+        """Load a verified Loop 1 result (require_verified=False: also one that did not pass its gate).
 
         mapping  path of a mapping.json (call C). Without it, a free-naming result uses the
                  mapping.json in its own folder if there is one (old call A runs), otherwise
@@ -117,7 +117,7 @@ class ShapeBundle:
         """
         directory = Path(directory)
         status = json.loads((directory / "status.json").read_text(encoding="utf-8"))
-        if (not isinstance(status, dict) or status.get("verified") is not True
+        if (not isinstance(status, dict) or (require_verified and status.get("verified") is not True)
                 or status.get("difficulty") != difficulty):
             raise ValueError(f"{directory}: expected a verified Loop 1 result for {difficulty}")
         ontology, shacl = directory / "Ontology.ttl", directory / "SHACL.ttl"

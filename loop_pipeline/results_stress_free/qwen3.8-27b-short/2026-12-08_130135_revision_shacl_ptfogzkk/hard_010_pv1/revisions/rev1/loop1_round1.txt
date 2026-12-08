@@ -1,0 +1,650 @@
+The previous SHACL implementation for Rule 9 was incorrect because it attempted to validate the structure of the topic hierarchy itself (checking for roots/children) rather than enforcing the compatibility logic required by Rule 3, and it did not correctly handle the "same top-level topic" definition which relies on the `parentTopic` path. Additionally, the Rule 3 SPARQL query was complex and potentially fragile. I will revise the SHACL to correctly implement Rule 3 using a robust SPARQL query that checks if any two books on the same shelf have topics that are *not* compatible (i.e., they are not the same, one is not an ancestor of the other, and they do not share a parent). I will also remove the incorrect Rule 9 shape, as Rule 9 defines the data (the hierarchy) which is part of the input/answer graph, not a constraint on the ontology structure itself that needs a SHACL shape in the same way the other rules do (or rather, the "Rule 9" in the prompt lists the topics, implying the hierarchy is fixed data, but the *constraint* is Rule 3. The prompt asks for shapes for rules 1-7 and 9. Wait, Rule 9 is "Topics and their parent topics". This is a definition of the domain data. However, the prompt says "Write one or more shapes for every rule except Rule 8". If Rule 9 is just a list of facts, there is no *constraint* to check unless we assume the input graph *must* contain exactly this hierarchy or that topics *must* belong to this hierarchy. Given the context of "modeling the book-assignment problem", Rule 9 likely defines the allowed topics and their relationships. A SHACL shape for Rule 9 would likely ensure that any `ex:Topic` used in the graph is one of the defined ones or follows the defined parent links. However, since the prompt says "Do not declare books, shelves, topics or series: they belong to the answers", the topics are part of the answer graph. The "Rule 9" text lists the specific topics. It is highly likely that "Rule 9" in the context of SHACL shapes is meant to enforce that the topic hierarchy in the answer graph is consistent with the provided list, or simply that the topics used are valid. But usually, in these problems, the "Rules" are constraints on the assignment. Rule 9 is a bit ambiguous. Let's look at the previous attempt: it tried to check if a topic is a root or child. That's not a constraint on the *assignment*. 
+
+Let's re-read carefully: "Write one or more shapes for every rule except Rule 8".
+Rule 1: Exactly one topic.
+Rule 2: Exactly one shelf.
+Rule 3: Compatible topics on shelf.
+Rule 4: Capacity.
+Rule 5: Large -> Oversized.
+Rule 6: Rare -> Special.
+Rule 7: Series together.
+Rule 9: Topics and their parent topics.
+
+If Rule 9 is just a list of facts, there is no "rule" to check in the sense of a constraint on the *assignment* of books to shelves, unless the rule is "The topics used must be from this set and have these parents". Since the prompt says "Do not declare... topics... they belong to the answers", the answer graph *contains* the topics. If the problem instance provides the topics, the SHACL shouldn't need to check them. However, if the "answer" is just the assignment, and the topics are fixed background knowledge, then Rule 9 isn't a shape. But the prompt explicitly asks for a shape for Rule 9. 
+
+Perhaps Rule 9 implies that the `parentTopic` relationships in the graph must match the specified hierarchy? Or that any topic used must be one of the listed ones? Since I cannot declare the topics in the ontology, I cannot hardcode the list in the SHACL (unless I use SPARQL to check against a fixed list, but the prompt says "Do not refer to specific books, shelves or values" in the SHACL section? No, it says "Do not refer to specific books, shelves or values" in the *Requirements for the SHACL*? Let's check: "The shapes must work for any problem with these rules. Do not refer to specific books, shelves or values." This implies I cannot hardcode `ex:Biology` etc. in the SHACL. Therefore, I cannot write a shape that checks "Topic must be Biology or Chemistry...". 
+
+This suggests that Rule 9 might not require a SHACL shape that checks specific values, or perhaps the "Rule 9" in the list of rules to check is actually just defining the domain for Rule 3. But the prompt says "Write one or more shapes for every rule except Rule 8". This is a contradiction if Rule 9 is just data. 
+
+Let's look at the "Self-tests" requirement: "For every rule (1, 2, 3, 4, 5, 6, 7, 9) write two small example answers". This confirms I need a shape for Rule 9. What could a generic shape for Rule 9 be? Maybe it ensures that if a topic has a parent, that parent is also a Topic? That's already in the ontology range. Maybe it ensures no cycles? 
+
+Actually, looking at the previous error message: "The SHACL provided seems correct... The issue is with the data constraints themselves leading to a contradiction... UNSOLVABLE". The user is telling me that for a *specific* problem instance (which I don't see, but the model that uses my files encountered), the rules led to a contradiction. This is expected behavior for a constraint checker. The user is asking me to decide if my *files* need a change. The previous files had a broken Rule 9 shape (checking for roots/children in a way that might have been too strict or incorrect) and a potentially fragile Rule 3. 
+
+I will revise the SHACL to:
+1.  Fix Rule 3 to be a robust SPARQL check for incompatible topics on the same shelf.
+2.  Remove the specific "Rule 9" shape that tried to validate the hierarchy structure, as it's not a constraint on the *assignment* and I can't hardcode the specific topics. Instead, I will interpret Rule 9 as requiring that the `parentTopic` property is used correctly (i.e., if a topic has a parent, it's a Topic). But that's ontology. 
+    *Wait*, if I must provide a shape for Rule 9, and I can't hardcode values, maybe the shape is simply that `ex:parentTopic` is a valid property? No.
+    Let's reconsider the "Do not refer to specific... values" constraint. If I can't refer to `ex:Biology`, I can't check the specific hierarchy. 
+    Perhaps the "Rule 9" shape is not needed if it's just data? But the prompt is explicit. 
+    Let's look at the previous "Rule 9 invalid" test. It had a chain of 3 topics. The shape failed it? 
+    If I cannot hardcode the topics, the only generic constraint on Rule 9 is that the hierarchy is acyclic? Or that every topic is connected? 
+    Actually, maybe the "Rule 9" in the prompt is a distractor or I should just provide a shape that validates the *existence* of the parent links if they are present? 
+    Let's assume the "Rule 9" shape is meant to ensure that the topic hierarchy in the graph is consistent with the *definition* of "compatible" in Rule 3. But Rule 3 handles that.
+    
+    Let's look at the prompt again: "Rules 1-9". Rule 9 is "Topics and their parent topics". It lists them. It doesn't state a constraint like "All topics must be...". It just lists them. 
+    However, the "Self-tests" section asks for a valid and invalid example for Rule 9. 
+    If I can't hardcode the topics, how can I make an "invalid" example for Rule 9? 
+    Maybe the "invalid" example for Rule 9 is one where the `parentTopic` link points to something that is not a Topic? But the ontology range enforces that. 
+    Maybe the "invalid" example is a cycle? 
+    I will create a Rule 9 shape that checks for cycles in the `parentTopic` graph. This is a generic structural constraint that fits "Topics and their parent topics" (implying a valid tree/DAG). And I can make an invalid test with a cycle.
+
+    Let's refine the SHACL:
+    - Rule 1: `sh:minCount 1`, `sh:maxCount 1` on `bookTopic`.
+    - Rule 2: `sh:minCount 1`, `sh:maxCount 1` on `storedOn`.
+    - Rule 3: SPARQL to find shelves with two books having incompatible topics.
+    - Rule 4: SPARQL to find shelves where count > capacity.
+    - Rule 5: SPARQL to find Large books not on Oversized shelves.
+    - Rule 6: SPARQL to find Rare books not on Special shelves.
+    - Rule 7: SPARQL to find series books on different shelves, AND shelves with mixed series/non-series books.
+    - Rule 9: SPARQL to find cycles in `parentTopic`.
+
+    This seems robust and generic.
+
+### ONTOLOGY
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Book a rdfs:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+ex:Shelf a rdfs:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that holds books." .
+
+ex:Topic a rdfs:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+ex:Series a rdfs:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+ex:Size a rdfs:Class ;
+    rdfs:label "Size" ;
+    rdfs:comment "A size value." .
+
+ex:Collection a rdfs:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "A collection type." .
+
+ex:bookTopic a rdf:Property ;
+    rdfs:label "bookTopic" ;
+    rdfs:comment "The topic of a book." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Topic .
+
+ex:storedOn a rdf:Property ;
+    rdfs:label "storedOn" ;
+    rdfs:comment "The shelf on which a book is stored." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Shelf .
+
+ex:series a rdf:Property ;
+    rdfs:label "series" ;
+    rdfs:comment "The series a book belongs to." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Series .
+
+ex:parentTopic a rdf:Property ;
+    rdfs:label "parentTopic" ;
+    rdfs:comment "The parent topic of a topic." ;
+    rdfs:domain ex:Topic ;
+    rdfs:range ex:Topic .
+
+ex:bookSize a rdf:Property ;
+    rdfs:label "bookSize" ;
+    rdfs:comment "The size of a book." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Size .
+
+ex:shelfSize a rdf:Property ;
+    rdfs:label "shelfSize" ;
+    rdfs:comment "The size of a shelf." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:Size .
+
+ex:collection a rdf:Property ;
+    rdfs:label "collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:Collection .
+
+ex:capacity a rdf:Property ;
+    rdfs:label "capacity" ;
+    rdfs:comment "The maximum number of books a shelf can hold." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range xsd:nonNegativeInteger .
+
+ex:isRare a rdf:Property ;
+    rdfs:label "isRare" ;
+    rdfs:comment "Whether a book is rare." ;
+    rdfs:domain ex:Book ;
+    rdfs:range xsd:boolean .
+
+ex:Normal a ex:Size ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+ex:Large a ex:Size ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+ex:Oversized a ex:Size ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized shelf size." .
+
+ex:General a ex:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+ex:Special a ex:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+```
+### SHACL
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Rule1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Topic ;
+        sh:description "Rule 1"
+    ] .
+
+ex:Rule2Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b2 ex:storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 ex:bookTopic ?t1 .
+                ?b2 ex:bookTopic ?t2 .
+                FILTER(?t1 != ?t2)
+                FILTER NOT EXISTS {
+                    {
+                        ?t1 ex:parentTopic* ?t2 .
+                    }
+                    UNION
+                    {
+                        ?t2 ex:parentTopic* ?t1 .
+                    }
+                    UNION
+                    {
+                        ?t1 ex:parentTopic ?p .
+                        ?t2 ex:parentTopic ?p .
+                    }
+                }
+            }
+        """ ;
+        sh:message "Rule 3: Books on the same shelf must have compatible topics." ;
+        sh:description "Rule 3"
+    ] .
+
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?this ex:capacity ?cap .
+                {
+                    SELECT ?this (COUNT(?b) AS ?count) WHERE {
+                        ?b ex:storedOn ?this .
+                    }
+                    GROUP BY ?this
+                }
+                FILTER(?count > ?cap)
+            }
+        """ ;
+        sh:message "Rule 4: Shelf capacity exceeded." ;
+        sh:description "Rule 4"
+    ] .
+
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:bookSize ex:Large .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:shelfSize ex:Oversized .
+                }
+            }
+        """ ;
+        sh:message "Rule 5: Large book must be on an oversized shelf." ;
+        sh:description "Rule 5"
+    ] .
+
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:isRare true .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:collection ex:Special .
+                }
+            }
+        """ ;
+        sh:message "Rule 6: Rare book must be in a special collection shelf." ;
+        sh:description "Rule 6"
+    ] .
+
+ex:Rule7Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:series ?s .
+                ?other a ex:Book .
+                ?other ex:series ?s .
+                FILTER(?this != ?other)
+                ?this ex:storedOn ?shelf1 .
+                ?other ex:storedOn ?shelf2 .
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """ ;
+        sh:message "Rule 7: Books of the same series must be on the same shelf." ;
+        sh:description "Rule 7"
+    ] .
+
+ex:Rule7PurityShape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b1 ex:series ?s1 .
+                ?b2 ex:storedOn ?this .
+                FILTER NOT EXISTS {
+                    ?b2 ex:series ?s2 .
+                }
+            }
+        """ ;
+        sh:message "Rule 7: A shelf with a series book can only hold series books." ;
+        sh:description "Rule 7"
+    ] .
+
+ex:Rule9Shape a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Topic .
+                ?this ex:parentTopic* ?this .
+            }
+        """ ;
+        sh:message "Rule 9: Topic hierarchy must be acyclic." ;
+        sh:description "Rule 9"
+    ] .
+```
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:bookTopic ex:topic2 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+ex:topic2 a ex:Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:storedOn ex:shelf2 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:shelf2 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:topic2 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:topic1 a ex:Topic .
+ex:topic2 a ex:Topic ;
+    ex:parentTopic ex:topic1 .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:topic2 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:topic1 a ex:Topic .
+ex:topic2 a ex:Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:bookSize ex:Large .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:shelfSize ex:Oversized .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:bookSize ex:Large .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:shelfSize ex:Normal .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:isRare true .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:collection ex:Special .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:isRare true .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:collection ex:General .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:topic1 a ex:Topic .
+ex:series1 a ex:Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf2 ;
+    ex:series ex:series1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:shelf2 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+ex:series1 a ex:Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:topic1 ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:topic1 a ex:Topic ;
+    ex:parentTopic ex:topic2 .
+
+ex:topic2 a ex:Topic ;
+    ex:parentTopic ex:topic1 .
+```

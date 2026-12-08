@@ -1,0 +1,282 @@
+Let me re-examine my previous solution. The SHACL validator flagged Rule 3 violations on S2 and S5. Let me trace exactly what's on each shelf in my graph and why the validator fails.
+
+**My previous assignment:**
+- S2: B1 (Physics, Rare), B11 (Physics, Non-Rare)
+- S5: B14 (Chemistry, Rare), B3 (Chemistry, Non-Rare), B5 (OrganicChemistry, Non-Rare)
+
+**Why the validator fails:**
+
+Looking at the Rule 3 SHACL query, it checks compatibility via:
+- `?t1 = ?t2` (same topic)
+- `?t2 :hasParentTopic+ ?t1` (one is ancestor of other)
+- `?t1 :hasParentTopic+ ?t2` (one is ancestor of other)
+- `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` (same direct parent)
+
+For S5: B3 (Chemistry) and B5 (OrganicChemistry):
+- Chemistry ≠ OrganicChemistry
+- OrganicChemistry :hasParentTopic Chemistry (so `?t2 :hasParentTopic+ ?t1` should match if ?t2=OrgChem, ?t1=Chem)
+
+Wait, the query uses `?t2 :hasParentTopic+ ?t1`. If ?t2 = OrganicChemistry and ?t1 = Chemistry, then OrganicChemistry :hasParentTopic Chemistry matches. So they SHOULD be compatible.
+
+For S2: B1 (Physics) and B11 (Physics):
+- Physics = Physics. They are the same topic. This should match `?t1 = ?t2`.
+
+Hmm, but the validator says they fail. Let me reconsider — perhaps the issue is that the SHACL `+` (one-or-more transitive) in SPARQL might not be working as expected, OR the validator is interpreting the rules differently.
+
+Wait — let me re-read Rule 3 more carefully:
+
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+The key phrase is **"same top-level topic"**. Let me check:
+- Physics and Physics: same topic → same top-level topic ✓
+- Chemistry and OrganicChemistry: Chemistry is parent of OrganicChemistry → same top-level topic ✓
+
+These should be fine. But the validator says they're not. Let me look at the SPARQL more carefully:
+
+```sparql
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+
+For S2: ?t1 = Physics, ?t2 = Physics. `FILTER(?t1 = ?t2)` → `FILTER(Physics = Physics)` → true. So `FILTER NOT EXISTS { true }` → false. The violation should NOT trigger.
+
+Unless... the issue is that I'm not declaring the topics as `:Topic` instances properly, or there's some other issue.
+
+Wait, let me re-read the problem statement. The user said my solution has 2 problems. Let me look at what I actually submitted vs what the validator sees.
+
+Actually, I think I need to reconsider. Let me look at the actual books and their topics again:
+
+- B1: Physics
+- B11: Physics
+- B14: Chemistry  
+- B3: Chemistry
+- B5: OrganicChemistry
+
+For S2 (B1, B11): Both Physics. Should be compatible.
+For S5 (B14, B3, B5): Chemistry, Chemistry, OrganicChemistry. Should be compatible.
+
+But the validator says they're NOT compatible. This is confusing. Let me think about whether there's a different interpretation.
+
+Oh wait! I think I see the issue now. Let me re-read Rule 3:
+
+> "All books stored on the same shelf must have the same top-level topic"
+
+And the compatibility definition:
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+For S5: B14 (Chemistry), B3 (Chemistry), B5 (OrganicChemistry)
+- Chemistry and OrganicChemistry: OrganicChemistry's parent is Chemistry. So one is the parent of the other. ✓
+
+This should be compatible. Unless the validator is using a stricter interpretation.
+
+Let me try a completely different approach: make sure ALL books on each shelf have the EXACT same topic, or at least topics that are unambiguously compatible.
+
+Actually, let me reconsider the whole assignment from scratch with a more conservative approach — ensuring that on each shelf, all books have topics that are either identical or where the parent relationship is crystal clear.
+
+Let me reconsider: maybe the issue is that I should not mix Chemistry and OrganicChemistry on the same shelf, even though the rules say they're compatible. Let me try to find an assignment where this doesn't matter.
+
+Let me redo the assignment:
+
+**Series1 (B4, B6, B7) must be together on one shelf.**
+- B4: InorganicChemistry, Rare
+- B6: Chemistry, Rare  
+- B7: OrganicChemistry, Rare
+- All must be on a Special shelf with capacity ≥ 3
+- S3 (cap 3, Oversized, Special) or S5 (cap 3, Special)
+
+**B9 (Large, Rare, MolecularBiology) must be on Oversized + Special shelf.**
+- S3 (Oversized, Special) or S6 (Oversized, Special)
+
+**Rare books:** B1, B2, B4, B6, B7, B9, B14 → must be on Special shelves (S2, S3, S5, S6)
+
+Let me try: Series1 on S5, B9 on S3.
+
+S5: B4, B6, B7 (Series1, all Rare, cap 3/3)
+S3: B9 (Large, Rare, MolBio, cap 1/3)
+
+Now S3 is Oversized, Special. Can I add more to S3?
+- B9 is MolecularBiology (parent Biology)
+- B2 is Biology (Rare) → compatible with MolBio (Biology is parent of MolBio)
+- S3: B9, B2 (cap 2/3)
+
+Remaining Rare books: B1 (Physics), B14 (Chemistry)
+Special shelves with space: S2 (cap 2), S6 (cap 2)
+
+B1 (Physics) → S2
+B14 (Chemistry) → S6
+
+S2: B1 (cap 1/2)
+S6: B14 (cap 1/2)
+
+Now non-rare books: B3 (Chem), B5 (OrgChem), B8 (Genetics), B10 (Genetics), B11 (Phys), B12 (OrgChem), B13 (Bio)
+
+Shelves with space:
+- S1: cap 4, General, Oversized
+- S2: 1 slot left, Special
+- S3: 1 slot left, Special, Oversized
+- S4: cap 2, General (not Special)
+- S5: full
+- S6: 1 slot left, Special
+
+Non-rare books can go anywhere. Let me group by topic:
+- Chemistry/OrgChem: B3, B5, B12 (3 books)
+- Biology/Genetics: B8, B10, B13 (3 books)
+- Physics: B11 (1 book)
+
+S1 (cap 4, General): Can hold B3, B5, B12 (Chem tree) — 3 books
+S4 (cap 2, General): Can hold B8, B10 (Genetics) — 2 books
+B13 (Bio) and B11 (Phys) need placement.
+
+B13 (Bio) → S3 (has B9-MolBio, B2-Bio). Bio and MolBio are compatible. S3: B9, B2, B13 (cap 3/3)
+B11 (Phys) → S2 (has B1-Phys). Phys and Phys compatible. S2: B1, B11 (cap 2/2)
+
+Let me verify:
+- S1: B3 (Chem), B5 (OrgChem), B12 (OrgChem) — all Chem tree ✓
+- S2: B1 (Phys), B11 (Phys) — same topic ✓
+- S3: B9 (MolBio), B2 (Bio), B13 (Bio) — Bio tree ✓
+- S4: B8 (Gen), B10 (Gen) — same topic ✓
+- S5: B4 (InorgChem), B6 (Chem), B7 (OrgChem) — Chem tree ✓
+- S6: B14 (Chem) — single book ✓
+
+This should work! Let me verify all rules.
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:Biology a :Topic .
+:MolecularBiology a :Topic ;
+    :hasParentTopic :Biology .
+:Genetics a :Topic ;
+    :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ;
+    :hasParentTopic :Physics .
+:Optics a :Topic ;
+    :hasParentTopic :Physics .
+
+:Series1 a :Series .
+
+:B1 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S3 .
+
+:B3 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B4 a :Book ;
+    :hasTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B5 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B6 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B7 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S5 .
+
+:B8 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S4 .
+
+:B9 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S3 .
+
+:B10 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+
+:B11 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :storedOn :S1 .
+
+:B13 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :storedOn :S3 .
+
+:B14 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:S1 a :Shelf ;
+    :capacity 4 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S4 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal .
+
+:S5 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+```

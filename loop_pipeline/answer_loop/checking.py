@@ -80,11 +80,19 @@ class AnswerChecker:
 
     With bundle.mapping_source == "call_b" every answer must carry its own ### MAPPING section;
     a missing or invalid mapping is reported as a "Mapping" violation of that answer.
+
+    With bundle.mapping_source == "own" (free naming, no mapping in the loop) the loop never sees the
+    standard vocabulary: generated() checks the answer graph as written (its facts and placements in the
+    model's own names) with the Loop 1 SHACL, and score() needs score_vocabulary (a mapping.json written
+    outside the loop, e.g. by call C) or returns None (scored later, see rescore_loop2.py).
     """
 
-    def __init__(self, bundle, case):
+    def __init__(self, bundle, case, score_vocabulary=None, defer_gold=False):
         self.bundle = bundle
         self.case = case
+        self.defer_gold = defer_gold   # True: no gold score while the run is going on (rescore_loop2.py adds it)
+        self.own = bundle.mapping_source == "own"
+        self.score_vocabulary = score_vocabulary
         self.call_b = bundle.mapping_source == "call_b"
         if self.call_b:
             self.concepts = load_concepts(bundle.status["difficulty"])
@@ -98,6 +106,8 @@ class AnswerChecker:
         graph, result, vocabulary = self._parse(answer)
         if graph is None:
             return result
+        if self.own:   # no mapping in the loop: the answer graph as written, own SHACL and ontology
+            return self._validate(result, graph, self.bundle.shacl, self.bundle.ontology, None)
         data, facts, issues = self._decision_graph(graph, vocabulary)
         if issues:
             return self._with_issues(result, issues, vocabulary)
@@ -107,10 +117,14 @@ class AnswerChecker:
         return self._validate(result, data, self.bundle.shacl, self.bundle.ontology, None)
 
     def score(self, answer):
-        """Final score: gold SHACL on the decisions and the trusted facts."""
+        """Final score: gold SHACL on the decisions and the trusted facts (None: no mapping to score with)."""
+        if self.defer_gold or (self.own and self.score_vocabulary is None):
+            return None
         graph, result, vocabulary = self._parse(answer)
         if graph is None:
             return result
+        if self.own:
+            vocabulary = self.score_vocabulary
         data, facts, issues = self._decision_graph(graph, vocabulary)
         if issues:
             return self._with_issues(result, issues, vocabulary)
@@ -118,6 +132,8 @@ class AnswerChecker:
 
     def gold(self, answer):
         """V2 round: the full answer with its restated facts, compared with the given facts."""
+        if self.own:
+            raise ValueError("the gold SHACL in the loop (V2) needs a mapping in the loop")
         graph, result, vocabulary = self._parse(answer)
         if graph is None:
             return result

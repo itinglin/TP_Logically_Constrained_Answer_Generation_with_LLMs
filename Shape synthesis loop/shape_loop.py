@@ -152,6 +152,20 @@ def append_log(log_file, record):
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
 
 
+# Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
+STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
+               "shacl_runtime", "rule_coverage", "self_tests", "behaviour")
+
+
+def round_rank(report, round_no):
+    """Sort key of a gate result: passed first, then the later failed stage, then more rules OK, then later round."""
+    stage = report["failed_stage"]
+    verdicts = report.get("verdicts") or {}
+    rules_ok = sum((v if isinstance(v, str) else v.get("verdict")) == "OK" for v in verdicts.values())
+    stage_rank = len(STAGE_ORDER) if stage is None else (STAGE_ORDER.index(stage) if stage in STAGE_ORDER else -1)
+    return (bool(report["passed"]), stage_rank, rules_ok, round_no)
+
+
 def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     """Generate -> gate -> feedback rounds for one model and one difficulty. Returns a summary dict."""
     run, g, llm = cfg["run"], cfg["gate"], cfg["llm"]
@@ -172,9 +186,12 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     base = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     messages = list(base)
     last_files, outcome, rounds_used, previous_sections, stuck = None, "not_verified", 0, None, False
+    # The published result is the BEST round, not the last one: a later round can be worse than an earlier one.
+    best_files, best_rank, round_files = None, None, None
 
     for round_no in range(1, run["max_rounds"] + 1):
         rounds_used = round_no
+        round_files = None
         # the previous reply repeated the one before it: raise the temperature for this round only
         temperature = run["unstick_temperature"] if (stuck and run["unstick_temperature"]) else llm["temperature"]
         print(f"\n=== {model} / {difficulty} - round {round_no}/{run['max_rounds']}: asking the LLM..."
@@ -219,7 +236,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             tests_text = tests_markdown(tests) if self_mode else None
             if tests_text:
                 (out_dir / f"round{round_no}_tests.md").write_text(tests_text, encoding="utf-8")
-            last_files = (onto_path, shacl_path, sections["mapping"], tests_text)
+            last_files = round_files = (onto_path, shacl_path, sections["mapping"], tests_text)
             gate_dir = out_dir / f"gate_round{round_no}"
             gate_dir.mkdir(parents=True, exist_ok=True)
             gate_log = open(gate_dir / "log.txt", "w", encoding="utf-8")
@@ -268,6 +285,11 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             fb = ("Your files are exactly the same as in your previous reply, so the problem below is still "
                   "there. Change them.\n\n" + fb)
         passed = bool(report and report["passed"])
+        if report is not None and round_files is not None:
+            rank = round_rank(report, round_no)
+            record["rank"] = list(rank)
+            if best_rank is None or rank >= best_rank:
+                best_files, best_rank = round_files, rank
         final = passed or round_no == run["max_rounds"]
         if passed:
             outcome = "verified"
@@ -286,6 +308,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
 
     final_dir = out_dir / "final"
     final_dir.mkdir(exist_ok=True)
+    last_files = best_files or last_files   # publish the best round (the last one if no round was gated)
     if last_files:
         onto_path, shacl_path, mapping, tests_text = last_files
         (final_dir / "Ontology.ttl").write_text(onto_path.read_text(encoding="utf-8"), encoding="utf-8")
@@ -296,7 +319,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
-              "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None}
+              "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
+              "published": "best round" if best_files else "last round"}
     (final_dir / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
     print(f"\n>>> {model} / {difficulty}: {outcome} after {rounds_used} round(s) -> {final_dir}")
     if last_files:

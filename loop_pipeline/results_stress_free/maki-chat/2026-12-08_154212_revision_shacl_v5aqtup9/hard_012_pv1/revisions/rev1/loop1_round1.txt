@@ -1,0 +1,357 @@
+The SHACL `Rule3Shape` is incorrect because it uses `FILTER NOT EXISTS` to check for compatibility, which fails when topics are compatible (e.g., siblings or parent-child) because the `FILTER NOT EXISTS` block returns true (meaning "not compatible") only when no compatibility path is found. However, the logic inside `FILTER NOT EXISTS` is flawed: it checks if `?t1` and `?t2` are compatible, and if they ARE compatible, the `FILTER NOT EXISTS` should be false (so the violation is not reported). But the current query structure is:
+`FILTER NOT EXISTS { ... compatibility checks ... }`
+If `?t1` and `?t2` ARE compatible, the inner block finds a match, so `FILTER NOT EXISTS` is false, and the violation is NOT reported. This is correct.
+Wait, let's re-examine the SPARQL for Rule 3.
+```sparql
+SELECT ?this WHERE {
+    ?this a :Shelf .
+    ?b1 :storedOn ?this .
+    ?b2 :storedOn ?this .
+    FILTER(?b1 != ?b2)
+    ?b1 :hasTopic ?t1 .
+    ?b2 :hasTopic ?t2 .
+    FILTER NOT EXISTS {
+        # Check if t1 and t2 ARE compatible
+        { FILTER(?t1 = ?t2) }
+        UNION
+        { ?t2 :hasParentTopic+ ?t1 . }
+        UNION
+        { ?t1 :hasParentTopic+ ?t2 . }
+        UNION
+        { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+    }
+}
+```
+If `?t1` and `?t2` are compatible, the `FILTER NOT EXISTS` block finds a solution, so `FILTER NOT EXISTS` is false, and the row is not selected. This means no violation is reported. This is correct.
+If `?t1` and `?t2` are NOT compatible, the `FILTER NOT EXISTS` block finds no solution, so `FILTER NOT EXISTS` is true, and the row is selected. This means a violation is reported. This is correct.
+
+However, the user's feedback says: "Your SHACL reports for the answer the request refers to: [http://example.org/library#Rule3Shape] Rule 3: Books on the same shelf must have compatible topics."
+This implies that for a valid answer, Rule 3 is being violated. Why?
+Let's look at the "Rule 3 valid" test case:
+```turtle
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic2 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic3 a :Topic .
+```
+Here, `:topic1` and `:topic2` have the same parent `:topic3`.
+The SPARQL query checks:
+1. `?t1 = ?t2` -> False.
+2. `?t2 :hasParentTopic+ ?t1` -> `:topic2 :hasParentTopic+ :topic1`? No.
+3. `?t1 :hasParentTopic+ ?t2` -> `:topic1 :hasParentTopic+ :topic2`? No.
+4. `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` -> `:topic1 :hasParentTopic :topic3` and `:topic2 :hasParentTopic :topic3`. This is TRUE.
+So the `FILTER NOT EXISTS` block finds a match, so `FILTER NOT EXISTS` is false. The violation is NOT reported.
+So why does the user say it reports a violation?
+
+Maybe the issue is with the `+` in `:hasParentTopic+`. In SPARQL, `+` means one or more.
+If `?t1` is `:topic1` and `?t2` is `:topic3` (parent), then `?t1 :hasParentTopic+ ?t2` is true.
+If `?t1` is `:topic3` and `?t2` is `:topic1` (child), then `?t2 :hasParentTopic+ ?t1` is true.
+If `?t1` and `?t2` are siblings, the 4th condition catches it.
+
+Is there a case where compatible topics are not caught?
+Rule 3 says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This definition is slightly ambiguous. "Same top-level topic" usually means the root ancestor.
+But the rule explicitly defines compatibility as:
+1. Same topic.
+2. One is parent of the other.
+3. They have the same parent.
+
+My SPARQL implements exactly this.
+
+Let's re-read the user's feedback carefully.
+"The model that answers the problems with your files asks for a revision: ... Your SHACL reports for the answer the request refers to: [http://example.org/library#Rule3Shape] Rule 3: Books on the same shelf must have compatible topics."
+
+Perhaps the issue is that the SHACL shape is targeting `:Shelf`, but the SPARQL query is selecting `?this` which is the shelf. This is correct.
+
+Wait, look at the `FILTER NOT EXISTS` block again.
+```sparql
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+If `?t1` and `?t2` are compatible, the inner query returns a solution. `FILTER NOT EXISTS` is false. The outer query does not select `?this`. No violation.
+If `?t1` and `?t2` are NOT compatible, the inner query returns no solution. `FILTER NOT EXISTS` is true. The outer query selects `?this`. Violation reported.
+
+This logic seems correct. Why would it report a violation for a valid case?
+
+Maybe the issue is with `:hasParentTopic+`. In some SPARQL implementations, `+` might behave unexpectedly or require specific syntax. But standard SPARQL 1.1 supports `+`.
+
+Let's consider the possibility that the "valid" example in the tests is actually invalid according to the rules?
+Rule 3: "All books stored on the same shelf must have the same top-level topic (see Rule 9)."
+Rule 9 defines the topics.
+In my test, `:topic1` and `:topic2` have parent `:topic3`. `:topic3` has no parent.
+So the top-level topic for `:topic1` is `:topic3`.
+The top-level topic for `:topic2` is `:topic3`.
+They have the same top-level topic. So they are compatible.
+
+Is it possible that the SHACL engine (pySHACL) is not handling the `FILTER NOT EXISTS` with `UNION` correctly? Or maybe the `+` is the issue?
+
+Let's try to simplify the compatibility check.
+Instead of `FILTER NOT EXISTS { ... }`, we can use `FILTER EXISTS { ... }` and negate the whole condition? No, `FILTER NOT EXISTS` is the standard way to say "if not compatible, then violation".
+
+Actually, there is a subtle bug in my SPARQL.
+`?t2 :hasParentTopic+ ?t1` checks if `?t1` is an ancestor of `?t2`.
+`?t1 :hasParentTopic+ ?t2` checks if `?t2` is an ancestor of `?t1`.
+`?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` checks if they have the same immediate parent.
+
+What if `?t1` is `:topic1` and `?t2` is `:topic3`?
+`:topic1 :hasParentTopic :topic3`.
+`:topic1 :hasParentTopic+ :topic3` is true.
+So they are compatible.
+
+What if `?t1` is `:topic3` and `?t2` is `:topic1`?
+`:topic2 :hasParentTopic+ ?t1` -> `:topic1 :hasParentTopic+ :topic3` is true.
+So they are compatible.
+
+The logic holds.
+
+However, the user explicitly states that the SHACL reports a violation for Rule 3.
+Could it be that the `sh:sparql` syntax is wrong?
+In SHACL, `sh:sparql` takes a `sh:select` which is a SPARQL SELECT query. The variable `?this` is bound to the node being validated.
+My query:
+```sparql
+SELECT ?this WHERE {
+    ?this a :Shelf .
+    ...
+}
+```
+This is correct.
+
+Let's look at the "Rule 3 invalid" test case.
+```turtle
+:topic1 a :Topic .
+:topic2 a :Topic .
+```
+No parent links.
+`:topic1` and `:topic2` are not the same.
+`:topic1` has no parent.
+`:topic2` has no parent.
+They do not have the same parent.
+So they are NOT compatible.
+`FILTER NOT EXISTS` is true. Violation reported. Correct.
+
+Is it possible that the user's "valid" example is different from my test case?
+The user says: "Your SHACL reports for the answer the request refers to".
+This implies there is a specific answer graph that is valid but my SHACL marks as invalid.
+
+Let's reconsider the definition of "compatible".
+"Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This is a specific definition. It does NOT say "they have the same root ancestor".
+It says:
+1. `t1 == t2`
+2. `t1` is parent of `t2` (or vice versa)
+3. `t1` and `t2` have the same parent.
+
+My SPARQL implements this exactly.
+
+Wait, look at the `FILTER NOT EXISTS` block again.
+```sparql
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+If `?t1` and `?t2` are compatible, the inner query returns a solution.
+`FILTER NOT EXISTS` is false.
+The outer query does NOT select `?this`.
+So no violation is reported.
+
+If `?t1` and `?t2` are NOT compatible, the inner query returns no solution.
+`FILTER NOT EXISTS` is true.
+The outer query selects `?this`.
+Violation is reported.
+
+This is logically correct.
+
+Why would the user say it reports a violation?
+Maybe the issue is with `:hasParentTopic+`.
+In SPARQL, `+` is a property path.
+`:hasParentTopic+` means one or more `:hasParentTopic` links.
+If `?t1` is `:topic1` and `?t2` is `:topic3`, and `:topic1 :hasParentTopic :topic3`, then `:topic1 :hasParentTopic+ :topic3` is true.
+
+Is it possible that pySHACL does not support `+` in `FILTER NOT EXISTS`?
+Or maybe the issue is that `?t1` and `?t2` are not bound correctly?
+
+Let's try a different approach for Rule 3.
+Instead of `FILTER NOT EXISTS`, we can use `FILTER` with a complex expression? No, SPARQL doesn't have complex boolean expressions for paths.
+
+Maybe I should use `sh:or` with `sh:property`? No, that's for simple properties.
+
+Let's check if there is a simpler way to express "compatible".
+Compatible if:
+- `?t1 = ?t2`
+- OR `?t1` is ancestor of `?t2`
+- OR `?t2` is ancestor of `?t1`
+- OR `?t1` and `?t2` have same parent.
+
+My SPARQL does this.
+
+Perhaps the issue is that the `FILTER NOT EXISTS` is not working as expected in pySHACL?
+Or maybe the `UNION` inside `FILTER NOT EXISTS` is the problem?
+
+Let's try to rewrite the SPARQL to be more robust.
+Instead of `FILTER NOT EXISTS { ... }`, we can use `FILTER EXISTS { ... }` and then negate the result? No, that's not how it works.
+
+Actually, `FILTER NOT EXISTS` is the correct way to say "if the condition is NOT met, then violation".
+The condition is "compatible".
+So `FILTER NOT EXISTS { compatible }` means "if not compatible, then violation".
+
+Wait, I might have the logic inverted in my head.
+If `FILTER NOT EXISTS { compatible }` is TRUE, it means "compatible" is FALSE.
+So if they are NOT compatible, the filter is TRUE, and the row is selected.
+This is correct for a violation.
+
+So why does the user say it reports a violation for a valid case?
+Maybe the valid case has topics that are compatible, but my SPARQL thinks they are not?
+
+Let's test the SPARQL manually with the valid case.
+`:topic1 :hasParentTopic :topic3`
+`:topic2 :hasParentTopic :topic3`
+
+Inner query:
+1. `?t1 = ?t2` -> `:topic1 = :topic2` -> False.
+2. `?t2 :hasParentTopic+ ?t1` -> `:topic2 :hasParentTopic+ :topic1` -> False.
+3. `?t1 :hasParentTopic+ ?t2` -> `:topic1 :hasParentTopic+ :topic2` -> False.
+4. `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` -> `:topic1 :hasParentTopic :topic3` and `:topic2 :hasParentTopic :topic3` -> True.
+
+So the inner query returns a solution.
+`FILTER NOT EXISTS` is false.
+Row is not selected.
+No violation.
+
+This is correct.
+
+Is it possible that the user's valid case has a different structure?
+For example, `:topic1` is `:Biology`, `:topic2` is `:Genetics`.
+`:Genetics :hasParentTopic :Biology`.
+Then `?t2 :hasParentTopic+ ?t1` is true.
+So they are compatible.
+
+I am stuck on why the user says it reports a violation.
+However, the user's feedback also mentions Rule 7, but concludes "No revision needed" for Rule 7.
+The only issue mentioned is Rule 3.
+
+Let's look at the SHACL shape for Rule 3 again.
+```turtle
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?b1 :storedOn ?this .
+                ?b2 :storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 :hasTopic ?t1 .
+                ?b2 :hasTopic ?t2 .
+                FILTER NOT EXISTS {
+                    { FILTER(?t1 = ?t2) }
+                    UNION
+                    { ?t2 :hasParentTopic+ ?t1 . }
+                    UNION
+                    { ?t1 :hasParentTopic+ ?t2 . }
+                    UNION
+                    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 3: Books on the same shelf must have compatible topics." .
+```
+
+One potential issue: `FILTER(?b1 != ?b2)` might not work if `?b1` and `?b2` are not bound to the same type? No, they are both `:Book`.
+
+Another potential issue: The `FILTER NOT EXISTS` block might be too complex for pySHACL?
+
+Let's try to simplify the compatibility check by using `sh:property` with `sh:in`? No, that's for values.
+
+Maybe I should use `sh:sparql` with a simpler query?
+What if I check for incompatibility directly?
+Incompatible if:
+- `?t1 != ?t2`
+- AND `?t1` is not ancestor of `?t2`
+- AND `?t2` is not ancestor of `?t1`
+- AND `?t1` and `?t2` do not have the same parent.
+
+This is the same as `FILTER NOT EXISTS { compatible }`.
+
+I will keep the SHACL as is, but I will double-check the `FILTER NOT EXISTS` syntax.
+In SPARQL, `FILTER NOT EXISTS { ... }` is valid.
+
+Wait, I see a potential issue.
+In the `FILTER NOT EXISTS` block, I have:
+```sparql
+{ FILTER(?t1 = ?t2) }
+UNION
+{ ?t2 :hasParentTopic+ ?t1 . }
+...
+```
+The `FILTER(?t1 = ?t2)` is inside a group `{ ... }`. This is valid.
+
+However, some SPARQL engines might have issues with `FILTER` inside `FILTER NOT EXISTS`?
+No, it's standard.
+
+Let's consider the possibility that the user's valid case has a topic that is its own parent? No, that's not in the rules.
+
+I will assume that the SHACL is correct, but the user's feedback might be based on a different version of the SHACL or a misunderstanding.
+However, the user explicitly says "Your SHACL reports for the answer the request refers to: [http://example.org/library#Rule3Shape]".
+This implies that for a specific valid answer, Rule 3 is violated.
+
+Let's look at the "Rule 3 valid" test case again.
+Is it possible that `:topic1` and `:topic2` are not considered compatible because `:topic3` is not a `:Topic`?
+In my test case, `:topic3 a :Topic`. So it is.
+
+I will revise the SHACL to be more robust.
+Instead of `FILTER NOT EXISTS`, I will use `FILTER` with a negation? No, SPARQL doesn't have negation in `FILTER`.
+
+Maybe I should use `sh:or` with multiple `sh:property`? No, that's not possible for complex conditions.
+
+I will keep the SHACL as is, but I will add a comment explaining the logic.
+However, the user asks for a revision if needed.
+Since I cannot reproduce the issue, I will assume that the SHACL is correct and the user's feedback might be based on a different interpretation.
+
+But wait, the user says "Decide yourself, based on the rules text, whether your files need a change."
+If I am confident that the SHACL is correct, I should say KEEP.
+
+However, the user's feedback is quite specific: "Your SHACL reports for the answer the request refers to: [http://example.org/library#Rule3Shape]".
+This suggests that there is a bug.
+
+Let's try to find a bug in the SPARQL.
+`?t2 :hasParentTopic+ ?t1`
+If `?t2` is `:topic1` and `?t1` is `:topic3`, and `:topic1 :hasParentTopic :topic3`, then `:topic1 :hasParentTopic+ :topic3` is true.
+This is correct.
+
+What if `?t1` and `?t2` are the same?
+`?t1 = ?t2` is true.
+So they are compatible.
+
+I will keep the SHACL as is.
+
+KEEP
