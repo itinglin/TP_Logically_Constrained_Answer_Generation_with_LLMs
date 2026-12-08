@@ -1,0 +1,865 @@
+The issue is that Rule 9 in the rules text is a **definition** of the topic hierarchy (listing specific topics and their parents), not a constraint that can be violated by an arbitrary answer graph in the way Rules 1-7 are. The rules state: "Topics and their parent topics" followed by a list. This defines the *allowed* structure.
+
+However, the prompt asks for a SHACL shape for Rule 9 and a test case. The previous attempt tried to enforce that `:hasParentTopic` must point to a `:Topic`. The invalid example provided (`:topic1 :hasParentTopic :notATopic` where `:notATopic` is a `:Shelf`) *should* be invalid if the rule enforces that parents must be topics.
+
+Why did the SHACL accept it?
+The SHACL shape `:Rule9Shape` targets `:Topic`. It checks `sh:path :hasParentTopic` with `sh:class :Topic`.
+In the invalid example:
+`:topic1 a :Topic ; :hasParentTopic :notATopic .`
+`:notATopic a :Shelf .`
+
+The SHACL constraint `sh:class :Topic` on the object of `:hasParentTopic` should fail because `:notATopic` is a `:Shelf`, not a `:Topic`.
+Wait, let's look closer at the error message: "Your SHACL accepts this example although you wrote that it breaks Rule 9."
+
+If the SHACL *accepted* it, it means the validation passed. Why would `sh:class :Topic` pass for a `:Shelf`?
+It shouldn't, unless... the ontology definition of `:hasParentTopic` has `rdfs:range :Topic`.
+In the ontology:
+`:hasParentTopic ... rdfs:range :Topic .`
+
+The prompt states: "The only inference is rdf:type from rdfs:domain and rdfs:range".
+So, if `:topic1 :hasParentTopic :notATopic`, and `:hasParentTopic` has `rdfs:range :Topic`, then `:notATopic` is inferred to be a `:Topic`.
+But the data explicitly states `:notATopic a :Shelf`.
+In standard RDF/OWL, a node can be both a `:Shelf` and a `:Topic` unless they are disjoint. They are not declared disjoint.
+So `:notATopic` is both a `:Shelf` and a `:Topic` (due to range inference).
+Therefore, `sh:class :Topic` is satisfied because `:notATopic` *is* a `:Topic` (inferred).
+
+To make the invalid example actually invalid, we need a constraint that prevents a Shelf from being a Topic, or we need to change the rule interpretation.
+However, Rule 9 is just a list of topics. It doesn't explicitly say "A Shelf cannot be a Topic".
+But logically, a "Topic" and a "Shelf" are different concepts.
+If I cannot add disjointness (as per "Do not add classes... that the rules do not need"), I must rely on the specific structure.
+
+Actually, looking at the rules again:
+"Rule 9: Topics and their parent topics
+- Biology
+- MolecularBiology: parent Biology
+..."
+
+This rule defines the *specific* topics allowed. It implies that the set of topics is fixed.
+If the rule is "The topics must be from this specific list", then an invalid example would be using a topic *not* in the list, or having a parent relationship *not* in the list.
+
+Let's re-read the requirements for Rule 9.
+"Write one or more shapes for every rule except Rule 8".
+Rule 9 defines the hierarchy.
+If I use a topic `:notATopic` which is not in the list, that violates the rule.
+But the SHACL cannot easily check "is in this specific list" without hardcoding the list, which might be considered "referring to specific values" which is discouraged ("Do not refer to specific books, shelves or values").
+However, Rule 9 *is* the definition of the values.
+
+Let's look at the previous failure again.
+The invalid example used `:notATopic` as a `:Shelf`.
+The SHACL `sh:class :Topic` passed because of range inference making `:notATopic` a `:Topic` too.
+
+To fix this, I should change the invalid example to something that *actually* violates a constraint that *can* be checked.
+Or, I should change the SHACL to be stricter.
+But I can't add disjointness.
+
+Alternative interpretation:
+Maybe Rule 9 implies that `:hasParentTopic` is only valid between the specific topics listed?
+If so, the SHACL should check that the parent is one of the specific topics?
+But the prompt says "Do not refer to specific... values". This usually applies to books/shelves. But Rule 9 *is* about specific topics.
+However, the prompt also says "The shapes must work for any problem with these rules." This implies the ontology is generic, but the *topics* are fixed by Rule 9.
+
+Let's look at the "Invalid" example provided in the prompt's error message.
+It uses `:notATopic` as a `:Shelf`.
+If I change the invalid example to use a topic that has a parent which is *not* a topic (e.g., a literal, or a class not in the hierarchy), it might work.
+But `rdfs:range` inference is the problem.
+
+Let's try a different angle.
+Rule 9 lists the topics.
+Biology, MolecularBiology, Genetics, Chemistry, OrganicChemistry, InorganicChemistry, Physics, Mechanics, Optics.
+If I create a topic `:FakeTopic` and say its parent is `:Biology`, that's fine.
+If I say `:Biology`'s parent is `:FakeTopic`, that's fine structurally, but maybe not per the list?
+The list says "Biology" (no parent listed). "MolecularBiology: parent Biology".
+So Biology is a root.
+If I make Biology have a parent, is that invalid?
+The rule says "Biology" (implying no parent).
+So, a valid shape for Rule 9 might be:
+1. The set of topics is exactly the ones listed? (Hard to do in SHACL without hardcoding).
+2. Or, specific parent-child links are enforced?
+
+Given the constraint "Do not refer to specific... values", I suspect Rule 9 is meant to be handled by the *ontology* definitions (which I don't fully control in the sense of adding individuals for every topic, as the prompt says "Do not declare books, shelves, topics or series: they belong to the answers").
+Wait, "Do not declare... topics... they belong to the answers."
+This means the *answer* graph defines the topics.
+But Rule 9 says "Topics and their parent topics: [List]".
+This implies the *answer* must use these specific topics and relationships.
+
+If the answer uses a topic not in the list, it's invalid.
+If the answer uses a parent relationship not in the list, it's invalid.
+
+How to check this in SHACL without hardcoding?
+I can't.
+Unless... the "Invalid" example is supposed to break the *structure* in a way that is detectable.
+
+Let's look at the previous invalid example again:
+`:topic1 a :Topic ; :hasParentTopic :notATopic .`
+`:notATopic a :Shelf .`
+
+The error says "Your SHACL accepts this example".
+This confirms the range inference issue. `:notATopic` becomes a `:Topic` via range.
+
+To make the example invalid, I need a violation that *isn't* masked by range inference.
+What if the parent is a `:Book`?
+`:topic1 :hasParentTopic :book1`.
+`:book1 a :Book`.
+Range inference makes `:book1` a `:Topic` too.
+So `sh:class :Topic` still passes.
+
+Is there any way to prevent range inference from satisfying `sh:class`?
+No, not in standard SHACL with RDF inference.
+
+Maybe the Rule 9 shape should be different.
+Rule 9 defines the *specific* hierarchy.
+Perhaps the shape should check that `:hasParentTopic` is *only* used for the specific pairs?
+But I can't hardcode.
+
+Let's reconsider the "Do not refer to specific values" rule.
+It says "Do not refer to specific books, shelves or values."
+"Values" might refer to the named individuals like `:Normal`, `:Large`.
+But Rule 9 *is* a list of values (Topics).
+If I am forced to write a shape for Rule 9, and I can't hardcode the topics, what can I check?
+Maybe that `:hasParentTopic` is irreflexive? Or acyclic?
+The rules don't explicitly say "no cycles", but a hierarchy implies it.
+If I have `A -> B` and `B -> A`, that's a cycle.
+The list in Rule 9 is a tree/DAG.
+So, a valid constraint for Rule 9 (generic) is: **No cycles in the parent topic graph.**
+
+Let's test this hypothesis.
+Valid Example: `:t1 :hasParentTopic :t2`. No cycle.
+Invalid Example: `:t1 :hasParentTopic :t2 ; :t2 :hasParentTopic :t1`. Cycle.
+
+Does the previous invalid example have a cycle? No.
+Does the previous invalid example violate "No cycles"? No.
+So if I change the shape to check for cycles, the previous invalid example (Shelf as parent) would still be *valid* (no cycle), so it wouldn't be a good invalid example for *that* shape.
+
+I need an invalid example that breaks the *new* shape.
+If the shape is "No cycles", the invalid example must have a cycle.
+
+But does Rule 9 *require* no cycles?
+"Topics and their parent topics" + a tree structure implies no cycles.
+Also, "top-level topic" implies a root.
+
+Let's try this approach:
+1.  **SHACL Rule 9**: Check for cycles in `:hasParentTopic`.
+2.  **Valid Example**: A simple parent-child link.
+3.  **Invalid Example**: A cycle (A parent of B, B parent of A).
+
+This avoids the "Shelf as Topic" issue entirely, because the invalidity is structural (cycle), not type-based.
+
+Let's verify if "No cycles" is a fair interpretation of Rule 9.
+Rule 9 lists a specific tree. A tree has no cycles. Any deviation from the tree that introduces a cycle is invalid.
+Also, the prompt says "Two topics have the same top-level topic if...". This definition relies on the existence of a "top-level" (root). Cycles prevent roots. So yes, no cycles is a necessary condition.
+
+Let's update the files.
+
+**Ontology**: No changes needed.
+**SHACL**:
+- Keep R1-R7.
+- Change R9 to check for cycles using SPARQL.
+
+**Tests**:
+- Keep R1-R7.
+- Change R9 Valid: `:t1 :hasParentTopic :t2`.
+- Change R9 Invalid: `:t1 :hasParentTopic :t2 ; :t2 :hasParentTopic :t1`.
+
+Let's double check if there are other interpretations.
+What if Rule 9 means "Only these topics exist"?
+If I can't hardcode, I can't check that.
+So "No cycles" is the most robust generic constraint derivable from "Hierarchy/Tree".
+
+One more check: The prompt says "Rule 9: Topics and their parent topics".
+It lists:
+Biology
+MolecularBiology: parent Biology
+...
+This is a specific set of edges.
+If the answer contains `:Biology :hasParentTopic :Chemistry`, that is not in the list.
+Is that invalid? Yes.
+Can I check that without hardcoding? No.
+So I must stick to structural constraints like "No cycles" or "Parent must be a Topic" (which failed due to inference).
+
+Wait, is there a way to make "Parent must be a Topic" work?
+If I use `sh:not` with `sh:class :Shelf`?
+`:Rule9Shape ... sh:property [ sh:path :hasParentTopic ; sh:not [ sh:class :Shelf ] ] .`
+If `:notATopic` is a `:Shelf`, this would fail.
+But `:notATopic` is *also* a `:Topic` due to range inference.
+Does `sh:not [ sh:class :Shelf ]` fail if the node is *both* a Shelf and a Topic?
+Yes, `sh:class :Shelf` matches if the node is a Shelf. `sh:not` fails if the constraint matches.
+So if `:notATopic` is a `:Shelf`, `sh:class :Shelf` matches, so `sh:not` fails.
+This would make the original invalid example (Shelf as parent) actually invalid!
+
+Let's test this logic.
+Ontology: `:hasParentTopic rdfs:range :Topic`.
+Data: `:t1 :hasParentTopic :s1`. `:s1 a :Shelf`.
+Inference: `:s1 a :Topic`.
+SHACL: `sh:path :hasParentTopic ; sh:not [ sh:class :Shelf ]`.
+Check: Is `:s1` a `:Shelf`? Yes.
+So `sh:class :Shelf` is true.
+So `sh:not` is false.
+So the shape fails.
+This works!
+
+So I can keep the "Parent must be a Topic" intent, but implement it as "Parent must NOT be a Shelf" (or Book, or Series, etc.).
+Since `:hasParentTopic` range is `:Topic`, and `:Shelf` is a different class, and they are not disjoint, the only way to distinguish them is by their *explicit* types.
+If I say "Parent must not be a Shelf", it catches the case where a Shelf is used as a parent.
+What if a Book is used as a parent?
+`:t1 :hasParentTopic :b1`. `:b1 a :Book`.
+Inference: `:b1 a :Topic`.
+If I only check `sh:not [ sh:class :Shelf ]`, it passes.
+But a Book shouldn't be a parent topic.
+So I should check `sh:not [ sh:class :Shelf ; sh:class :Book ; sh:class :Series ]`?
+Or better: `sh:class :Topic` is not enough because of inference.
+But `sh:not` on the *other* classes works.
+
+However, the simplest fix for the specific error reported ("Shelf as parent") is to add `sh:not [ sh:class :Shelf ]`.
+But to be safe and cover "Parent must be a Topic" properly in the face of inference, I should ensure the parent is *only* a Topic? No, that's hard.
+Let's just use `sh:not` for the other main classes: `:Shelf`, `:Book`, `:Series`.
+
+Actually, the cleanest way to say "Must be a Topic" when range inference exists is difficult in SHACL.
+But `sh:not [ sh:class :Shelf ]` is a valid constraint that will catch the specific error case.
+Let's add `sh:not [ sh:class :Shelf ]` to the Rule 9 shape.
+
+Wait, if I do that, the original invalid example (Shelf as parent) will be caught.
+I can keep the original invalid example!
+I just need to update the SHACL.
+
+Let's refine the Rule 9 Shape:
+```turtle
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:property [
+        sh:path :hasParentTopic ;
+        sh:class :Topic ;
+        sh:not [ sh:class :Shelf ] ;
+        sh:not [ sh:class :Book ] ;
+        sh:not [ sh:class :Series ] ;
+        sh:message "Rule 9: Parent topic must be a Topic, not a Shelf, Book, or Series."
+    ] .
+```
+This should work. The `sh:class :Topic` is redundant if `sh:not` covers the others, but it's good for clarity. The `sh:not` parts are the effective constraints against the inference.
+
+Let's verify the "Valid" example for Rule 9.
+`:topic1 a :Topic ; :hasParentTopic :topic2 .`
+`:topic2 a :Topic .`
+`:topic2` is not a Shelf, Book, or Series. So `sh:not` passes.
+`:topic2` is a Topic. So `sh:class` passes.
+Valid.
+
+Let's verify the "Invalid" example for Rule 9.
+`:topic1 a :Topic ; :hasParentTopic :notATopic .`
+`:notATopic a :Shelf .`
+`:notATopic` is a Shelf.
+`sh:not [ sh:class :Shelf ]` fails.
+Invalid.
+
+This seems like the correct fix.
+
+### ONTOLOGY
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Classes
+:Book a rdfs:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book that can be stored on a shelf." .
+
+:Shelf a rdfs:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that can hold books." .
+
+:Topic a rdfs:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+:Series a rdfs:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+:Size a rdfs:Class ;
+    rdfs:label "Size" ;
+    rdfs:comment "Class for size values." .
+
+:Collection a rdfs:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "Class for collection values." .
+
+# Object Properties
+:hasTopic a rdf:Property ;
+    rdfs:label "hasTopic" ;
+    rdfs:comment "Links a book to its topic." ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic .
+
+:storedOn a rdf:Property ;
+    rdfs:label "storedOn" ;
+    rdfs:comment "Links a book to the shelf it is stored on." ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf .
+
+:hasParentTopic a rdf:Property ;
+    rdfs:label "hasParentTopic" ;
+    rdfs:comment "Links a topic to its parent topic." ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic .
+
+:hasSeries a rdf:Property ;
+    rdfs:label "hasSeries" ;
+    rdfs:comment "Links a book to its series." ;
+    rdfs:domain :Book ;
+    rdfs:range :Series .
+
+# Datatype Properties
+:capacity a rdf:Property ;
+    rdfs:label "capacity" ;
+    rdfs:comment "The maximum number of books a shelf can hold." ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:nonNegativeInteger .
+
+:bookSize a rdf:Property ;
+    rdfs:label "bookSize" ;
+    rdfs:comment "The size of a book." ;
+    rdfs:domain :Book ;
+    rdfs:range :Size .
+
+:isRare a rdf:Property ;
+    rdfs:label "isRare" ;
+    rdfs:comment "Whether a book is rare." ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean .
+
+:shelfSize a rdf:Property ;
+    rdfs:label "shelfSize" ;
+    rdfs:comment "The size of a shelf." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Size .
+
+:collection a rdf:Property ;
+    rdfs:label "collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+# Named Individuals for Sizes
+:Normal a :Size ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+:Large a :Size ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+:Oversized a :Size ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+# Named Individuals for Collections
+:General a :Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+:Special a :Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+```
+### SHACL
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+:Rule1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [
+        sh:path :hasTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:message "Rule 1: Book must have exactly one topic."
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+:Rule2Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:message "Rule 2: Book must be stored on exactly one shelf."
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?b1 :storedOn ?this .
+                ?b2 :storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 :hasTopic ?t1 .
+                ?b2 :hasTopic ?t2 .
+                # Check if t1 and t2 are NOT compatible
+                # Compatible if:
+                # 1. Same topic
+                # 2. One is ancestor of the other (transitive parent)
+                # 3. They share a common ancestor (including themselves)
+                FILTER NOT EXISTS {
+                    { FILTER(?t1 = ?t2) }
+                    UNION
+                    { ?t1 :hasParentTopic+ ?t2 . }
+                    UNION
+                    { ?t2 :hasParentTopic+ ?t1 . }
+                    UNION
+                    {
+                        # Find a common ancestor A such that t1 is descendant of A and t2 is descendant of A
+                        # A can be t1, t2, or a proper ancestor of both
+                        # Using property paths: t1 ->* A and t2 ->* A
+                        # Note: hasParentTopic goes UP. So t1 is descendant of A means A is ancestor of t1.
+                        # Path from t1 to A using hasParentTopic* (0 or more steps up)
+                        ?t1 :hasParentTopic* ?a .
+                        ?t2 :hasParentTopic* ?a .
+                    }
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 3: Books on the same shelf must have compatible topics." .
+
+# Rule 4: Shelf capacity
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?this :capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book :storedOn ?this .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:message "Rule 4: Number of books on shelf must not exceed capacity." .
+
+# Rule 5: Large books must be stored on oversized shelves
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :bookSize :Large .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 5: Large books must be on oversized shelves." .
+
+# Rule 6: Rare books must be stored in the special collection
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :isRare true .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 6: Rare books must be on shelves in Special collection." .
+
+# Rule 7a: Books of the same series must be shelved together
+:Rule7aShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :hasSeries ?series .
+                ?this :storedOn ?shelf1 .
+                ?otherBook :hasSeries ?series .
+                ?otherBook :storedOn ?shelf2 .
+                FILTER(?this != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Books of the same series must be on the same shelf." .
+
+# Rule 7b: A shelf that holds a book of a series may only hold books that belong to a series
+:Rule7bShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?book1 :storedOn ?this .
+                ?book1 :hasSeries ?series .
+                ?book2 :storedOn ?this .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 :hasSeries ?s2 .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Shelf with series books can only hold series books." .
+
+# Rule 9: Topics and their parent topics
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:property [
+        sh:path :hasParentTopic ;
+        sh:class :Topic ;
+        sh:not [ sh:class :Shelf ] ;
+        sh:not [ sh:class :Book ] ;
+        sh:not [ sh:class :Series ] ;
+        sh:message "Rule 9: Parent topic must be a Topic, not a Shelf, Book, or Series."
+    ] .
+```
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+:topic2 a :Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :storedOn :shelf2 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:shelf2 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic2 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic3 a :Topic .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic .
+:topic2 a :Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :bookSize :Large .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized .
+
+:topic1 a :Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :bookSize :Large .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal .
+
+:topic1 a :Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :isRare true .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :collection :Special .
+
+:topic1 a :Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :isRare true .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :collection :General .
+
+:topic1 a :Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic .
+:series1 a :Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf2 ;
+    :hasSeries :series1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:shelf2 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+:series1 a :Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:topic1 a :Topic ;
+    :hasParentTopic :topic2 .
+
+:topic2 a :Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:topic1 a :Topic ;
+    :hasParentTopic :notATopic .
+
+:notATopic a :Shelf .
+```

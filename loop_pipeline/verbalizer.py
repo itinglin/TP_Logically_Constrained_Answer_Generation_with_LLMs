@@ -13,6 +13,9 @@ Modes (the variable we compare in the evaluation), from least to most informativ
 
 External-feedback modes use the same header and footer. Self-review uses neither.
 
+A check result may carry "feedback_note" (variant C+R, answer_loop/revision.py): text put above the
+feedback in the external-feedback modes, e.g. what happened to a SHACL revision request.
+
 Two texts do not depend on the mode:
     CONFIRMATION  sent instead of the feedback after an unconfirmed UNSOLVABLE answer (all modes,
                   including self/blind: it is neutral and contains no check result)
@@ -59,6 +62,8 @@ def verbalize(result, mode="detailed", max_items=20):
     if result["conforms"]:
         return "Your solution satisfies all rules."
     hint = f"{FORMAT_HINT}\n" if result.get("format_followed") is False else ""
+    if result.get("feedback_note"):
+        hint += f"{result['feedback_note']}\n"
 
     if mode == "minimal":
         return f"{hint}{HEADER}\n{FOOTER}"

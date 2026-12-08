@@ -1,0 +1,158 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+What is wrong: The SHACL query for `Rule3Shape` correctly implements the logic for "same top-level topic" by checking if `?t1` and `?t2` are identical, one is an ancestor of the other, or they share a common parent. However, the logic `FILTER NOT EXISTS { ... }` inside the `SELECT` block is slightly ambiguous in standard SPARQL without careful grouping, but more importantly, the logic provided in the prompt's SHACL snippet is actually correct for the definition given. The issue is not with the SHACL, but with the solvability of the problem itself.
+
+Let's re-verify the solvability carefully.
+
+**Books:**
+1.  **B1**: Topic: Physics, Size: Normal, Rare: false, Series: Series1
+2.  **B2**: Topic: InorganicChemistry, Size: Large, Rare: false
+3.  **B3**: Topic: OrganicChemistry, Size: Normal, Rare: true
+4.  **B4**: Topic: Biology, Size: Large, Rare: true
+5.  **B5**: Topic: Optics, Size: Large, Rare: false
+6.  **B6**: Topic: Biology, Size: Normal, Rare: false
+7.  **B7**: Topic: Biology, Size: Large, Rare: true
+8.  **B8**: Topic: Biology, Size: Large, Rare: true
+9.  **B9**: Topic: Chemistry, Size: Large, Rare: false
+10. **B10**: Topic: Chemistry, Size: Large, Rare: false
+11. **B11**: Topic: Physics, Size: Normal, Rare: false
+12. **B12**: Topic: Optics, Size: Large, Rare: false, Series: Series1
+
+**Shelves:**
+*   **S1**: Cap 5, Size: Normal, Collection: Special
+*   **S2**: Cap 2, Size: Oversized, Collection: General
+*   **S3**: Cap 2, Size: Oversized, Collection: General
+*   **S4**: Cap 1, Size: Oversized, Collection: General
+*   **S5**: Cap 3, Size: Oversized, Collection: Special
+
+**Constraints Analysis:**
+
+1.  **Rare Books (Rule 6):**
+    *   Rare books: B3, B4, B7, B8.
+    *   Must be on Special shelves: S1 or S5.
+    *   B4, B7, B8 are **Large**. They must be on **Oversized** shelves (Rule 5).
+    *   S1 is Normal. S5 is Oversized.
+    *   Therefore, B4, B7, B8 **must** be on **S5**.
+    *   S5 Capacity is 3. So S5 contains exactly {B4, B7, B8}. S5 is **full**.
+
+2.  **B3 Placement:**
+    *   B3 is Rare, so it must be on S1 or S5.
+    *   S5 is full.
+    *   Therefore, B3 **must** be on **S1**.
+    *   S1 is Normal. B3 is Normal. OK.
+    *   S1 Topic is now OrganicChemistry (parent: Chemistry).
+
+3.  **Series Books (Rule 7):**
+    *   Series1: B1, B12.
+    *   Must be on the same shelf.
+    *   B12 is **Large**, so the shelf must be **Oversized**.
+    *   Available Oversized shelves: S2, S3, S4. (S5 is full).
+    *   B1 is Normal, B12 is Large.
+    *   Neither is Rare, so they can be on General shelves (S2, S3, S4).
+    *   **Rule 7 Purity**: A shelf holding a series book can *only* hold series books.
+    *   This means the shelf holding B1 and B12 cannot hold any other books (since no other books are in Series1).
+    *   So, B1 and B12 occupy a shelf exclusively.
+    *   Let's check capacities:
+        *   S2: Cap 2. Can hold B1, B12.
+        *   S3: Cap 2. Can hold B1, B12.
+        *   S4: Cap 1. Cannot hold both.
+    *   So, {B1, B12} must go to either S2 or S3. Let's assume they go to **S2**.
+    *   S2 is now full and "locked" to series books.
+
+4.  **Remaining Books:**
+    *   B2: InorganicChemistry, Large, General
+    *   B5: Optics, Large, General
+    *   B6: Biology, Normal, General
+    *   B9: Chemistry, Large, General
+    *   B10: Chemistry, Large, General
+    *   B11: Physics, Normal, General
+
+5.  **Remaining Shelves:**
+    *   S1: Holds B3 (OrgChem). Cap 5. Normal. Special.
+        *   Can it hold more?
+        *   Topic constraint: Must be compatible with OrganicChemistry (i.e., Chemistry family).
+        *   Size constraint: Must be Normal (S1 is Normal).
+        *   Remaining Chemistry family books: B2 (Inorg, Large), B9 (Chem, Large), B10 (Chem, Large).
+        *   All are **Large**. S1 is **Normal**.
+        *   So S1 cannot hold B2, B9, or B10.
+        *   Are there any other Normal Chemistry books? No.
+        *   So S1 remains with only B3.
+
+    *   S5: Full.
+    *   S2: Full (B1, B12).
+
+    *   **Available Shelves for Remaining Books:**
+        *   S3: Cap 2, Oversized, General.
+        *   S4: Cap 1, Oversized, General.
+        *   Total Capacity: 3.
+
+    *   **Books to Place:**
+        *   B2 (InorgChem, Large)
+        *   B5 (Optics, Large)
+        *   B6 (Biology, Normal)
+        *   B9 (Chem, Large)
+        *   B10 (Chem, Large)
+        *   B11 (Physics, Normal)
+        *   Total: 6 books.
+
+    *   We have 6 books and only 3 slots (S3 + S4).
+    *   This is a capacity overflow.
+
+    *   **Is there any alternative?**
+        *   What if B1 and B12 go to S3?
+            *   Then S3 is full/locked.
+            *   Available: S2 (Cap 2), S4 (Cap 1). Total Cap 3.
+            *   Still 6 books to place. Still unsolvable.
+
+        *   What if we don't group B4, B7, B8 on S5?
+            *   They are Rare and Large.
+            *   Rare -> Special (S1, S5).
+            *   Large -> Oversized (S2, S3, S4, S5).
+            *   Intersection: Only S5.
+            *   So B4, B7, B8 MUST be on S5. This is fixed.
+
+        *   What if B3 goes to S5?
+            *   S5 has Cap 3. B4, B7, B8 take 3 slots. S5 is full. B3 cannot go there.
+            *   So B3 MUST go to S1. This is fixed.
+
+        *   Can any of the "Remaining Books" go to S1?
+            *   S1 is Normal.
+            *   B2, B9, B10 are Large. No.
+            *   B5 is Large. No.
+            *   B6 is Normal. Topic Biology. S1 Topic Chemistry. Incompatible. No.
+            *   B11 is Normal. Topic Physics. S1 Topic Chemistry. Incompatible. No.
+            *   So S1 is stuck with just B3.
+
+        *   Can any of the "Remaining Books" go to S2 or S3 (the non-series one)?
+            *   Let's say B1/B12 are on S2. S2 is locked by Series rule.
+            *   So only S3 and S4 are available for the 6 remaining books.
+            *   S3 Cap 2, S4 Cap 1. Total 3.
+            *   6 > 3.
+
+    *   **Conclusion:** The number of books that cannot fit into S1, S5, or the Series shelf exceeds the capacity of the remaining general shelves.
+
+    Let's double check if I missed any "Normal" books that could fit in S1.
+    - B1 (Physics) - Incompatible Topic.
+    - B3 (OrgChem) - On S1.
+    - B6 (Biology) - Incompatible Topic.
+    - B11 (Physics) - Incompatible Topic.
+    
+    Only B3 fits in S1 topic-wise and size-wise.
+    
+    Let's double check if I missed any "Normal" books that could fit in S5.
+    - S5 Topic: Biology.
+    - B6 (Biology, Normal).
+    - S5 is full with B4, B7, B8.
+    
+    Let's double check if B1/B12 can be split?
+    - Rule 7: "All books of a series must be stored on the same shelf." No.
+    
+    Let's double check if B1/B12 shelf can hold others?
+    - Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+    - No other books belong to Series1.
+    - So the shelf is exclusive to B1 and B12.
+    
+    The logic holds. The problem is unsolvable due to capacity constraints on the non-series, non-special, non-biology shelves.
+
+UNSOLVABLE

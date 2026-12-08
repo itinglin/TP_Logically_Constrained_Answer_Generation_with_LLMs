@@ -1,0 +1,107 @@
+To solve this problem, we must assign each book (B1-B13) to exactly one shelf (S1-S5) while satisfying all constraints.
+
+**Step 1: Analyze Books and Constraints**
+
+*   **Books:**
+    *   **B1**: Biology, Normal, Rare=false
+    *   **B2**: Genetics, Large, Rare=true
+    *   **B3**: Chemistry, Normal (implied), Rare=false, Series1
+    *   **B4**: Chemistry, Large, Rare=false
+    *   **B5**: Chemistry, Normal, Rare=false, Series1
+    *   **B6**: Chemistry, Normal, Rare=true
+    *   **B7**: Physics, Normal, Rare=true, Series2
+    *   **B8**: Optics, Normal, Rare=true
+    *   **B9**: Physics, Large, Rare=false (implied), Series2
+    *   **B10**: Chemistry, Normal, Rare=false, Series1
+    *   **B11**: Chemistry, Normal, Rare=false (implied)
+    *   **B12**: Physics, Normal, Rare=false, Series2
+    *   **B13**: Genetics, Normal, Rare=false
+
+*   **Shelves:**
+    *   **S1**: Cap 4, Oversized, Collection=General (implied)
+    *   **S2**: Cap 3, Normal (implied), Collection=General (implied)
+    *   **S3**: Cap 4, Oversized, Collection=Special
+    *   **S4**: Cap 2, Normal, Collection=General
+    *   **S5**: Cap 1, Normal, Collection=General
+
+*   **Key Rules:**
+    *   **Rule 3 (Topics):** Books on the same shelf must have compatible topics (same top-level parent).
+        *   Biology group: Biology, Genetics.
+        *   Chemistry group: Chemistry, OrganicChemistry, InorganicChemistry.
+        *   Physics group: Physics, Mechanics, Optics.
+    *   **Rule 5 (Size):** Large books (B2, B4, B9) must be on Oversized shelves (S1, S3).
+    *   **Rule 6 (Rare):** Rare books (B2, B6, B7, B8) must be on Special collection shelves (S3).
+    *   **Rule 7 (Series):**
+        *   Series1 (B3, B5, B10) must be on the same shelf.
+        *   Series2 (B7, B9, B12) must be on the same shelf.
+        *   A shelf holding a series book can *only* hold series books.
+
+**Step 2: Determine Shelf Assignments**
+
+1.  **Analyze Rare Books (Rule 6):**
+    *   Rare books: B2, B6, B7, B8.
+    *   Only **S3** is a Special collection shelf.
+    *   Therefore, **B2, B6, B7, B8** must all be on **S3**.
+
+2.  **Check S3 Capacity and Constraints:**
+    *   Books on S3 so far: B2, B6, B7, B8.
+    *   Count: 4 books.
+    *   S3 Capacity: 4.
+    *   S3 is full.
+    *   **Topic Check for S3:**
+        *   B2: Genetics (Parent: Biology)
+        *   B6: Chemistry (Parent: Chemistry)
+        *   B7: Physics (Parent: Physics)
+        *   B8: Optics (Parent: Physics)
+        *   Rule 3 requires all books on a shelf to have the same top-level topic.
+        *   B2 is Biology. B6 is Chemistry. B7 is Physics.
+        *   These are **not** compatible.
+        *   Therefore, it is **impossible** to store B2, B6, and B7 on the same shelf S3.
+
+Let's double-check if there are other Special shelves.
+*   S1: No collection specified -> Not Special.
+*   S2: No collection specified -> Not Special.
+*   S3: Collection Special.
+*   S4: Collection General.
+*   S5: Collection General.
+
+Only S3 is Special.
+Rule 6 states: "Every book marked `true` for `:isRare` must be stored on a shelf whose collection is `:Special`."
+So B2, B6, B7, B8 *must* go to S3.
+Rule 3 states: "All books stored on the same shelf must have the same top-level topic."
+B2 (Genetics/Biology), B6 (Chemistry), B7 (Physics) are on S3.
+Biology != Chemistry != Physics.
+This is a direct contradiction.
+
+Therefore, the problem is unsolvable.
+
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9).
+What is wrong: The SHACL `Rule3Shape` uses `FILTER NOT EXISTS { ?t1 :ParentTopic* ?anc . ?t2 :ParentTopic* ?anc . }`. This checks if two topics share a common ancestor. For distinct top-level topics like Biology and Chemistry, they do not share an ancestor, so the filter passes (meaning they are *not* compatible, which is correct for rejecting them). However, the logic in the SHACL query `SELECT ?this WHERE { ... FILTER NOT EXISTS ... }` selects shelves that *violate* the rule. If B1 (Biology) and B2 (Chemistry) are on the same shelf, `?t1` and `?t2` do not share an ancestor, so `NOT EXISTS` is true, and the shelf is selected as a violation. This seems correct. The issue is purely logical in the problem instance, not the SHACL. The SHACL correctly identifies that mixing Biology and Chemistry is a violation. Since the constraints force them to be on the same shelf, the instance is invalid. No revision needed for the SHACL itself, it correctly models the rule.
+
+Wait, let me re-read Rule 3 carefully. "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This implies a specific definition of "compatible".
+Biology and Genetics are compatible.
+Chemistry and OrganicChemistry are compatible.
+Physics and Optics are compatible.
+Biology and Chemistry are NOT compatible.
+
+The SHACL query:
+```sparql
+FILTER NOT EXISTS {
+    ?t1 :ParentTopic* ?anc .
+    ?t2 :ParentTopic* ?anc .
+}
+```
+This checks if `?t1` and `?t2` share a common ancestor.
+If they are Biology and Chemistry, they do not share a common ancestor (assuming no root topic is defined or linked). So `NOT EXISTS` is true. The shelf is flagged. This is correct behavior for a violation.
+
+The problem is that the constraints force a violation.
+
+1.  **Rare Books Constraint**: B2, B6, B7, B8 are rare. They must be on S3 (only Special shelf).
+2.  **Topic Constraint**: B2 is Genetics (Biology branch). B6 is Chemistry. B7 is Physics.
+3.  **Conflict**: S3 cannot hold books from Biology, Chemistry, and Physics simultaneously.
+
+Thus, the assignment is impossible.
+
+UNSOLVABLE

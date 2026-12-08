@@ -8,7 +8,7 @@ Loop 1 prepares two files per difficulty. The ontology defines the words an answ
 
 ## Sprint 2 experiment options
 
-Use `generated_shacl_loop` for **V1** and `gold_shacl_loop` for **V2**. Both default to Hard and accept the options below.
+Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2** and `revision_loop` for **C+R** (V1 in which the model may revise its own SHACL, see below). All default to Hard and accept the options below.
 
 | Option | What it changes | Default |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ Use `generated_shacl_loop` for **V1** and `gold_shacl_loop` for **V2**. Both def
 | `--shape-run all\|NAME` | Self gate: runs every verified Loop 1 run (one output subfolder per run) or one run folder. | `all` |
 | `--mapping FILE` | Variant (P4): a `mapping.json` from call C for one Loop 1 run. Without it, call B writes the mapping. | none |
 | `--max-rounds N` | Limits how many rounds a problem can take. | 3 |
+| `--hide-shacl` | Variant A (`generated_shacl_loop` only): the Loop 1 SHACL is left out of the prompt but still checks every answer. Without it the run is variant C. | Off |
 
 Choose either `--case` or `--all-cases` when specifying problems. Add `--help` to either entry point to see the full command reference.
 
@@ -56,6 +57,33 @@ Upper bound with the existing gold-gate shapes:
 python -m loop_pipeline.answer_loop.generated_shacl_loop --shape-gate gold --naming fixed --all-cases --variant all   # P1
 python -m loop_pipeline.answer_loop.gold_shacl_loop --shape-gate gold --naming fixed --all-cases --variant all        # P2
 ```
+
+## Variant C+R: the model decides when its SHACL should be revised
+
+`revision_loop` is variant C (Loop 1 ontology and SHACL in the prompt, Loop 1 SHACL checks every answer) plus one option and no extra call: in any reply the answering model (call B) may add a `### SHACL REVISION REQUEST` that quotes the sentence of the rules text the SHACL gets wrong and says what is wrong, together with its answer or without one. The prompt asks it to judge the SHACL before every answer, so it can flag a SHACL that is too strict or too lenient in the same reply.
+
+```bash
+NAMING=free bash run_loop2_self.sh qwen3.8-27b          # or directly:
+python -m loop_pipeline.answer_loop.revision_loop --shape-gate self --naming free --shape-model qwen3.8-27b \
+    --model qwen3.8-27b --all-cases --max-rounds 5
+```
+
+- **No extra call B.** Every call B reply is one round of `--max-rounds`, as in C. After a failed check the feedback reminds the model of the option. An answer that passes ends the run, as in C.
+- **A request re-runs Loop 1 (call A').** The Loop 1 model (the shape model of the bundle, T = 0.2) gets its Loop 1 prompt, its own ontology, SHACL and tests, the request, and what the SHACL said about the current answer. It decides itself: `KEEP` (its explanation goes back to call B), or all three sections revised.
+- **C+R v2 prompts (2026-12-08).** The author (call A') also gets the answer graph the request refers to and every violation its SHACL reports (with focus node). If the answer satisfies the quoted rule, the SHACL is too strict: the author revises it and adds the answer (or a reduced version) to `Tests.md` as a valid example, which the revised SHACL must accept. A KEEP must name the sentence of the rules text the shape checks. Call B may request a revision only for a specific answer graph (shape, violation message, triples), not because it finds no solution (then it answers UNSOLVABLE), and not again for the same rule after a KEEP. Runs before this change used the v1 prompts.
+- **Revised files pass the Loop 1 self-test gate or are rejected.** The gate runs on the new files and tests (coverage of every rule, syntax, the model's own valid and invalid examples). A failed gate is fed back to the Loop 1 model, at most 3 replies; then the revision is rejected and the files stay as they were.
+- **After the request the answer is checked again** with the current files: the new answer of the reply, or the previous one. Accepted files hold for this problem only.
+- **Loop 1 self-gate results only** (`--shape-gate self`): they have `Tests.md`. Gold-gate results do not, so the command stops with an error. Fixed and free naming both work. With free naming, use `--loop-mapping none` (what `run_loop2_self.sh` does): call B sees only its own ontology and SHACL, no standard names and no `### MAPPING` task, and the loop checks the answer graph as written. The gold score then needs a mapping.json written outside the loop: pass it with `--mapping` (used for scoring only), or score the results later with `python rescore_loop2.py --results <run folder> --mapping <mapping.json>` (`result.json`: `gold_pending`). The old default (`--loop-mapping call_b`) shows call B the standard names of the gold schema. `--defer-gold` (also set by `run_loop2_self.sh`, for both namings) computes no gold score at all while the run is going on; every gold step (call C mapping, gold score of the answers and of the C+R choices, gold evaluation of the shapes) runs after the last answer, with `rescore_loop2.py` (no `--mapping` needed for fixed naming).
+- **Right choice.** For every reply that refers to an answer graph: a request is right if the SHACL (before the revision) disagrees with gold on that answer (false alarm or false accept); no request is right if they agree. `n_missed` counts replies without a request although the SHACL was wrong.
+
+In addition to the V1 files, C+R writes:
+
+| File or field | What to look for |
+| --- | --- |
+| `revisions/rev<n>/` | The Loop 1 re-run of request n: `loop1_round<k>.txt` replies, `gate_round<k>.json`, and if files were written `Ontology.ttl`, `SHACL.ttl`, `Tests.md`, `status.json` (Loop 1 layout, so `evaluate_shapes.py` can score a revision for shape drift) |
+| `result.json` `revision` | Replies judged, requests (right / unneeded), missed, `right_choice_rate`, revisions revised / kept by the author / rejected, Loop 1 tokens and seconds, and per entry the choices and revisions (critique, quotes, decision, gate stages, `rules_dropped`, the answer's loop and gold verdict before and after) |
+| `result.json` | `loop2_variant` = `C+R`; `answer` is the last answer graph; `last_reply_was_revision` is true when the last reply had no answer |
+| `stats.jsonl` | One line per call B reply; the Loop 1 re-runs are not rounds and are logged in `revision` |
 
 ## How V1 and V2 check answers
 
@@ -146,5 +174,5 @@ Use `result.json` for the final verdict of both versions. `round_validator_resul
 ## Run the offline tests
 
 ```bash
-python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py
+python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py tests/test_revision_loop.py
 ```

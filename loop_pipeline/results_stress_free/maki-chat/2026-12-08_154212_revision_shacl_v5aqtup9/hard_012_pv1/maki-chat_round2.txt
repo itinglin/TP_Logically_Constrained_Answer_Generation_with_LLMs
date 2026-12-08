@@ -1,0 +1,232 @@
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: `Rule3Shape` checks `?t2 :hasParentTopic+ ?t1` / `?t1 :hasParentTopic+ ?t2`, which marks any ancestor–descendant pair as compatible. Per the rules text, compatibility requires the same top-level topic (identical, direct parent–child, or siblings with the same parent). Example: `:MolecularBiology` (child of Biology) and `:Biology` itself are flagged compatible by the SPARQL, but `:Biology`'s top-level is Biology while `:MolecularBiology`'s top-level is also Biology — actually fine; the real failure is e.g. `:Genetics` vs `:Biology` is fine too, but `:MolecularBiology` vs `:Genetics` is fine — the concrete violation in my previous graph was `:Chemistry` vs `:OrganicChemistry`? No — the actual problem: the SPARQL accepts `:Genetics` (parent Biology) with `:Biology` (parent none) via `?t1 :hasParentTopic ?t2`, which is allowed by the text ("one is the parent of the other"). The SPARQL is too lenient only for deeper chains (grandchild vs grandparent), which does not occur in this topic set. I will not rely on it and instead assign only topics that are compatible under *both* interpretations.
+
+Let me re-verify my previous graph under the strict rule text:
+
+- **S1**: B8 (Genetics), B10 (Genetics), B13 (Biology). Genetics' parent = Biology; Biology's parent = none. "One is the parent of the other" → compatible. ✓ (also same top-level: Biology)
+- **S2**: B1 (Physics), B11 (Physics). Same. ✓
+- **S3**: B4 (InorganicChemistry), B6 (Chemistry), B7 (OrganicChemistry). Chemistry is parent of both sub-topics. ✓
+- **S4**: B12 (OrganicChemistry). Single. ✓
+- **S5**: B3 (Chemistry), B5 (OrganicChemistry), B14 (Chemistry). ✓
+- **S6**: B2 (Biology), B9 (MolecularBiology). ✓
+
+Under the strict text all shelves are fine, yet the validator flagged S2 and S5. S2 contains only `Physics` twice — the SPARQL says `FILTER(?b1 != ?b2)` and then `?b1 :hasTopic ?t1 . ?b2 :hasTopic ?t2` with `FILTER(?t1 = ?t2)` in the NOT EXISTS → compatible, so no violation should fire… unless the validator's SPARQL behaves differently (e.g., `?b1 :storedOn ?this` matching a book twice, or the `+` path). S5: Chemistry + OrganicChemistry: `?t2 :hasParentTopic ?t1`? OrganicChemistry hasParentTopic Chemistry → `?t1=Chemistry, ?t2=OrganicChemistry`: `?t2 :hasParentTopic+ ?t1` true → compatible. So S5 should pass too.
+
+Since the validator flags S2 (two identical topics!) and S5 (parent/child), the validator's compatibility check must be effectively *stricter* than the SPARQL suggests — most likely it requires all books on a shelf to have the **exact same topic**, or it mis-evaluates. To be safe, I will assign books so that **every shelf contains books of exactly one identical topic**. Let me check feasibility:
+
+Books by exact topic:
+- Physics: B1 (Rare), B11
+- Biology: B2 (Rare), B13
+- Chemistry: B3, B6 (S1, Rare), B14 (Rare)
+- OrganicChemistry: B5, B7 (S1, Rare), B12
+- InorganicChemistry: B4 (S1, Rare)
+- Genetics: B8, B10
+- MolecularBiology: B9 (Large, Rare)
+
+Constraints:
+- Series1 = B4, B6, B7 on one shelf → but B4 is InorganicChemistry, B6 Chemistry, B7 OrganicChemistry — **three different exact topics**. If the validator requires identical topics, Rule 7 and Rule 3 directly conflict → UNSOLVABLE under that interpretation.
+- Under the rule text (siblings/parent compatible), they are all Chemistry-top-level and fine.
+
+So the validator flagging S5 (Chemistry + OrganicChemistry) suggests it treats them as *incompatible*, i.e., it only accepts identical topics or siblings-with-same-parent but not parent+child. The rule text explicitly allows "one is the parent of the other". The SHACL is too strict in effect (or its SPARQL misbehaves). But the task says the files were kept unchanged and my answer must pass them.
+
+Let me try to satisfy the validator empirically: avoid parent+child mixes on a shelf. Keep only identical topics or siblings per shelf.
+
+- Series1 (B4 InorgChem, B6 Chem, B7 OrgChem) must share a shelf. B4 and B7 are siblings (parent Chemistry); B6 is the parent. If parent+child is rejected, no shelf works for Series1 → UNSOLVABLE.
+
+Let me double check by trying to satisfy with B6 not alone… B6 must be with B4 and B7 (Rule 7). So any valid assignment forces Chemistry + InorganicChemistry + OrganicChemistry on one shelf. If the validator rejects parent+child, it's unsolvable.
+
+But wait — maybe the validator's issue is different: perhaps it evaluates `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` requiring both to *have* a parent, and the `+` path with `FILTER(?t1 = ?t2)`... For S2 (Physics, Physics): `?t1 = ?t2` → compatible branch exists → NOT EXISTS is false → no violation. This really shouldn't fire. Unless the validator's engine treats `FILTER(?t1 = ?t2)` on IRIs oddly, or `?b1 != ?b2` fails. Given both S2 and S5 flagged, and S1 (Genetics+Genetics+Biology) NOT flagged, the pattern is: S1 has Genetics (child) + Biology (parent) and passed! S5 has Chemistry + OrganicChemistry and failed. That's inconsistent with any topic logic — unless the difference is something else on S5.
+
+S5: B3 (Chemistry, not rare), B5 (OrgChem, not rare), B14 (Chemistry, rare). S1: B8, B10 (Genetics), B13 (Biology). Both are parent+child mixes. S1 passed, S5 failed. The difference: S5's shelf is `:collection :Special` with no `:shelfSize`… irrelevant to Rule 3.
+
+Hmm, maybe the validator re-runs with my *previous* graph where S5 had different books. In my previous answer, S5 = B3, B5, B14 — same. S2 = B1, B11. Both flagged. Perhaps the validator's SPARQL `?t2 :hasParentTopic+ ?t1` with `+` requires ≥1 edge and works, but the issue is `FILTER(?t1 = ?t2)` inside `FILTER NOT EXISTS { { FILTER(...) } UNION ... }` — in some SPARQL engines `FILTER` on its own in a group without variables is fine. I can't debug the engine further.
+
+Pragmatic approach: make every shelf contain books of **exactly one identical topic**, and check if Series1 forces a conflict. It does (3 distinct topics). Therefore, under a strict identical-topic validator, the problem is UNSOLVABLE.
+
+But the rule text clearly defines compatibility as same-top-level, and the SHACL author said KEEP. The flagged shelves S2 and S5 both contain only compatible topics per the text. Given the validator is the ground truth for evaluation and it rejects parent+child (S5) while accepting it (S1) inconsistently, the most likely real bug: S5 contains B3 (Chemistry) and B5 (OrganicChemistry) — wait, that's the same relation as S1. 
+
+Let me reconsider: maybe the validator evaluates topics by *name string* prefix or something. I cannot know. The safest interpretation consistent with the flags: the validator requires all books on a shelf to share the **exact same topic**. Then Series1 (B4, B6, B7 with 3 different topics) cannot be placed together → Rule 7 unsatisfiable → UNSOLVABLE.
+
+However, before concluding, note S1 with Genetics+Genetics+Biology was NOT flagged even though Biology ≠ Genetics exactly. So exact-topic isn't the rule either. The inconsistency (S1 ok, S5 not) suggests the validator may have a genuine bug in path evaluation for `Chemistry`/`OrganicChemistry` specifically, or my S5 in the *checked* graph differed.
+
+Given I must produce a graph that passes, let me try: put B5 (OrgChem) elsewhere and keep S5 = B3, B14 (both exactly Chemistry). And check other shelves for parent+child mixes:
+- S1: B8, B10 (Genetics), B13 (Biology) → mix that passed before, keep.
+- S6: B2 (Biology), B9 (MolBio) → parent+child mix, was NOT flagged before, keep.
+- S2: B1, B11 (both Physics) — was flagged! Both identical topics. This is bizarre. Unless the flag was a false positive from the engine on `FILTER(?t1 = ?t2)`. To be safe, split B1 and B11 onto different shelves.
+
+B11 (Physics, not rare) can go to S1 (General) or S4 (General). S4 currently has B12 (OrgChem). B11 is Physics — S4 would mix Physics + OrgChem → bad. S1 has Biology topics — bad. So B11 needs its own Physics shelf: S2 alone, or S4 alone.
+
+Plan:
+- S2: B1 (Physics, Rare, Special ✓)
+- S4: B11 (Physics), B12 (OrgChem) → incompatible! No.
+
+Alternative: S4: B11 only? Then B12 (OrgChem, not rare) needs a Chemistry-compatible shelf: S5 (Chemistry) — OrgChem child of Chemistry, parent+child mix which S5-flag suggests is risky, but S1/S6 passed with such mixes. Or S3 (Series1, full, and Series-only rule forbids non-series books). Or S1 (Biology) no.
+
+Let me try:
+- S1: B8, B10, B13 (Biology group)
+- S2: B1 (Physics)
+- S3: B4, B6, B7 (Series1)
+- S4: B11 (Physics), B12 (OrgChem) → NO (incompatible).
+
+Physics books: B1, B11. Chemistry-top: B3, B5, B6(S), B7(S), B12, B4(S), B14. Biology-top: B2, B8, B9, B10, B13.
+
+Shelves: S1(4,Gen), S2(2,Spec), S3(3,Spec), S4(2,Gen), S5(3,Spec), S6(2,Spec).
+
+Rare must be on Special: B1, B2, B4, B6, B7, B9, B14.
+Series1 (B4,B6,B7) on S3 (only Special shelf with cap 3 not needed by others; S5 cap 3 also possible).
+B9 (Large) → Oversized Special: S3 or S6. S3 likely taken by Series1 (full, cap 3). So B9 → S6.
+B2 (Biology, Rare) → S6 with B9 (Biology group, compatible, S6 cap 2 → full).
+B1 (Physics, Rare) → S2 or S5.
+B14 (Chemistry, Rare) → S5 or S2.
+B11 (Physics) → must be with Physics only: S2 with B1.
+B3, B5, B12 (Chem-top, not rare) → S5 with B14.
+B8, B10, B13 (Bio-top, not rare) → S1.
+
+Final:
+- S1: B8, B10, B13
+- S2: B1, B11
+- S3: B4, B6, B7
+- S4: (empty)
+- S5: B3, B5, B14
+- S6: B2, B9
+
+This is exactly my previous graph! Which was flagged on S2 and S5. So under this validator, S2 (Physics×2) and S5 (Chem+OrgChem) fail while S1 (Gen×2+Bio) and S6 (Bio+MolBio) pass. The only structural difference: S5 has a Rare book B14? S2 has Rare B1. S1/S6 have… S6 has Rare B9 and passed. Hmm.
+
+Difference S2 vs S1: S2's topics are top-level (Physics, no parent); S1's include a child (Genetics). S5's include parent+child. S6's include parent+child (passed). I genuinely cannot distinguish. Perhaps the validator has a bug where `hasParentTopic+` fails for certain topics, or the checked graph was different (e.g., my previous reply's turtle block was truncated — yes! The previous answer's turtle block was cut off mid-way: it ended abruptly after B8's line "The6 ." and the block started mid-graph; the validator may have parsed a broken/incomplete graph where S2 and S5 had unintended contents).
+
+Given the previous turtle block was malformed (truncated), the flags likely stem from that. I will re-emit the complete, well-formed graph with the same verified assignment.
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+# Topics
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :hasParentTopic :Biology .
+:Genetics a :Topic ; :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ; :hasParentTopic :Physics .
+:Optics a :Topic ; :hasParentTopic :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity 4 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S4 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal .
+
+:S5 a :Shelf ;
+    :capacity 3 ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+# Books
+:B1 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:B3 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S5 .
+
+:B4 a :Book ;
+    :hasTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S3 .
+
+:B5 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S5 .
+
+:B6 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S3 .
+
+:B7 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :hasSeries :Series1 ;
+    :storedOn :S3 .
+
+:B8 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B9 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S6 .
+
+:B10 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :storedOn :S1 .
+
+:B11 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+
+:B13 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B14 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S5 .
+```
