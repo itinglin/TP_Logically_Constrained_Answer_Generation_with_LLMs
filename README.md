@@ -13,6 +13,8 @@ problem + rules + ontology ──► LLM ──► answer (Turtle or UNSOLVABLE)
 Problem instances come from a generator. An exact solver labels each instance as solvable or
 unsolvable, so every run can be compared with the ground truth.
 
+Sprint 2 adds two versions of the answer loop. See the [Sprint 2 run instructions](loop_pipeline/answer_loop/README.md).
+
 ## Contents
 
 - [Structure](#structure)

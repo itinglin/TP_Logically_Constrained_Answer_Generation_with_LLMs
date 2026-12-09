@@ -1,0 +1,148 @@
+Let me carefully re-derive why S2 (Physics+Physics, identical) and S5 (Chemistry+Chemistry, identical) are flagged, because identical topics should pass `FILTER(?t1 = ?t2)`.
+
+The key: in SPARQL, a group containing **only** a `FILTER` — `{ FILTER(?t1 = ?t2) }` — has **no triple patterns**, so its solution sequence is empty before the filter is applied. A `FILTER` on an empty set stays empty. Therefore that UNION branch **always yields no solutions**, and `FILTER(?t1 = ?t2)` never "saves" identical topics.
+
+So for two books with the **same parentless** topic (Physics, Chemistry, Biology), all four branches are empty → `NOT EXISTS` is true → **violation**. That is exactly why S2 (Physics,Physics) and S5 (Chemistry,Chemistry) are flagged, while S1 (Genetics,Genetics,Biology) and S6 (Biology,MolecularBiology) pass (the parent/sibling branches have real triple patterns and match).
+
+This is a genuine SHACL bug: the identical-topic case is broken. The correct check must not rely on a bare `{ FILTER(...) }` group.
+
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: `Rule3Shape` — the branch `{ FILTER(?t1 = ?t2) }` is a group with no triple patterns, so it never produces a solution; identical topics are therefore wrongly reported as incompatible (this is why S2 with two `:Physics` books and S5 with two `:Chemistry` books are flagged). It should instead be a real pattern, e.g. a `BIND`/`VALUES`-free equality that participates in the solution set, such as replacing that branch with `{ ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . BIND(?p AS ?p2) . FILTER(?t1 = ?t2) }` or, more simply, adding the identity case as `FILTER(?t1 = ?t2)` **outside** the `NOT EXISTS` (i.e. `FILTER(?t1 = ?t2 || EXISTS{...})`). As written, any shelf whose books share only an identical parentless topic (Physics, Chemistry, or Biology top-level) is falsely rejected.
+
+Given the files stay unchanged and I must pass them, I will choose an assignment where **no shelf ever contains two books whose topics are identical *and* parentless** (the only combination the buggy check rejects). Every other pair (identical-with-parent, parent-child, siblings) is caught by the working branches.
+
+Let me re-plan the assignment under that constraint.
+
+**Parentless topics & their books:**
+- Physics (parentless): B1, B11 → must be on **different** shelves.
+- Chemistry (parentless): B3, B6, B14 → no two on the same shelf.
+- Biology (parentless): B2, B13 → must be on **different** shelves.
+
+**Child topics (safe to mix, same parent):**
+- Genetics (→Biology): B8, B10
+- MolecularBiology (→Biology): B9
+- OrganicChemistry (→Chemistry): B5, B7, B12
+- InorganicChemistry (→Chemistry): B4
+
+**Fixed by hard rules:**
+- Series1 (B4 InorgChem, B6 Chemistry, B7 OrgChem) → one Special shelf, only series books. B6 is the only Chemistry-parentless on it (B4/B7 are children) → OK. Only Special shelf with cap≥3 not otherwise forced: S3 (cap3) or S5 (cap3). 
+- B9 (Large) → Oversized+Special → S3 or S6.
+- Rare (Special): B1,B2,B4,B6,B7,B9,B14.
+
+Let me place:
+- **S3** (cap3, Oversized, Special): B4, B6, B7 (Series1). Full. ✓ (only one parentless-Chemistry = B6)
+- **S6** (cap2, Oversized, Special): B9 (Large, MolBio). + one Biology-top book. B2 (Biology, rare) → Special, compatible (MolBio child of Biology). S6 = B9, B2. Full. ✓ (B2 is the only parentless-Biology on S6)
+- **B1** (Physics, rare) → Special, and must NOT be with B11. So B1 **alone** on a Special shelf. Options S2 or S5.
+- **B14** (Chemistry, rare) → Special, must NOT be with B3 or B6. So B14 with OrgChem children (B5/B12) or alone, on the other Special shelf.
+- **B11** (Physics, not rare) → must NOT be with B1 → **alone** on a shelf, Physics-top only. Since B1 is elsewhere, B11 is alone.
+- **B13** (Biology, not rare) → must NOT be with B2 (on S6). So B13 with Genetics (B8/B10) or alone, on a Biology-top shelf.
+- **B3** (Chemistry, not rare) → must NOT be with B14 or B6. So B3 with OrgChem children (B5/B12) or alone, Chemistry-top.
+- **B8, B10** (Genetics), **B5, B12** (OrgChem) → flexible children.
+
+Special shelves available for B1 and B14: S2, S5 (S3, S6 full).
+- S2 (cap2, Normal, Special): B1 alone.
+- S5 (cap3, Special): B14 + B5 + B12 (OrgChem children; B14 is the only parentless-Chemistry). Full.
+
+Now non-rare remaining: B3, B8, B10, B11, B13, B5? (B5 used on S5). Let me list used: S3(B4,B6,B7), S6(B9,B2), S2(B1), S5(B14,B5,B12). Used: B1,B2,B4,B5,B6,B7,B9,B12,B14.
+Remaining: **B3, B8, B10, B11, B13** (5 books).
+Remaining shelves: S1 (cap4, General, Oversized), S4 (cap2, General, Normal). Total cap 6.
+
+Constraints on remaining:
+- B13 (Biology) not with B2 → with B8/B10 (Genetics) OK.
+- B8, B10 (Genetics) → with B13 OK.
+- B3 (Chemistry) not with B14/B6 → with OrgChem children only; none left (B5,B12 used). So B3 **alone**.
+- B11 (Physics) not with B1 → **alone**.
+
+Groups: {B13, B8, B10} (Biology-top, 3), {B3} (Chem, 1), {B11} (Phys, 1). Three incompatible groups for two shelves (S1 cap4, S4 cap2).
+- S1 (cap4): Biology group (3 books).
+- S4 (cap2): B3 + B11 → Chemistry + Physics → **incompatible**. ✗
+
+Stuck. I need to free an OrgChem child to pair with B3, and a slot for B11.
+
+Let me reduce S5 to B14 + one OrgChem child, freeing the other.
+- S5: B14, B5. (cap3, 2 books, 1 slot — but slot must be Chemistry-top; could add B12).
+- Free B12 (OrgChem) → pair with B3: {B3, B12} (Chem + OrgChem, parent-child, OK) → S4 (cap2, full).
+- Now B11 (Physics) alone → needs a shelf. S1 has Biology group (3, cap4, 1 slot) — incompatible with Physics. S4 full. 
+  - B11 → S1? Biology+Physics incompatible. ✗
+
+B11 still has nowhere. The Physics orphan B11 is the problem: it can only be with Physics books, and B1 is trapped on a Special shelf (can't be with B11 due to the bug). So B11 must be **alone** on a shelf. That needs a dedicated shelf.
+
+So I need: a shelf for B11 (alone), a shelf for B1 (alone, Special), a shelf for B3(+child), a shelf for Biology group, plus S3 (Series1) and S6 (B9+B2). That's 6 shelves — exactly all of them, but then where do B14, B5, B12, B8, B10, B13 go? Let me count all 14:
+
+Shelves and forced groups:
+1. S3: B4, B6, B7 (3)
+2. S6: B9, B2 (2)
+3. S2: B1 (1) [Special, Physics alone]
+4. S5: B14, B5, B12 (3) [Special, Chem+Org children]
+5. S1: B13, B8, B10 (3) [Biology group]
+6. S4: B3, B11 (2) → **incompatible** (Chem+Phys)
+
+The 14 books are all placed, but S4 has the incompatible pair. I must break {B3, B11} onto different shelves, but there is no 7th shelf, and B11 can't join any existing shelf (all have incompatible topics), and B3 can't join S5 (has B14, parentless-Chem conflict) or S1 (Biology).
+
+Could B3 join S5 instead of B14? No — S5 has B14 (parentless-Chem); B3+B14 conflict.
+Could I move B14 to S2 and B1 to S5? 
+- S2 (cap2): B14 + B12 (OrgChem). (B14 only parentless-Chem) ✓
+- S5 (cap3): B1 (Physics) alone — but S5 is Special, fine; B1 alone. But then S5 has 1 book, 2 slots wasted, and B11 still needs a shelf.
+- B11 → S1? Biology incompatible. ✗
+
+B11 is fundamentally orphaned. The only Physics-compatible shelf is one containing only Physics books. B1 and B11 can't share (bug). So **two** shelves must each hold a single Physics book (B1 and B11), OR one shelf holds B1+B11 (which the buggy SHACL rejects). 
+
+Since the buggy SHACL rejects B1+B11 together, and there's no way to give B11 a compatible companion, B11 must be alone on a shelf, and B1 alone on a Special shelf. That's 2 shelves for 2 books. Then B3 (Chem, parentless, not rare) must also be alone (can't be with B14 or B6, and if all OrgChem children are used elsewhere). 
+
+Let me see if I can give B3 an OrgChem companion and still place everyone:
+- S3: B4, B6, B7
+- S6: B9, B2
+- S2: B1 (alone)
+- S5: B14, B5, B12 (full)
+- S1: B13, B8, B10 (3, cap4)
+- S4: B3, B11 → incompatible
+
+vs.
+- S3: B4, B6, B7
+- S6: B9, B2
+- S2: B1 (alone)
+- S5: B14, B5 (2)
+- S1: B13, B8, B10, B12? → Biology + OrgChem incompatible. ✗
+
+B12 (OrgChem) can't join the Biology group.
+
+What if the Biology group is smaller and B8/B10 pair differently? B8, B10 are Genetics (Biology-top) — they can only be with Biology-top. B13 is Biology-top. So {B13,B8,B10} is the only Biology-top cluster; they must share a shelf (or B13 with a subset). If I put B8+B10 on S1 with B13, that's the cluster. If I split B13 away, B13 needs its own shelf too (more shelves).
+
+The arithmetic: I have 6 shelves. Required distinct shelves:
+- Series1: 1 (S3)
+- B9+B2: 1 (S6)
+- B1 (Physics, Special, alone): 1
+- B11 (Physics, alone): 1
+- B3 (Chem, alone or with OrgChem): 1
+- B14 (Chem, Special, with OrgChem or alone): 1
+- Biology cluster {B13,B8,B10}: 1
+That's **7** required shelves (B3 and B14 can't merge — both parentless-Chem; B1 and B11 can't merge — both parentless-Phys; Biology cluster can't merge with B3/B14/B1/B11). 
+
+Wait, can B3 merge with B14's shelf if B14's shelf has no other parentless-Chem? B14's shelf = B14 + OrgChem children. B3 is parentless-Chem → B3 + B14 = two parentless-Chem on one shelf → **rejected by buggy SHACL**. So no.
+
+Can B11 merge with B1? No (rejected). 
+
+So minimum 7 shelves needed, but only 6 exist. → **UNSOLVABLE** under the buggy SHACL.
+
+Let me double check there's no way to reduce: 
+- Could B2 (Biology, rare) NOT be on S6, freeing S6 to hold B9 + B11? No — B11 is Physics, B9 is MolBio (Biology-top) → incompatible.
+- Could B9 be alone on S6, and B2 join the Biology cluster on a Special shelf? Biology cluster {B13,B8,B10} on S5 (Special, cap3)? Then B2 (Biology, rare) can't join (B2+B13 two parentless-Biology → rejected). So B2 would need its own shelf. Worse.
+- Could Series1 go on S5 (cap3) instead of S3, freeing S3 (Oversized Special) for B9? 
+  - S5: B4, B6, B7 (Series1). 
+  - S3: B9 (Large, Oversized Special) + B2 (Biology, rare, compatible). 
+  - Same structure, just S3↔S5 swapped. Still 7 needed.
+
+The count is robust: 7 distinct shelves required, 6 available.
+
+Therefore, under the SHACL as written (which the author keeps unchanged and which I must pass), **no assignment can satisfy all rules**, because the broken identical-parentless-topic check forces B1/B11 apart, B3/B14 apart, and B2/B13 apart, requiring more shelves than exist.
+
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: `Rule3Shape` — the UNION branch `{ FILTER(?t1 = ?t2) }` is a group with no triple patterns, so it never contributes a solution; consequently two books with the **same parentless** topic (e.g. two `:Physics`, two `:Chemistry`, or two `:Biology`) are wrongly reported as incompatible. This makes the problem unsolvable: B1/B11 (Physics), B3/B14 (Chemistry) and B2/B13 (Biology) are each forced onto separate shelves, requiring 7 shelves when only 6 exist. The fix is to make the identity case a real pattern, e.g. replace that branch with `FILTER(?t1 = ?t2)` applied to the outer bindings (move it out of the `NOT EXISTS` as `FILTER(?t1 = ?t2 || EXISTS { ...parent/sibling... })`), so identical topics are correctly treated as compatible.
+
+Since the files remain unchanged and the buggy check rejects every feasible assignment, the problem is unsolvable as validated.
+
+UNSOLVABLE

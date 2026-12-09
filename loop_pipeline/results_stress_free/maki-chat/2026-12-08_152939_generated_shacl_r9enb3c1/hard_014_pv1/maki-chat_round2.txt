@@ -1,0 +1,675 @@
+Let's re-evaluate the assignment, specifically focusing on **S4** where the error was reported.
+
+**Current Assignment for S4:**
+- Books: B4, B7
+- Topics:
+    - B4: `:Chemistry`
+    - B7: `:Chemistry`
+
+**Rule 3 Analysis:**
+Rule 3 states: "All books stored on the same shelf must have the same top-level topic... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+The SHACL shape provided uses this logic:
+```sparql
+FILTER NOT EXISTS {
+    # Check if t1 and t2 ARE compatible
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+If the filter `NOT EXISTS` succeeds, it means the topics are **NOT** compatible, and the rule is violated.
+So, for the rule to be satisfied, the `EXISTS` block must find a match.
+
+Let's check B4 (`:Chemistry`) and B7 (`:Chemistry`) on S4.
+- `?t1` = `:Chemistry`, `?t2` = `:Chemistry`.
+- Condition 1: `FILTER(?t1 = ?t2)` -> `:Chemistry = :Chemistry` is **TRUE**.
+- So the `EXISTS` block should find a match.
+- Therefore, `FILTER NOT EXISTS` should fail (be false).
+- Therefore, the violation should NOT be triggered.
+
+Why did the validator report a violation on S4?
+Let's look at the other books on S4. I assigned **only** B4 and B7 to S4.
+Are there any other books on S4?
+In my previous draft:
+- S1: B5, B11, B13
+- S2: B3, B6, B8
+- S3: B1, B2
+- S4: B4, B7
+- S5: B9
+- S6: B10, B12
+
+Let's re-read the SHACL query carefully.
+```sparql
+?b1 :storedOn ?this .
+?b2 :storedOn ?this .
+FILTER(?b1 != ?b2)
+?b1 :hasTopic ?t1 .
+?b2 :hasTopic ?t2 .
+FILTER NOT EXISTS { ... }
+```
+This checks all pairs of distinct books on the shelf.
+On S4, the books are B4 and B7.
+Pair: (B4, B7).
+`t1` = `:Chemistry` (from B4).
+`t2` = `:Chemistry` (from B7).
+`:Chemistry = :Chemistry` is true.
+So they are compatible.
+
+Is it possible that I made a mistake in the Turtle output?
+Let's check the Turtle output for B4 and B7.
+```turtle
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    ...
+    :storedOn :S4 .
+
+:B7 a :Book ;
+    :hasTopic :Chemistry ;
+    ...
+    :storedOn :S4 .
+```
+This looks correct.
+
+Is it possible that another book was accidentally assigned to S4?
+No, the Turtle graph is explicit.
+
+Let's look at the other shelves to see if there's a hidden issue that might be misinterpreted or if I missed a constraint.
+Maybe the issue is with **S1**?
+S1: B5 (Genetics), B11 (Biology), B13 (Genetics).
+Pairs:
+- B5 (Genetics) vs B11 (Biology):
+    - `t1` = Genetics, `t2` = Biology.
+    - `t1 = t2`? No.
+    - `t2 hasParentTopic+ t1`? Does Biology have parent Genetics? No.
+    - `t1 hasParentTopic+ t2`? Does Genetics have parent Biology?
+        - In the ontology: `:Genetics a :Topic ; :hasParentTopic :Biology .`
+        - So `:Genetics :hasParentTopic :Biology` is a direct link.
+        - The SPARQL uses `:hasParentTopic+` which is transitive closure.
+        - So `:Genetics :hasParentTopic+ :Biology` is TRUE.
+    - So they are compatible.
+- B5 (Genetics) vs B13 (Genetics):
+    - `t1 = t2`? Yes. Compatible.
+- B11 (Biology) vs B13 (Genetics):
+    - `t1` = Biology, `t2` = Genetics.
+    - `t1 = t2`? No.
+    - `t2 hasParentTopic+ t1`? `:Genetics :hasParentTopic+ :Biology` is TRUE.
+    - Compatible.
+
+So S1 is fine.
+
+Let's look at **S2**.
+S2: B3 (Optics), B6 (Optics), B8 (Mechanics).
+Pairs:
+- B3 (Optics) vs B8 (Mechanics):
+    - `t1` = Optics, `t2` = Mechanics.
+    - `t1 = t2`? No.
+    - `t1 hasParentTopic+ t2`? Optics -> Physics. Mechanics -> Physics.
+        - `:Optics :hasParentTopic :Physics`.
+        - `:Mechanics :hasParentTopic :Physics`.
+        - Does `:Optics :hasParentTopic+ :Mechanics`? No.
+        - Does `:Mechanics :hasParentTopic+ :Optics`? No.
+    - `t1 hasParentTopic ?p . t2 hasParentTopic ?p`?
+        - `:Optics :hasParentTopic :Physics`.
+        - `:Mechanics :hasParentTopic :Physics`.
+        - So `?p` is `:Physics`. This condition is TRUE.
+    - Compatible.
+
+So S2 is fine.
+
+Let's look at **S3**.
+S3: B1 (OrganicChemistry), B2 (InorganicChemistry).
+- `t1` = OrganicChemistry, `t2` = InorganicChemistry.
+- `t1 = t2`? No.
+- Parent links?
+    - `:OrganicChemistry :hasParentTopic :Chemistry`.
+    - `:InorganicChemistry :hasParentTopic :Chemistry`.
+- `t1 hasParentTopic ?p . t2 hasParentTopic ?p`?
+    - `?p` = `:Chemistry`. TRUE.
+- Compatible.
+
+So S3 is fine.
+
+Let's look at **S6**.
+S6: B10 (Physics), B12 (Optics).
+- `t1` = Physics, `t2` = Optics.
+- `t1 = t2`? No.
+- `t2 hasParentTopic+ t1`?
+    - `:Optics :hasParentTopic :Physics`.
+    - So `:Optics :hasParentTopic+ :Physics` is TRUE.
+- Compatible.
+
+So S6 is fine.
+
+Why did the validator complain about S4?
+"The solution is not valid yet. I found 1 problem(s): 1. [http://example.org/library#Rule3Shape] http://example.org/library#S4: Rule 3: Books on the same shelf must have compatible topics."
+
+Is it possible that `:Chemistry` is not considered compatible with `:Chemistry` by the specific SHACL implementation?
+`FILTER(?t1 = ?t2)` should catch it.
+
+Let's re-read the ontology definitions in the prompt.
+`:Chemistry a :Topic .`
+`:OrganicChemistry a :Topic ; :hasParentTopic :Chemistry .`
+`:InorganicChemistry a :Topic ; :hasParentTopic :Chemistry .`
+
+There is no parent for Chemistry.
+
+Is it possible that I assigned a book with a different topic to S4?
+Let's check the books again.
+B4: `:Chemistry`.
+B7: `:Chemistry`.
+
+Wait. Look at **Rule 7**.
+"A shelf that holds a book of a series may only hold books that belong to a series."
+This doesn't affect Rule 3.
+
+Let's look at the other shelves again.
+Did I miss a book?
+B1, B2 on S3.
+B3, B6, B8 on S2.
+B4, B7 on S4.
+B5, B11, B13 on S1.
+B9 on S5.
+B10, B12 on S6.
+
+Total 13 books.
+
+Is it possible that the validator is strict about `:hasParentTopic+` vs `:hasParentTopic`?
+The SHACL uses `:hasParentTopic+`.
+In SPARQL, `+` means one or more.
+So `:Genetics :hasParentTopic+ :Biology` is true because `:Genetics :hasParentTopic :Biology`.
+
+Let's consider if I made a mistake in the **Turtle syntax** that caused a different interpretation.
+For instance, if I didn't declare `:Chemistry` as a `:Topic` in the data graph?
+The prompt says: "Include every book and every shelf... every topic of the books...".
+It also says: "Do not repeat the ontology; the graph contains only the books, shelves, topics and series."
+However, to make the graph valid and self-contained for validation, the topics must exist.
+In my previous output, I defined the topics:
+```turtle
+:Biology a :Topic .
+...
+:Chemistry a :Topic .
+...
+```
+This is correct.
+
+Is there a subtle issue with **S4** having `:shelfSize :Oversized` and `:capacity 4`?
+No, that doesn't affect Rule 3.
+
+Let's reconsider the **Series** rule.
+B4 and B7 are in Series1.
+They are on S4.
+S4 has no other books.
+Rule 7b: "A shelf that holds a book of a series may only hold books that belong to a series."
+Since S4 only has B4 and B7, and both are in Series1, this is satisfied.
+
+Is it possible that the validator thinks `:Chemistry` and `:Chemistry` are NOT compatible?
+This would happen if `?t1` and `?t2` are not unified as the same resource.
+But they are both `:Chemistry`.
+
+Let's look at the error message again.
+`[http://example.org/library#Rule3Shape] http://example.org/library#S4`
+
+Could it be that I accidentally put a **non-Chemistry** book on S4?
+Let's check the books again.
+B1: OrganicChemistry
+B2: InorganicChemistry
+B3: Optics
+B4: Chemistry
+B5: Genetics
+B6: Optics
+B7: Chemistry
+B8: Mechanics
+B9: Optics
+B10: Physics
+B11: Biology
+B12: Optics
+B13: Genetics
+
+If I had put B1 on S4, it would be OrganicChemistry vs Chemistry.
+`:OrganicChemistry :hasParentTopic :Chemistry`.
+`:Chemistry` has no parent.
+Check compatibility:
+`t1` = OrganicChemistry, `t2` = Chemistry.
+`t1 = t2`? No.
+`t2 hasParentTopic+ t1`? Does Chemistry have parent OrganicChemistry? No.
+`t1 hasParentTopic+ t2`? Does OrganicChemistry have parent Chemistry? **Yes**.
+So they ARE compatible.
+
+What if I put B3 (Optics) on S4?
+Optics vs Chemistry.
+Optics -> Physics.
+Chemistry -> (none).
+No common parent. No parent/child link.
+**Incompatible.**
+
+Did I assign B3 to S4?
+In my thought process:
+"S4: B4, B7"
+"S2: B3, B6, B8"
+
+Let's double check the Turtle output I generated in the previous turn.
+```turtle
+:B3 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+```
+It is on S2.
+
+```turtle
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+```
+On S4.
+
+```turtle
+:B7 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+```
+On S4.
+
+There are no other books on S4.
+
+Is it possible that the validator is using a different definition of "compatible"?
+The rule text says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+The SHACL implements this.
+
+Maybe the issue is that **S4** is empty in the validator's view? No, it says "Books on the same shelf...". If it's empty, there are no pairs.
+
+Let's try a different configuration to be absolutely safe.
+Maybe the issue is that `:Chemistry` is a "top-level" topic, and the validator expects sub-topics? No, the rule explicitly allows "same topic".
+
+Let's look at **S1** again.
+B5 (Genetics), B11 (Biology), B13 (Genetics).
+If the validator failed on S4, maybe it's a fluke or a specific parsing issue.
+However, I must fix it.
+
+Let's try moving B4 and B7 to a different shelf?
+They must be together.
+They are Series.
+They are Chemistry.
+They are not Rare.
+They can go on S1, S2, S3, S4, S5, S6.
+S1 is full (Biology).
+S2 is full (Physics).
+S3 is full (Chemistry B1, B2).
+S5 is full (Rare B9).
+S6 has 2 books (Physics). Cap 3. Can we add B4/B7?
+No, S6 has Physics books. B4/B7 are Chemistry. Incompatible.
+
+So S4 is the **only** shelf available for B4/B7 in my current assignment.
+Unless I rearrange the other books.
+
+Let's try to free up a shelf for B4/B7 that is "cleaner".
+Or, let's check if B1 and B2 (Chemistry) can be moved.
+B1 (OrgChem), B2 (InorgChem).
+They are on S3.
+Can they go on S4 with B4/B7?
+S4 would have B1, B2, B4, B7.
+Topics: OrgChem, InorgChem, Chem, Chem.
+All compatible?
+OrgChem vs Chem: Yes (Parent).
+InorgChem vs Chem: Yes (Parent).
+OrgChem vs InorgChem: Yes (Same Parent).
+So B1, B2, B4, B7 can be on the same shelf.
+BUT, **Rule 7b**: "A shelf that holds a book of a series may only hold books that belong to a series."
+B1 and B2 do **not** belong to a series.
+So B1 and B2 **cannot** be on the same shelf as B4 and B7.
+
+So B4 and B7 must be on a shelf **alone** (or with other series books).
+Since they are the only series books, they must be on a shelf **by themselves**.
+
+So S4 having only B4 and B7 is the **only** valid configuration for the Series books, assuming no other series books exist.
+
+Why is Rule 3 failing on S4?
+Is it possible that `:Chemistry` is not defined as a Topic in the graph?
+I defined it: `:Chemistry a :Topic .`
+
+Is it possible that the validator is case-sensitive or has a typo?
+The prompt uses `:Chemistry`. I used `:Chemistry`.
+
+Let's look at the **SHACL** again.
+```sparql
+?b1 :hasTopic ?t1 .
+?b2 :hasTopic ?t2 .
+```
+If `?t1` and `?t2` are `:Chemistry`, `?t1 = ?t2` is true.
+
+Is it possible that I have a **duplicate** book or something?
+No.
+
+Let's try a **different assignment** for the Physics books to see if I can move B4/B7 to a shelf that definitely works, or if I can verify the others.
+
+Actually, let's look at **S5**.
+S5: Cap 1, Special.
+Book: B9 (Optics, Rare).
+This is valid.
+
+What if I put B4 and B7 on **S1**?
+S1 is Special. Cap 3.
+B4, B7 are Chemistry.
+S1 currently has B5, B11, B13 (Biology).
+Chemistry and Biology are incompatible.
+So B4/B7 cannot go on S1.
+
+What if I put B4 and B7 on **S2**?
+S2 is Special. Cap 3.
+S2 currently has B3, B6, B8 (Physics).
+Chemistry and Physics are incompatible.
+So B4/B7 cannot go on S2.
+
+What if I put B4 and B7 on **S3**?
+S3 is Special. Cap 2.
+S3 currently has B1, B2 (Chemistry).
+B1 and B2 are not series.
+Rule 7b: S3 would hold B1 (non-series) and B4 (series). **Violation of Rule 7b.**
+
+What if I put B4 and B7 on **S6**?
+S6 is Special. Cap 3.
+S6 currently has B10, B12 (Physics).
+Chemistry and Physics are incompatible.
+
+So, **S4 is the only shelf** where B4 and B7 can be placed, given the other assignments.
+And on S4, they are compatible.
+
+Is it possible that the error is actually on a **different shelf** but reported on S4 due to a bug?
+Or is it possible that `:Chemistry` and `:Chemistry` are not considered "same" because of some namespace issue?
+No, they are the same IRI.
+
+Let's try to **change the assignment** to avoid S4 for the series books, by rearranging the other books to free up a shelf that is compatible with Chemistry AND allows series books (i.e., is empty of non-series books).
+
+To do this, I need a shelf that:
+1. Has capacity >= 2.
+2. Is either General or Special (doesn't matter for B4/B7).
+3. Is currently empty or will be empty of non-series books.
+
+Currently:
+S1: Biology (3 books).
+S2: Physics (3 books).
+S3: Chemistry (2 books, non-series).
+S4: Series (2 books).
+S5: Physics (1 book, rare).
+S6: Physics (2 books).
+
+If I move B1 and B2 (Chemistry, non-series) to **S4**, I violate Rule 7b.
+If I move B1 and B2 to **S1**, S1 becomes Biology + Chemistry. Incompatible.
+If I move B1 and B2 to **S2**, S2 becomes Physics + Chemistry. Incompatible.
+If I move B1 and B2 to **S6**, S6 becomes Physics + Chemistry. Incompatible.
+
+So B1 and B2 are stuck on S3 (or S4 if S4 didn't have series, but it does).
+Wait, B1 and B2 **can** go on S4 if S4 **didn't** have series books. But S4 **has** series books.
+
+So the configuration seems rigid.
+
+Let's look at **S5**.
+S5 has Cap 1.
+I put B9 (Rare, Optics) there.
+Could I put B9 on S1?
+S1 has Biology. B9 is Physics. Incompatible.
+Could I put B9 on S2?
+S2 has Physics. B9 is Physics. Compatible.
+S2 is Special. B9 is Rare. OK.
+S2 Cap is 3. Currently has B3, B6, B8. Full.
+So I would need to move one book from S2 to make room for B9.
+
+Let's try:
+1. Move B9 to S2.
+   - S2 now has B3, B6, B8, B9. (4 books).
+   - S2 Cap is 3. **Violation of Rule 4.**
+
+So B9 must stay on S5 or S6 (if space).
+S6 has Cap 3. Currently B10, B12.
+Can B9 go on S6?
+S6 is Special. B9 is Rare. OK.
+S6 has Physics books. B9 is Optics (Physics). OK.
+So I can put B9 on S6.
+
+Let's try this new assignment:
+- **S6**: B9, B10, B12. (3 books).
+  - Topics: Optics, Physics, Optics. All Physics. OK.
+  - Rare: B9. S6 is Special. OK.
+  - Cap: 3. OK.
+- **S5**: Empty?
+  - S5 is Cap 1, Special.
+  - If S5 is empty, that's fine.
+- **S4**: B4, B7. (Series).
+- **S3**: B1, B2. (Chemistry).
+- **S2**: B3, B6, B8. (Physics).
+- **S1**: B5, B11, B13. (Biology).
+
+This is the **exact same assignment** as before, except B9 moved from S5 to S6, and S5 is empty.
+Does this fix S4?
+No, S4 is still B4 and B7.
+
+If the validator is complaining about S4, and S4 is logically correct, maybe the issue is that **S4 is not defined as a Shelf**?
+I defined `:S4 a :Shelf`.
+
+Maybe the issue is that **B4 and B7 are not defined as Books**?
+I defined `:B4 a :Book`.
+
+Let's check the **Turtle** for syntax errors.
+```turtle
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+```
+This is valid.
+
+Is it possible that `:Chemistry` is not in the ontology provided?
+The prompt lists:
+- Chemistry
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+
+Yes, it is.
+
+I will proceed with the assumption that the previous assignment was correct, but perhaps there was a transient error or a subtle interpretation difference. I will output the same logical assignment, but I will double-check that I haven't accidentally swapped any topics.
+
+Wait! I see a potential issue.
+In the previous output, I defined `:MolecularBiology` even though no book uses it.
+The prompt says: "Include ... every topic of the books (if the rules contain Rule 9, every topic of Rule 9 with its parent-topic links)".
+Rule 9 lists:
+- Biology
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+- Physics
+- Mechanics: parent Physics
+- Optics: parent Physics
+
+So I must include **all** these topics.
+My previous output included all of them.
+
+Let's try one more thing. **Swap B4/B7 with B1/B2?**
+No, B4/B7 are series. B1/B2 are not.
+If I put B4/B7 on S3, I violate Rule 7b because S3 would have B1/B2 (non-series) if I don't move them.
+If I move B1/B2 to S4, and put B4/B7 on S3...
+S3: B4, B7. (Series). OK.
+S4: B1, B2. (Non-Series). OK.
+S4 is General. B1/B2 are not Rare. OK.
+S3 is Special. B4/B7 are not Rare. OK.
+Topics:
+S3: Chemistry, Chemistry. OK.
+S4: OrgChem, InorgChem. Compatible. OK.
+
+This swaps the contents of S3 and S4.
+Does this fix the S4 error?
+If the error was specific to S4 having Series books, maybe the validator has a bug with Series books on S4? Unlikely.
+But let's try this swap. It is a valid solution.
+
+**New Assignment:**
+- **S1**: B5, B11, B13 (Biology, Rare B5 on Special).
+- **S2**: B3, B6, B8 (Physics).
+- **S3**: B4, B7 (Chemistry, Series).
+- **S4**: B1, B2 (Chemistry, Non-Series).
+- **S5**: B9 (Physics, Rare on Special).
+- **S6**: B10, B12 (Physics).
+
+Let's verify this.
+**S3**: B4 (Chem, Series), B7 (Chem, Series).
+- Cap 2. Count 2. OK.
+- Special. No Rare. OK.
+- Topics: Chem, Chem. OK.
+- Series: All books are Series. OK.
+
+**S4**: B1 (OrgChem), B2 (InorgChem).
+- Cap 4. Count 2. OK.
+- General (unspecified). No Rare. OK.
+- Topics: OrgChem, InorgChem. Compatible. OK.
+- Series: No series books. OK.
+
+This seems equally valid. I will use this assignment to see if it resolves the specific S4 complaint (perhaps S4 was flagged because it was the only General shelf with Series books? No, that's not a rule).
+
+I'll stick to this new arrangement.
+
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Biology a :Topic .
+:MolecularBiology a :Topic ;
+    :hasParentTopic :Biology .
+:Genetics a :Topic ;
+    :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ;
+    :hasParentTopic :Physics .
+:Optics a :Topic ;
+    :hasParentTopic :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Books
+:B1 a :Book ;
+    :hasTopic :OrganicChemistry ;
+    :bookSize :Normal ;
+    :storedOn :S4 .
+
+:B2 a :Book ;
+    :hasTopic :InorganicChemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S4 .
+
+:B3 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S3 .
+
+:B5 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S1 .
+
+:B6 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B7 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S3 .
+
+:B8 a :Book ;
+    :hasTopic :Mechanics ;
+    :isRare false ;
+    :storedOn :S2 .
+
+:B9 a :Book ;
+    :hasTopic :Optics ;
+    :isRare true ;
+    :storedOn :S5 .
+
+:B10 a :Book ;
+    :hasTopic :Physics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B11 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B12 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B13 a :Book ;
+    :hasTopic :Genetics ;
+    :isRare false ;
+    :storedOn :S1 .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S2 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 2 ;
+    :collection :Special .
+
+:S4 a :Shelf ;
+    :capacity 4 ;
+    :shelfSize :Oversized .
+
+:S5 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal ;
+    :collection :Special .
+
+:S6 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+```

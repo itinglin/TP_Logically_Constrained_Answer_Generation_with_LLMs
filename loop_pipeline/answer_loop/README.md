@@ -1,0 +1,178 @@
+# Sprint 2 answer loop
+
+**Sprint 2 uses 20 problems per difficulty.** Hard has six wordings per problem (120 prompts); Easy and Medium use the CSV wording until their six wordings exist.
+
+**The defaults are the main pipeline (P3):** Loop 1 shapes from the self-test gate with free naming, every verified Loop 1 run, the mapping written by call B in every answer, V1 in the loop and the gold score at the end. The upper bound (P1, P2) uses `--shape-gate gold --naming fixed`. The design is in the project doc `sprint2_experiment_design_v2.md`.
+
+Loop 1 prepares two files per difficulty. The ontology defines the words an answer should use, such as book and shelf. SHACL defines checks, such as whether a shelf holds more books than its capacity. Loop 2 loads those files and asks an LLM to solve a specific problem. Both versions reuse the Sprint 1 generation and feedback loop.
+
+## Sprint 2 experiment options
+
+Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2** and `revision_loop` for **C+R** (V1 in which the model may revise its own SHACL, see below). All default to Hard and accept the options below.
+
+| Option | What it changes | Default |
+| --- | --- | --- |
+| `--case ID` | Selects a problem. Repeat it for several, for example `--case hard_001 --case hard_002`. | `hard_001` |
+| `--all-cases` | Runs all 20 Hard problems. Pair it with `--variant all` to cover all six wordings. | Off |
+| `--variant NAME` | Selects one Sprint 2 wording (`pv1`, `pv2a`, `pv2b`, `pv2c`, `pv3a`, `pv3b`) or all six with `all`. | `pv1` |
+| `--model NAME` | Chooses the model that answers this run. | `maki-chat` |
+| `--shape-model NAME` | Chooses whose previously saved Loop 1 files to load, for example `maki-chat`, `qwen3.5-122b` or `qwen3.8-27b-thinking`. | `maki-chat` |
+| `--difficulty LEVEL` | `Easy`, `Medium` or `Hard`. | `Hard` |
+| `--shape-gate self\|gold` | Loads Loop 1 results from the self-test gate (`Loop1_output_self/<model>/<naming>/<level>/`, main pipeline) or from the gold-judge gate (`Loop1_output/`, upper bound). | `self` |
+| `--naming free\|fixed` | Loads free-name or fixed-name Loop 1 results. | `free` |
+| `--shape-run all\|NAME` | Self gate: runs every verified Loop 1 run (one output subfolder per run) or one run folder. | `all` |
+| `--mapping FILE` | Variant (P4): a `mapping.json` from call C for one Loop 1 run. Without it, call B writes the mapping. | none |
+| `--max-rounds N` | Limits how many rounds a problem can take. | 3 |
+| `--hide-shacl` | Variant A (`generated_shacl_loop` only): the Loop 1 SHACL is left out of the prompt but still checks every answer. Without it the run is variant C. | Off |
+
+Choose either `--case` or `--all-cases` when specifying problems. Add `--help` to either entry point to see the full command reference.
+
+## Quick start
+
+Open the repository root, the folder containing `requirements.txt`. Use Python 3.11 or later and install the dependencies.
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Set `MAKI_API_KEY` in the same terminal. Replace `your-key` with your MAKI key.
+
+| Terminal | Command |
+| --- | --- |
+| macOS or Linux | `export MAKI_API_KEY="your-key"` |
+| Windows PowerShell | `$env:MAKI_API_KEY = "your-key"` |
+
+Run both versions on the same problem to see how their checks behave.
+
+```bash
+python -m loop_pipeline.answer_loop.generated_shacl_loop --case hard_001 --variant pv1
+python -m loop_pipeline.answer_loop.gold_shacl_loop --case hard_001 --variant pv1
+```
+
+These commands run the same first Hard problem with the PV1 wording, using every verified self-gate Loop 1 run of `maki-chat` (run Loop 1 first, see `Shape synthesis loop/README.md`). Each run allows up to three rounds by default.
+
+Upper bound with the existing gold-gate shapes:
+
+```bash
+python -m loop_pipeline.answer_loop.generated_shacl_loop --shape-gate gold --naming fixed --all-cases --variant all   # P1
+python -m loop_pipeline.answer_loop.gold_shacl_loop --shape-gate gold --naming fixed --all-cases --variant all        # P2
+```
+
+## Variant C+R: the model decides when its SHACL should be revised
+
+`revision_loop` is variant C (Loop 1 ontology and SHACL in the prompt, Loop 1 SHACL checks every answer) plus one option and no extra call: in any reply the answering model (call B) may add a `### SHACL REVISION REQUEST` that quotes the sentence of the rules text the SHACL gets wrong and says what is wrong, together with its answer or without one. The prompt asks it to judge the SHACL before every answer, so it can flag a SHACL that is too strict or too lenient in the same reply.
+
+```bash
+NAMING=free bash run_loop2_self.sh qwen3.8-27b          # or directly:
+python -m loop_pipeline.answer_loop.revision_loop --shape-gate self --naming free --shape-model qwen3.8-27b \
+    --model qwen3.8-27b --all-cases --max-rounds 5
+```
+
+- **No extra call B.** Every call B reply is one round of `--max-rounds`, as in C. After a failed check the feedback reminds the model of the option. An answer that passes ends the run, as in C.
+- **A request re-runs Loop 1 (call A').** The Loop 1 model (the shape model of the bundle, T = 0.2) gets its Loop 1 prompt, its own ontology, SHACL and tests, the request, and what the SHACL said about the current answer. It decides itself: `KEEP` (its explanation goes back to call B), or all three sections revised.
+- **C+R v2 prompts (2026-12-08).** The author (call A') also gets the answer graph the request refers to and every violation its SHACL reports (with focus node). If the answer satisfies the quoted rule, the SHACL is too strict: the author revises it and adds the answer (or a reduced version) to `Tests.md` as a valid example, which the revised SHACL must accept. A KEEP must name the sentence of the rules text the shape checks. Call B may request a revision only for a specific answer graph (shape, violation message, triples), not because it finds no solution (then it answers UNSOLVABLE), and not again for the same rule after a KEEP. Runs before this change used the v1 prompts.
+- **Revised files pass the Loop 1 self-test gate or are rejected.** The gate runs on the new files and tests (coverage of every rule, syntax, the model's own valid and invalid examples). A failed gate is fed back to the Loop 1 model, at most 3 replies; then the revision is rejected and the files stay as they were.
+- **After the request the answer is checked again** with the current files: the new answer of the reply, or the previous one. Accepted files hold for this problem only.
+- **Loop 1 self-gate results only** (`--shape-gate self`): they have `Tests.md`. Gold-gate results do not, so the command stops with an error. Fixed and free naming both work. With free naming, use `--loop-mapping none` (what `run_loop2_self.sh` does): call B sees only its own ontology and SHACL, no standard names and no `### MAPPING` task, and the loop checks the answer graph as written. The gold score then needs a mapping.json written outside the loop: pass it with `--mapping` (used for scoring only), or score the results later with `python rescore_loop2.py --results <run folder> --mapping <mapping.json>` (`result.json`: `gold_pending`). The old default (`--loop-mapping call_b`) shows call B the standard names of the gold schema. `--defer-gold` (also set by `run_loop2_self.sh`, for both namings) computes no gold score at all while the run is going on; every gold step (call C mapping, gold score of the answers and of the C+R choices, gold evaluation of the shapes) runs after the last answer, with `rescore_loop2.py` (no `--mapping` needed for fixed naming).
+- **Right choice.** For every reply that refers to an answer graph: a request is right if the SHACL (before the revision) disagrees with gold on that answer (false alarm or false accept); no request is right if they agree. `n_missed` counts replies without a request although the SHACL was wrong.
+
+In addition to the V1 files, C+R writes:
+
+| File or field | What to look for |
+| --- | --- |
+| `revisions/rev<n>/` | The Loop 1 re-run of request n: `loop1_round<k>.txt` replies, `gate_round<k>.json`, and if files were written `Ontology.ttl`, `SHACL.ttl`, `Tests.md`, `status.json` (Loop 1 layout, so `evaluate_shapes.py` can score a revision for shape drift) |
+| `result.json` `revision` | Replies judged, requests (right / unneeded), missed, `right_choice_rate`, revisions revised / kept by the author / rejected, Loop 1 tokens and seconds, and per entry the choices and revisions (critique, quotes, decision, gate stages, `rules_dropped`, the answer's loop and gold verdict before and after) |
+| `result.json` | `loop2_variant` = `C+R`; `answer` is the last answer graph; `last_reply_was_revision` is true when the last reply had no answer |
+| `stats.jsonl` | One line per call B reply; the Loop 1 re-runs are not rounds and are logged in `revision` |
+
+## How V1 and V2 check answers
+
+```mermaid
+flowchart TD
+    P["Selected problem text"] --> A["Answer model writes Turtle (call B)"]
+    S["Verified Loop 1 ontology + SHACL"] --> A
+    A -->|"### MAPPING (free naming)"| V1
+    A -->|"V1"| V1["Decisions + trusted facts, Loop 1 SHACL"]
+    A -->|"V2"| V2["Full answer + given facts, gold SHACL"]
+    V1 -->|"Violations, retry"| A
+    V2 -->|"Violations, retry"| A
+    V1 -->|"Pass or round limit"| G["Gold score: decisions + trusted facts, gold SHACL"]
+    V2 -->|"Pass or round limit"| G
+    G --> R["Save the final reply, outcome and loop_vs_gold"]
+```
+
+The Loop 1 ontology and the Loop 1 SHACL go into the model's prompt in both versions, so the prompts are identical and only the validator in the loop differs.
+
+**Trusted facts (V1).** In a real system the books and shelves are stored data; the model only decides the placements. V1 therefore reads only the `:storedOn` triples of the answer and adds the facts (topics, sizes, rarity, series, capacities, topic hierarchy) from the problem file, translated into the model's vocabulary. The Loop 1 rule shapes then catch a missing placement (Rule 2) or an invented book. A model cannot change a capacity by restating it, so Loop 1 needs no fact shapes. In PV2c the books have no IDs, so their stated attributes are used only to tell which book is which.
+
+**V2** keeps the Sprint 1 check in the loop: the full answer, including the restated facts, is compared with the given facts and checked with the gold SHACL. V2 converts the answer to the team's standard vocabulary for validation and reports violations in the model's vocabulary. With fixed naming, the vocabularies already match.
+
+**Gold score (both versions).** Every final answer that is not `UNSOLVABLE` is scored the same way: its decisions plus the trusted facts, checked with the gold SHACL. This also happens when the round limit is reached with violations. `outcome` comes from this score. `loop_conforms`, `gold_conforms` and `loop_vs_gold` (`both_pass`, `false_accept`, `false_alarm`, `both_fail`) record how the loop validator's last verdict compares with the gold score.
+
+If the round limit is reached, the run saves the last reply and its outcome. Both versions use the existing confirmation protocol for a final `UNSOLVABLE` claim and grade the claim against the exact solver.
+
+## Problems and prompt variants
+
+The Sprint 2 problem IDs run from `hard_001` through `hard_020`. The six wordings describe the same underlying problem. For example, `--case hard_001 --variant pv1` and `--case hard_001 --variant pv2b` use the same books, shelves, and rules.
+
+| Variant | How the books are described |
+| --- | --- |
+| `pv1` | A list of the attributes of each book |
+| `pv2a` | A list by book with some default attributes omitted |
+| `pv2b` | Books grouped by topic, with their IDs |
+| `pv2c` | Counts grouped by topic and attributes |
+| `pv3a` | One sentence per book and shelf |
+| `pv3b` | Prose that combines descriptions of similar books |
+
+In PV2c the model assigns unique IDs to anonymous books. The checker matches the number of books with each combination of topic, size, rarity and series.
+
+- Repeat `--case` to run several problems, for example `--case hard_001 --case hard_002`.
+- Use `--case hard_001 --variant all` to run all six versions of one prompt.
+- Use `--all-cases --variant all` to run all 120 Hard prompts for the selected entry point and model. Each prompt can use up to the configured number of rounds.
+
+To run the full Sprint 2 set:
+
+```bash
+python -m loop_pipeline.answer_loop.generated_shacl_loop --all-cases --variant all
+python -m loop_pipeline.answer_loop.gold_shacl_loop --all-cases --variant all
+```
+
+## Where the saved rules come from
+
+The runner loads `Ontology.ttl` and `SHACL.ttl` from `Shape synthesis loop/Loop1_output_self/<shape-model>/<naming>/<level>/<experiment>_r<n>/` (self gate, one folder per Loop 1 run; by default every verified run) or from `Shape synthesis loop/Loop1_output/<shape-model>/<level>/` (gold-judge gate). It reads `status.json` to confirm that the files are verified. Each run is reused for all prompts of its level. With several runs, the output folder has one subfolder per run, and `result.json` records it in `shape_run`.
+
+## Mapping (free naming only)
+
+With free naming the Loop 1 model chooses its own names, so a mapping (standard term -> model term) is needed to put the trusted facts into the model's vocabulary and to score the decisions. With fixed naming there is no mapping.
+
+**Default: call B writes it.** The answer prompt lists the standard names with their kind, domain and range, and asks for a `### MAPPING` section with one JSON object before the final Turtle block. Every answer is checked on its own mapping: every standard name answered (or `null`), each ontology term used once, declared in the Loop 1 ontology with the right kind, and the namespace of the ontology. A missing or invalid mapping is a `[Mapping]` violation of that round. `result.json` keeps the mapping of the final answer in `answer_mapping`.
+
+**Variant (P4): call C.** A separate call, possibly with another model, writes `mapping.json` once per Loop 1 run:
+
+```bash
+python -m loop_pipeline.answer_loop.mapping_call \
+    --bundle "Shape synthesis loop/Loop1_output_self/qwen3.5-122b/free/Hard/<run folder>" --model maki-chat
+python -m loop_pipeline.answer_loop.generated_shacl_loop --shape-model qwen3.5-122b --shape-run <run folder> \
+    --mapping "Shape synthesis loop/Loop1_output_self/qwen3.5-122b/free/Hard/<run folder>/mapping_maki-chat.json"
+```
+
+Call C checks its reply only for structure and against the Loop 1 ontology (every concept answered, names unique, declared with the right kind) and sends problems back for up to three rounds. A concept the ontology does not model may be answered with `null`; it is listed under `missing`. The log of the call is saved as `mapping_<model>_call_c.json`.
+
+## Find the results
+
+The terminal prints the output path. By default it is under `loop_pipeline/results/`, in a new folder with a timestamp and either `generated_shacl` for V1 or `gold_shacl` for V2. Each case and prompt variant gets a subfolder such as `hard_002_pv2b/`.
+
+| File | What to look for |
+| --- | --- |
+| `result.json` | Final reply, outcome, round count, the model that answered, and which saved rules were used |
+| `stats.jsonl` | Per-round checks, feedback, and model usage |
+| `problem.txt` | The prompt text for that case |
+| `*_roundN.txt` and `*_raw.txt` | The replies generated during the run and a copy of the latest one |
+
+Use `result.json` for the final verdict of both versions. `round_validator_result` is the loop validator's last check and `gold_result` the gold score; `loop_vs_gold` compares the two (`false_accept` = the loop validator passed an answer that gold rejects).
+
+## Run the offline tests
+
+```bash
+python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py tests/test_revision_loop.py
+```

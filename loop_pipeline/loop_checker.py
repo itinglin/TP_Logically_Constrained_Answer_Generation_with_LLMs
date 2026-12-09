@@ -46,8 +46,12 @@ from pathlib import Path
 from pyshacl import validate
 from rdflib import XSD, Graph, Literal, Namespace, RDF, URIRef
 
-from answer_generation import DEFAULT_CONFIG, load_config, load_problem
-from expected_graph import build_expected_graph
+if __package__:
+    from .answer_generation import DEFAULT_CONFIG, load_config, load_problem
+    from .expected_graph import build_expected_graph
+else:
+    from answer_generation import DEFAULT_CONFIG, load_config, load_problem
+    from expected_graph import build_expected_graph
 
 EX = Namespace("http://example.org/bookshelf#")
 SH = Namespace("http://www.w3.org/ns/shacl#")
@@ -162,7 +166,7 @@ def extract_graph(text, problem):
     return extract_graph_block(text, problem)[0]
 
 
-def extract_graph_block(text, problem):
+def extract_graph_block(text, problem, *, namespace=EX, parse=parse_turtle):
     """extract_graph, plus which block was chosen: (graph, "3/4") or (graph, "whole_text").
 
     Every complete graph (all books and shelves of the problem) has the maximum score, so the
@@ -170,11 +174,11 @@ def extract_graph_block(text, problem):
     """
     fenced = [b.strip() for b in FENCE.findall(text)]
     blocks = fenced or [extract_turtle(text)]
-    ids = {EX[i] for i in (*problem["books"], *problem["shelves"])}
+    ids = {namespace[i] for i in (*problem["books"], *problem["shelves"])}
     best, best_score, best_index, error, empty, empty_index = None, -1, None, None, None, None
     for index, block in enumerate(blocks):
         try:
-            graph = parse_turtle(block)
+            graph = parse(block)
         except Exception as exc:  # keep the last parse error for the feedback
             error = exc
             continue
@@ -392,16 +396,25 @@ def _check(response_text, problem, shacl_file, ontology_file, consistency):
     return check_graph(response_text, problem, shacl_file, ontology_file, consistency)
 
 
-def check_graph(response_text, problem, shacl_file, ontology_file, consistency="python"):
-    """Check the Turtle graph of an answer (extraction, given facts, SHACL), ignoring UNSOLVABLE."""
+def parse_answer_graph(response_text, problem, *, namespace=EX, parse=parse_turtle):
+    """Extract the answer graph and initialize the checker result, including any parse violation."""
     result = {"conforms": False, "unsolvable": False, "violations": [], "raw_report": "",
               "format_followed": FENCE.search(response_text) is not None, "graded_block": None}
     try:
-        graph, result["graded_block"] = extract_graph_block(response_text, problem)
+        graph, result["graded_block"] = extract_graph_block(response_text, problem, namespace=namespace, parse=parse)
     except Exception as exc:
         error = " ".join(str(exc).split())[:300]
         result["violations"].append(violation("parse", "Turtle syntax", None,
                                               f"Your answer is not valid Turtle: {error}"))
+        return None, result
+
+    return graph, result
+
+
+def check_graph(response_text, problem, shacl_file, ontology_file, consistency="python"):
+    """Check the Turtle graph of an answer (extraction, given facts, SHACL), ignoring UNSOLVABLE."""
+    graph, result = parse_answer_graph(response_text, problem)
+    if graph is None:
         return result
 
     if consistency == "python":
