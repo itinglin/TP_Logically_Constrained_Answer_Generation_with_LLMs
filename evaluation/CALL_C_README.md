@@ -3,6 +3,8 @@
 Start with [the pipeline guide](PIPELINE.md) for the reviewed saved-data commands
 and [the real mapping review](reviews/eden_pilot_2026-12-09/REPORT.md) for the
 placement-only scope and remaining semantic issues.
+The subsequent [connected runner](CONNECTED_EVALUATION.md) now performs batch
+trusted-fact Gold scoring without changing the saved pilot results below.
 
 This is a new protocol. The original mapping generator, prompt, expectations,
 model comparison, reliability scores and pipelines are unchanged. No Loop 1,

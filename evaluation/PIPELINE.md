@@ -4,6 +4,11 @@ This release connects Call C to deterministic placement conversion. It uses
 saved experiments and leaves Loop 1, Loop 2 and the Gold Checker unchanged.
 The original mapping benchmark remains available with its original scores.
 
+The complete assignment-scoring path is now connected: start with
+[the unified evaluation entry point](CONNECTED_EVALUATION.md) for batch Gold
+scoring and the optional experiment-then-evaluate hook. The two examples below
+remain useful as conversion-only smoke tests.
+
 ```mermaid
 flowchart TD
   A[Saved Loop 1 ontology and SHACL] --> B[Call C v2: one configured LLM call]
@@ -15,8 +20,8 @@ flowchart TD
   F --> G
   I[Trusted problem book and shelf IDs] --> G
   G --> O[placements.ttl and provenance manifest]
-  O -. Next evaluation stage .-> H[Add trusted facts and use existing Gold SHACL]
-  U[UNSOLVABLE response] -. Separate evaluation stage .-> S[Existing Exact Solver or verified label]
+  O --> H[Add trusted facts and use existing Gold SHACL]
+  U[UNSOLVABLE response] --> S[Existing Exact Solver or verified label]
 ```
 
 ## 1. Mapping Generator: Call C v2
@@ -98,7 +103,7 @@ Each output folder contains `placements.ttl` and `manifest.json`. These are
 converted decisions, not a complete Gold data graph or a correctness score.
 The entry point demonstrates these two saved cases; it is not a batch evaluator.
 
-## Evaluation boundary and next stage
+## Evaluation boundary
 
 Latest own-vocabulary C/C+R results were generated before mapping, using
 `--loop-mapping none --defer-gold`. Mapping enables their offline Gold scoring;
@@ -106,12 +111,12 @@ Loop 2 need not be rerun. With `--loop-mapping none`, even a supplied `--mapping
 is for scoring only. The older/default mapping mode can use mapping during
 generation and must be treated as a different condition.
 
-The next adapter should combine converted placements with trusted problem facts
-and trusted Rule 9 hierarchy information, reusing the existing checker helpers.
-Do not run Gold SHACL on placements.ttl alone, or use generated facts as trusted
-inputs. Keep UNSOLVABLE/solver correctness, parse failure, mapping failure and
-RDF rule violations separate. No batch Gold rescoring, CQA or Q1-Q5 analysis is
-performed by this release.
+`evaluation.evaluation_pipeline` combines converted placements with trusted
+problem facts and Rule 9 hierarchy, reusing the existing checker helpers. Do not
+run Gold SHACL on placements.ttl alone, or use generated facts as trusted inputs.
+UNSOLVABLE/solver correctness, parse failure, mapping failure and RDF violations
+remain separate. Batch assignment scoring is connected; CQA, full-answer
+diagnostics and a full Q1-Q5 study are not implemented by this adapter.
 
 ## Checks and existing results
 

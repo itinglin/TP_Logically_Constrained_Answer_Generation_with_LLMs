@@ -3,6 +3,8 @@
 For Call C v2, the review of real mappings and RDFLib/SPARQL placement conversion,
 start with [the evaluation pipeline guide](PIPELINE.md). The original benchmark
 and its results below are preserved.
+For automatic versioned mapping and trusted-fact Gold scoring, use
+[the connected evaluation runner](CONNECTED_EVALUATION.md).
 
 This standalone evaluation component maps a Loop 1 ontology to the Sprint 1
 reference ontology. Each live trial makes **one completion request**, using the
