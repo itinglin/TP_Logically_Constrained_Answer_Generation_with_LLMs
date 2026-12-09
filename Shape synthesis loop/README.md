@@ -9,44 +9,11 @@ rules_{level}.txt ──► LLM ──► ontology + SHACL ──► gate ──
                        └──── feedback ◄──────────────┘ no   (until it passes or max_rounds)
 ```
 
-**The verified ontology + SHACL of Loop 1 are in `Loop1_output/{model}/{level}/`**
-(`Loop1_output/{model}/free-mapping/{level}/` with `naming = "free"`). `status.json` there says whether
+**The verified ontology + SHACL of Loop 1 are in `Loop1_output/{model}/verifier_level{n}/{level}/`**
+(`Loop1_output/{model}/free-mapping/verifier_level{n}/{level}/` with `naming = "free"`), where `n` is
+the verifier level 1, 2 or 3. `status.json` there says whether
 the gate passed. These files are the input of Loop 2. A verified result is never replaced by an
 unverified one.
-
-## Two gates: `gold` and `self`
-
-| `[run] gate` / `--gate` | What decides that the shapes are accepted | Output folder |
-|---|---|---|
-| `gold` (default) | our random worlds, mutations and independent Python judge (`run_gate.py`) | `Loop1_output/` |
-| `self` (main pipeline) | only what the LLM wrote: syntax, meta-SHACL, own-ontology terms, one shape per rule, and the LLM's own valid / invalid example per rule (`self_gate.py`) | `Loop1_output_self/{model}/{naming}/{level}/{experiment}_r{n}/` (one folder per run) |
-
-The gold gate is not available in a real deployment (if we had a judge, we would not need
-the SHACL). With `gate = "self"` no gold knowledge reaches the LLM: the prompt asks for a
-`### TESTS` section with a valid and an invalid example answer for every rule, and the SHACL
-must accept every valid example and reject every invalid one with a shape of that rule. When
-they disagree, the feedback asks the LLM to decide which of the two is wrong. Call A then
-writes no mapping (with free naming the answering model writes it in Loop 2, call B), and
-`fact_rules` is always false because Loop 2 adds the given facts as trusted data.
-
-The main pipeline runs every model on Easy, Medium and Hard, three independent runs each
-(`[run] repeats = 3`); Loop 2 uses every verified run:
-
-```bash
-python shape_loop.py configs/self_gate.toml --tag self_free
-```
-
-The gold gate can still measure the quality of a self-gate result afterwards, without any
-feedback and with new seeds:
-
-```bash
-python evaluate_shapes.py --bundle Loop1_output_self/qwen3.5-122b/free/Hard/<run folder> \
-    --mapping reference_mapping.json
-```
-
-With free naming the evaluation needs a mapping: use the reference mapping written by hand for
-that run (or a call C mapping). It writes `evaluation/evaluation.json` with the per-rule verdicts (`OK`, `MISSING`,
-`INCOMPLETE`, `TOO STRICT`) and the ontology check against the concept inventory.
 
 ## Run
 
@@ -64,11 +31,11 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 |---|---|
 | `[llm] base_url`, `model`, `temperature` | MAKI endpoint, one model or a list, temperature (0.2 recommended) |
 | `[run] difficulties`, `max_rounds` | Levels to run; LLM attempts per model and level |
-| `[run] gate` | `"gold"` (default): gold-judge gate; `"self"`: self-test gate, see above |
-| `[run] repeats` | independent runs per model and difficulty (self gate: each kept in its own folder) |
-| `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping (from call A with the gold gate; with the self gate call B writes it in Loop 2) |
+| `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping |
 | `[run] fact_rules` | `false` (recommended): only rule shapes; the `problem:` shapes are added in Loop 2 |
-| `[run] unstick_temperature` | Temperature for one round after the LLM repeats its previous reply |
+| `[run] unstick_temperature` | Temperature after the LLM repeats its previous reply, kept until the gate result changes |
+| `[gate] level` | Verifier level 1, 2 or 3 (default 3), see below |
+| `[gate] audit_level3` | Level 1 only: score the final files once with the full test battery |
 | `[gate] seeds` | Random worlds per round (about 20-45 tests each) |
 
 ## One round of Loop 1
@@ -90,6 +57,22 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 
 4. Repeat until the gate passes or `max_rounds` is reached.
 
+## Verifier levels
+
+The gate has three levels of strictness (`[gate] level`). The level-1 checks run at every level, and
+their failures are always sent back to the LLM.
+
+| Level | Checks | Feedback to the LLM |
+|---|---|---|
+| 1 | Steps 1-3 below: syntax, terms, SPARQL, every rule has a shape (named `Rule N` in the SHACL) | level-1 problems |
+| 2 | Level 1 + the LLM also writes a valid and an invalid example answer per rule; its SHACL must accept the valid one and reject the invalid one | level-1 problems + disagreements with its own examples, shown next to its own shape for the rule |
+| 3 | Level 1 + the full behaviour test battery (step 4) | everything (default) |
+
+At level 2 our own tests never decide anything and never go back to the LLM. After the loop, the final
+files get one score with the full battery (level 3), stored in `status.json` (`level3_score`) and in
+section 3 of `summary.md`. Whether the LLM labelled its examples correctly is also logged
+(`example_labels_right` in `stats.jsonl`). At level 1 the same score is optional (`audit_level3 = true`).
+
 ## What the gate checks
 
 It stops at the first failing step:
@@ -97,9 +80,9 @@ It stops at the first failing step:
 | Step | Checks | Typical catch |
 |---|---|---|
 | 1. Ontology | valid Turtle; exactly the classes, properties and values the rules need, with the right domains and ranges | missing `:capacity`, capacity typed `nonNegativeInteger` |
-| 2. SHACL | valid Turtle; only terms of the ontology; valid SPARQL with declared prefixes | `] ;` instead of `] .`, `lib:` without `PREFIX lib:` |
-| 3. Hints | every rule mentions its terms; no property used backwards (never fails on its own) | `$this :storedOn ?book` in a shape for shelves |
-| 4. Behaviour | the SHACL accepts every correct test answer and rejects every wrong one | missing rule, forgotten default, too-strict rule |
+| 2. SHACL | valid Turtle; only terms of the ontology; valid SPARQL with declared prefixes; every query uses `$this`; no subquery uses an outer variable it does not return | `] ;` instead of `] .`, `lib:` without `PREFIX lib:`, `SELECT ?shelf WHERE { ?shelf a :Shelf ...}` |
+| 3. Shapes per rule | every rule has a shape (the SHACL names it `Rule N`); hints: every rule mentions its terms, no property used backwards | no shape for Rule 6; `$this :storedOn ?book` in a shape for shelves |
+| 4. Behaviour (level 3) | the SHACL accepts every correct test answer and rejects every wrong one | missing rule, forgotten default, too-strict rule |
 
 ### Behaviour tests
 
@@ -132,10 +115,11 @@ results/{date_time}_{tag}/
     {model}/{level}/
         round{n}_response.txt     raw reply
         round{n}_ontology.ttl, round{n}_shacl.ttl
+        round{n}_examples.md      the LLM's own example answers (verifier level 2)
         round{n}_feedback.txt     what went back to the LLM
         gate_round{n}/            log.txt, report.json, failures/
-        final/                    last ontology + SHACL + status.json
-Loop1_output/{model}/{level}/     final ontology + SHACL (+ status.json), the input of Loop 2
+        final/                    last ontology + SHACL + status.json (+ level3_score/ at levels 1-2)
+Loop1_output/{model}/verifier_level{n}/{level}/   final ontology + SHACL (+ status.json), the input of Loop 2
 ```
 
 ## Files
@@ -143,8 +127,6 @@ Loop1_output/{model}/{level}/     final ontology + SHACL (+ status.json), the in
 | File | Role |
 |---|---|
 | `shape_loop.py` | Loop 1: prompt, LLM call, gate, feedback, rounds, storage |
-| `self_gate.py` | the self-test gate (`gate = "self"`): no gold knowledge |
-| `evaluate_shapes.py` | scores a Loop 1 result with the gold gate, without feedback |
 | `prompts.py`, `feedback.py` | the prompt and reading the reply; the feedback text |
 | `run_gate.py` | the gate |
 | `check_ontology.py` | gate step 1 |
@@ -160,3 +142,4 @@ python run_gate.py --shacl shacl/reference.ttl --shacl-vocab rules --variant v0 
 
 Every rule should be `OK`. Tests the SHACL gets wrong are saved in `gate_out/failures/` with the SHACL's
 messages. `--no-fact-rules` skips the `problem:` tests; `--dry-run` only writes the test answers.
+`--level 1` or `--level 2 --examples examples.md` runs a weaker verifier level.
