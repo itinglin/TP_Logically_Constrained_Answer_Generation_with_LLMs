@@ -1,55 +1,97 @@
 # Logically Constrained Answer Generation with LLMs
 
-An LLM assigns books to library shelves under a set of rules and answers in Turtle (RDF).
-The answer is checked against the problem, an OWL ontology and SHACL shapes. Violations are
-turned into feedback and sent back to the model, for up to `max_rounds` rounds.
+An LLM assigns books to library shelves under a set of rules and answers in Turtle (RDF). Answers are
+checked with an OWL ontology and SHACL shapes, and the violations are fed back to the model.
+
+The project has two stages:
+
+- **Sprint 1, the answer loop with gold shapes.** The model gets a problem and the rules. Its answer is
+  checked against a hand-written ontology and SHACL (`loop_pipeline/shacl.ttl`), and the violations go back
+  to it as feedback. See [Reference: Sprint 1 baseline loop](#reference-sprint-1-baseline-loop).
+- **Sprint 2, two loops and no gold knowledge in the loop (current work).** An LLM first writes the
+  ontology and SHACL itself (**Loop 1**, call A). A second LLM then answers problems and is checked
+  against those generated shapes (**Loop 2**, call B). The gold SHACL is used **only after all answers
+  are written**, to score them.
 
 ```
-problem + rules + ontology ──► LLM ──► answer (Turtle or UNSOLVABLE) ──► check ──► valid? ── yes ──► done
-                                ▲                                                   │
-                                └──────────── feedback (verbalized violations) ◄────┘ no
+            ┌───────────────── Loop 1 (call A) ─────────────────┐
+rules ────► │ LLM ──► Ontology + SHACL + Tests ──► self-test gate │──► decision point ──┐
+            │  ▲                                      │          │   (loop1_decision)  │
+            │  └──────────── feedback ◄───────────────┘ fail     │                     │
+            └───────────────────────────────────────────────────┘                     ▼
+            ┌───────────────── Loop 2 (call B) ─────────────────┐
+problem ──► │ LLM ──► answer (Turtle | UNSOLVABLE) ──► own SHACL │──► final answers ──► gold score
+            │  ▲                                      │          │                  (rescore_loop2.py)
+            │  └──── feedback (+ optional SHACL ◄─────┘ fail     │
+            │        revision request, C+R → call A')            │
+            └───────────────────────────────────────────────────┘
 ```
-
-Problem instances come from a generator. An exact solver labels each instance as solvable or
-unsolvable, so every run can be compared with the ground truth.
-
-Sprint 2 adds two versions of the answer loop. See the [Sprint 2 run instructions](loop_pipeline/answer_loop/README.md).
 
 ## Contents
 
-- [Structure](#structure)
+- [Latest changes](#latest-changes)
+- [Repository map](#repository-map)
 - [Setup](#setup)
-- [Quick start](#quick-start)
-- [The task: rules per difficulty](#the-task-rules-per-difficulty)
-- [Running experiments](#running-experiments)
-- [Batch config (`batch_loop.toml`)](#batch-config-batch_looptoml)
-- [Single-problem runs (`answer_generation.py`)](#single-problem-runs-answer_generationpy)
-- [Results](#results)
-- [How an answer is checked](#how-an-answer-is-checked)
-- [Instance generator and solver](#instance-generator-and-solver)
+- [Running from one TOML (`run_pipeline.py`)](#running-from-one-toml-run_pipelinepy)
+- [Sprint 2 workflow](#sprint-2-workflow)
+- [Loop 2 variants: A, C and C+R](#loop-2-variants-a-c-and-cr)
+- [Current results](#current-results)
+- [Open work](#open-work)
 - [Tests](#tests)
-- [Known limitations](#known-limitations)
+- [Reference: Sprint 1 baseline loop](#reference-sprint-1-baseline-loop)
 
-## Structure
+## Latest changes
+
+Newest first. Details and hand-off notes are in [HANDOFF_loop2_self_gate.md](HANDOFF_loop2_self_gate.md).
+
+| Date | Change |
+|---|---|
+| 2026-12-09 | **One TOML for Loop 1, Loop 2 or both** ([run_pipeline.py](run_pipeline.py), example [configs/pipeline.toml](configs/pipeline.toml)). **Check 1, the syntax gate** (`gate = "syntax"`): Loop 1 accepts the shapes once the ontology and the SHACL are well-formed, with no self-tests (output in `Loop1_output_syntax/`). **Loop 2 check options** when Loop 2 runs on its own: the independent Python judge (new `python_check_loop`, variant P), the gold SHACL, or the SHACL of a saved Loop 1 run. With the Python or gold check the prompt shows the gold ontology by default (`--prompt-ontology gold`), so no Loop 1 run is needed. |
+| 2026-12-08 | **Loop 1 self-gate runs, Loop 2 C / C+R, stress test** (merge of `loop2-self-gate-cr`). Loop 1 runs with the self-test gate for 4 models (Hard, fixed and free naming). New decision point [loop1_decision.py](loop1_decision.py). Loop 2 runs variants C and C+R on these shapes with [run_loop2_self.sh](run_loop2_self.sh). Free naming runs in the model's own vocabulary (`--loop-mapping none`). All gold scoring is deferred (`--defer-gold`) and done afterwards with [rescore_loop2.py](rescore_loop2.py). The **stress test** gives Loop 2 shapes that *failed* their own tests. New summaries: [summarize_loop2_self.py](summarize_loop2_self.py), output in `analysis_self/`, `analysis_self_free/` and `analysis_stress_free/`. |
+| 2026-12-08 | **C+R v2 prompts** in `loop_pipeline/answer_loop/revision.py`. The author (call A') sees the answer graph and every violation. It must add an answer that its SHACL wrongly rejects to `Tests.md`, and it must name the rule sentence when it keeps the files (KEEP). Call B may request a revision only with evidence. The runs listed below still used the v1 prompts. |
+| 2026-12-06 | **Loop 2 variant A** (`--hide-shacl`): the Loop 1 SHACL is left out of the prompt but still checks every answer. `result.json` records `loop2_variant`. [run_loop2_ac.sh](run_loop2_ac.sh) runs C and A for one model on the gold-gate shapes. Results for 4 models × 6 wordings × 20 problems are in `loop_pipeline/results_ac/`, summarized by [summarize_loop2_ac.py](summarize_loop2_ac.py) in `analysis_ac/`. |
+| 2026-11-30 | **Sprint 2 main pipeline.** Loop 1 has a `self` gate (no gold knowledge) next to the `gold` gate. Call B writes the mapping (free naming), and V1 reads only the `:storedOn` decisions from an answer (**trusted facts**). Every final answer gets the same gold score plus `loop_vs_gold`. Call C (`mapping_call.py`) is kept as variant P4. |
+| 2026-11-29 | **Sprint 2 answer loops** (PR #31): V1 `generated_shacl_loop` (Loop 1 SHACL in the loop) and V2 `gold_shacl_loop` (gold SHACL in the loop). They share one prompt (`sprint2_answer_v2`). Six problem wordings (`Problem Sets/`, PV1–PV3b) were added and validated. Loop 1 results were added for qwen3.8-27b(-short/-thinking) and maki-chat. |
+
+## Repository map
+
+Sprint 2 additions are marked **new**.
 
 ```
-Problem_instance_generator/
-  generate_instances.py       instance generator -> generated_data/{easy,medium,hard}_instances.csv
-  solver.py                   exact solver (ground truth), independent rule check, cheap pre-check
+Problem_instance_generator/     instance generator, exact solver, problem-set validation
+Problem Sets/                   new  6 wordings (PV1, PV2a/b/c, PV3a/b) of the same 20 Hard instances = 120 prompts
+Shape synthesis loop/           Loop 1 (call A): the LLM writes ontology + SHACL (+ Tests.md)
+  shape_loop.py                 the loop; --gate gold|self, --naming fixed|free
+  self_gate.py                  new  self-test gate: syntax, terms, SPARQL, meta-SHACL, one shape per rule, own examples;
+                                     syntax_only = check 1 (syntax gate)
+  evaluate_shapes.py            new  gold evaluation of a Loop 1 result, offline, no feedback
+  configs/self_gate*.toml       new  self-gate configs (self_gate_hard_4models.toml = all Sprint 2 runs)
+  Loop1_output/                 verified gold-gate shapes (upper bound)
+  Loop1_output_self/            new  self-gate shapes: <model>/<fixed|free>/Hard/<run>/
+  Loop1_output_syntax/          new  syntax-gate shapes, same layout (created by the first syntax-gate run)
 loop_pipeline/
-  run_batch.py                run the instances of a batch config with the model(s) in it
-  run_models.py               the same for a list of models given on the command line
-  answer_generation.py        the generate -> check -> feedback loop (run_loop); also runs one problem
-  instances.py                CSV instance -> problem text (user prompt); solution -> Turtle
-  loop_checker.py             answer -> Turtle -> compare with the problem -> SHACL
-  verbalizer.py               violations -> feedback text
-  summarize.py                stats.jsonl -> summary.md
-  shacl.ttl                   SHACL shapes (one file for all difficulty levels)
-  pipeline_input/             Ontology.ttl, rules_{easy,medium,hard}.txt, problem.txt (example problem)
-  configs/                    TOML run configs
-  results/                    one folder per experiment
-maki_models.py                list the models available on the MAKI server
-tests/test_tiered_pipeline.py pytest suite (no API key needed)
+  answer_loop/                  new  Loop 2 (call B)
+    generated_shacl_loop.py     V1 / variant C (and A with --hide-shacl): Loop 1 SHACL checks the answer
+    gold_shacl_loop.py          V2: gold SHACL checks the answer
+    python_check_loop.py        variant P: the independent Python judge checks the answer, no SHACL
+    revision_loop.py, revision.py  variant C+R: call B may request a SHACL revision (call A')
+    mapping_call.py             call C: writes mapping.json for free naming
+    checking.py, vocabulary.py, runner.py, problems.py
+  results_ac/                   new  Loop 2 A vs C, gold-gate shapes
+  results_self/                 new  Loop 2 C+R, self-gate shapes, fixed naming
+  results_self_free/            new  Loop 2 C / C+R, self-gate shapes, free naming
+  results_stress_free/          new  stress test: free naming, shapes that failed their own tests
+  run_batch.py, answer_generation.py, loop_checker.py, ...   Sprint 1 loop (see reference below)
+run_pipeline.py                 new  one TOML runs Loop 1, Loop 2 or both (configs/pipeline.toml)
+loop1_decision.py               new  decision point: which Loop 1 runs go to Loop 2
+run_loop2_ac.sh                 new  Loop 2 C + A for one model (gold-gate shapes)
+run_loop2_self.sh               new  whole pipeline for one model: decision -> C, C+R -> deferred gold steps
+rescore_loop2.py                new  gold score after the run (needs a mapping for free naming)
+summarize_loop2_ac.py           new  -> analysis_ac/
+summarize_loop2_self.py         new  -> analysis_self*/, analysis_stress_free/
+HANDOFF_loop2_self_gate.md      new  hand-off for the Loop 1 team and the mapping team
+Sprint Review 1/                sprint 1 report (LaTeX + PDF)
+tests/                          pytest suite (no API key needed)
 ```
 
 ## Setup
@@ -60,32 +102,249 @@ Python 3.11 or newer (the code uses `tomllib`).
 python3 -m venv .venv
 source .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+export MAKI_API_KEY=...                # PowerShell: $env:MAKI_API_KEY = "..."
+python maki_models.py                  # list the model IDs available on the MAKI server
 ```
 
 The models run on the MAKI server (`https://maki.uni-mannheim.de/v1`, OpenAI-compatible API).
-Set the key in every new terminal:
+Run every command below from the repository root. The shell scripts need bash (on Windows, Git Bash). On
+macOS, prefix long runs with `caffeinate -i` so the Mac does not sleep.
+
+## Running from one TOML (`run_pipeline.py`)
 
 ```bash
-export MAKI_API_KEY=...                # PowerShell: $env:MAKI_API_KEY = "..."
+cp configs/pipeline.toml configs/my_run.toml          # edit [pipeline] run, [loop1], [loop2]
+python run_pipeline.py configs/my_run.toml --dry-run  # validate it and print what would run
+python run_pipeline.py configs/my_run.toml
 ```
 
-List the available model IDs: `python maki_models.py`
+`[pipeline] run` chooses what runs:
 
-## Quick start
+| `run` | What happens | Sections used |
+|---|---|---|
+| `"loop1"` | Loop 1 only, with the Loop 1 config named in `[loop1] config` | `[loop1]` |
+| `"loop2"` | Loop 2 only, on saved inputs; `[loop2] check` chooses the check | `[loop2]` (+ `[loop2.loop1_run]`) |
+| `"both"` | Loop 1, then Loop 2 on every Loop 1 run it has just produced, checked by that run's SHACL | `[loop1]`, `[loop2]` |
 
-Run from the repository root:
+**Loop 1 checks** (`[loop1] gate`, overrides the Loop 1 config):
+
+| Gate | Check | What must pass |
+|---|---|---|
+| `"syntax"` | 1: syntax only | ontology Turtle + domain/range, SHACL Turtle, only own terms, SPARQL, meta-SHACL |
+| `"self"` | 2: syntax + self-check | the syntax steps, one shape per rule, and the model's own valid / invalid examples |
+| `"gold"` | 3: golden check | our random worlds, mutations and independent judge |
+
+**Loop 2 checks** when Loop 2 runs on its own (`[loop2] check`):
+
+| `check` | What checks every answer | Prompt ontology (`prompt_ontology`) | Needs a saved Loop 1 run |
+|---|---|---|---|
+| `"python"` | the independent Python judge (`solver.check_assignment`), no SHACL | `"gold"` (default) or `"loop1"` | only with `"loop1"` |
+| `"shacl"` | the gold SHACL, `loop_pipeline/shacl.ttl` | `"gold"` (default) or `"loop1"` | only with `"loop1"` |
+| `"loop1_shacl"` | `SHACL.ttl` of a saved Loop 1 run | always that run's ontology | yes |
+
+The saved Loop 1 run is chosen in `[loop2.loop1_run]`: `shape_model`, `gate` (`syntax` / `self` / `gold`),
+`naming`, `run` (`"all"` verified runs or one run folder), or `bundle = "<run folder>"`. With `"loop1_shacl"`,
+`show_shacl = false` gives variant A and `revision = true` gives C+R (self-gate runs only). In `run = "both"`,
+Loop 2 always uses the SHACL that Loop 1 has just produced. `model = "same"` (the default there) lets each
+Loop 1 model answer with its own shapes. Runs that failed their gate are skipped unless `allow_unverified = true`.
+
+Whatever the check in the loop, every final answer still gets the gold score. A record of each pipeline run
+(resolved config, Loop 1 experiment, Loop 2 output folders, skipped runs) is written to
+`pipeline_runs/<date>_<tag>.json`. The scripts in the workflow below still work as before.
+
+## Sprint 2 workflow
+
+One rule applies to every step: **no gold knowledge inside any loop.** Gold is used only after all
+answers have been written.
+
+### 1. Loop 1: generate the shapes (self-test gate)
 
 ```bash
-# 1. copy the batch config and edit models, case_ids, max_rounds, feedback mode, ...
-cp loop_pipeline/configs/batch_loop.toml loop_pipeline/configs/my_test.toml
+python "Shape synthesis loop/shape_loop.py" "Shape synthesis loop/configs/self_gate_hard_4models.toml" \
+    --gate self --naming free --max-rounds 15 --tag selffree_v2
+```
 
-# 2. run it -> loop_pipeline/results/{YYYY-MM-DD_HHMM}_my_test/
+The prompt asks for `### ONTOLOGY`, `### SHACL` and `### TESTS` (one valid and one invalid example per
+rule). The self gate checks, in order: Turtle syntax, terms, SPARQL, meta-SHACL, one shape per rule
+(`sh:description "Rule N"`), and finally whether the SHACL accepts each valid example and rejects each
+invalid one. The best round is published, not the last one, to
+`Shape synthesis loop/Loop1_output_self/<model>/<naming>/Hard/<run>/`. The gate is described in
+detail in [Shape synthesis loop/README.md](Shape%20synthesis%20loop/README.md).
+
+### 2. Decision point
+
+```bash
+python loop1_decision.py --naming free                  # table for all models
+python loop1_decision.py --naming free --min-rules-ok 6 # let "partial" runs through as well
+```
+
+| Decision | Condition | Goes to Loop 2? |
+|---|---|---|
+| `verified` | passed its self-test gate | yes |
+| `partial` | failed only its own examples, with at least `--min-rules-ok` rules agreeing | yes, reported apart (`--allow-unverified`) |
+| `blocked` | anything else | no (or use another model's shapes with `FALLBACK_FROM`) |
+
+The decision is written to `<run>/decision.json`. It is recomputed from the published files, without gold.
+
+### 3. Loop 2: answer the problems
+
+The whole pipeline for one model runs in one command (models can run in parallel, one terminal each):
+
+```bash
+bash run_loop2_self.sh qwen3.8-27b                       # fixed naming: decision -> C, C+R -> gold steps
+NAMING=free bash run_loop2_self.sh qwen3.8-27b           # free naming, own vocabulary in the loop
+NAMING=free MAPPING_MODEL=qwen3.5-122b bash run_loop2_self.sh qwen3.8-27b   # + call C writes mapping.json
+VARIANTS="CR" WORDINGS="pv1 pv2a" bash run_loop2_self.sh qwen3.8-27b
+RUN_LOOP1=1 bash run_loop2_self.sh qwen3.8-27b           # run a new Loop 1 first
+bash run_loop2_self.sh qwen3.8-27b --with-a              # also variant A
+```
+
+Results go to `loop_pipeline/results_self[_free]/<model>/`. For the upper-bound A vs C comparison on the
+gold-gate shapes, run:
+
+```bash
+bash run_loop2_ac.sh qwen3.8-27b-short            # all six wordings, C and A -> loop_pipeline/results_ac/
+bash run_loop2_ac.sh qwen3.8-27b-short pv1        # one wording
+```
+
+Single runs and every flag are documented in [loop_pipeline/answer_loop/README.md](loop_pipeline/answer_loop/README.md).
+
+### 4. Gold score (after all answers)
+
+```bash
+python rescore_loop2.py --results loop_pipeline/results_self/qwen3.8-27b-short          # fixed naming
+python rescore_loop2.py --results loop_pipeline/results_self_free/qwen3.8-27b-thinking \
+    --mapping "Shape synthesis loop/Loop1_output_self/qwen3.8-27b-thinking/free/Hard/<run>/mapping_<model>.json"
+python "Shape synthesis loop/evaluate_shapes.py" --bundle <Loop 1 run folder> [--mapping <mapping.json>]
+```
+
+`rescore_loop2.py` adds `gold_result`, `gold_conforms`, `loop_vs_gold` and `outcome` to each final answer.
+It also grades every C+R choice. The old values are kept under `gold_before_rescore`.
+
+A free-naming result needs a mapping (standard term → the model's own term), in this format:
+`{"namespace": "...", "terms": {"<standard term>": "<own term>", ...}}`. The standard terms are in
+`Shape synthesis loop/concepts_hard.json`.
+
+### 5. Summaries
+
+```bash
+python summarize_loop2_ac.py                                                        # -> analysis_ac/
+python summarize_loop2_self.py --root loop_pipeline/results_self        --out analysis_self
+python summarize_loop2_self.py --root loop_pipeline/results_self_free   --out analysis_self_free
+python summarize_loop2_self.py --root loop_pipeline/results_stress_free --out analysis_stress_free
+```
+
+Each writes `summary.md`, `per_run.csv` and `per_case.csv`. **Success** = `solved` on a solvable problem
+or `unsolvable_correct` on an unsolvable one. **H** = harmonic mean of the solved rate and the detection
+rate.
+
+## Loop 2 variants: A, C and C+R
+
+| Variant | Loop 1 SHACL in the prompt | What checks the answer | Model may ask to revise the SHACL | Entry point |
+|---|---|---|---|---|
+| **A** | no | Loop 1 SHACL | no | `generated_shacl_loop --hide-shacl` |
+| **C** (V1) | yes | Loop 1 SHACL | no | `generated_shacl_loop` |
+| **C+R** | yes | Loop 1 SHACL | yes, with `### SHACL REVISION REQUEST` | `revision_loop` |
+| V2 (B) | yes (default) or the gold ontology (`--prompt-ontology gold`) | the gold SHACL | no | `gold_shacl_loop` |
+| **P** | the gold ontology (default) or a Loop 1 run (`--prompt-ontology loop1`) | the Python judge, no SHACL | no | `python_check_loop` |
+
+- **Trusted facts (V1, C, C+R, P).** Only the `:storedOn` decisions are read from the answer. Topics, sizes,
+  capacities etc. come from the problem file, so a model cannot change a capacity by restating it.
+- **C+R.** A revision request re-runs Loop 1 (call A', the shape model, T = 0.2). The author either keeps
+  its files (`KEEP`, with an explanation that goes back to call B) or revises them. A revision must pass
+  the self-test gate within 3 replies, otherwise it is rejected. An accepted revision applies to this
+  problem only. Revisions are saved in `<case>/revisions/rev<n>/`.
+- **loop vs gold.** `loop_vs_gold` compares the verdict of the model's own SHACL on the final answer with
+  the gold verdict: `both_pass`, `false_alarm` (own SHACL too strict), `false_accept` (own SHACL too
+  lenient) or `both_fail`.
+
+## Current results
+
+All runs: Hard, temperature 0.7, at most 5 Loop 2 rounds, one run per condition. The six wordings are
+paired representations of the same 20 instances, not independent samples.
+
+### A vs C on gold-gate shapes (upper bound, `analysis_ac/`)
+
+4 models × 6 wordings × 20 problems × 2 variants = 960 problem runs.
+
+| Model | Success C | Success A | Round-1 solved C / A | McNemar p (A vs C) |
+|---|---|---|---|---|
+| maki-chat | 95% | 95% | 75% / 67% | 1.000 |
+| qwen3.8-27b | 92% | 93% | 58% / 63% | 1.000 |
+| qwen3.8-27b-short | 96% | 93% | 67% / 60% | 0.549 |
+| qwen3.8-27b-thinking | 100% | 100% | 93% / 92% | 1.000 |
+
+Showing the SHACL in the prompt makes no significant difference to success.
+
+### Loop 1 with the self-test gate
+
+- **4 of 8 Loop 1 runs pass:** 3 of 4 with fixed naming, 1 of 4 with free naming (only qwen3.8-27b-thinking).
+- **Passing does not mean correct.** Against gold, the verified fixed-naming SHACL gets only 1–3 of 8
+  rules right. Every gap is too lenient (Rule 9 is missing in all of them) and none is too strict: the
+  self-tests check only the rules the model wrote, not the ones it left out.
+- Reruns with a 15-round cap did not help.
+
+### C+R on verified self-gate shapes, fixed naming (`analysis_self/`)
+
+| Model | Success | Requests | Revised / kept / rejected | Right requests | False alarms / accepts |
+|---|---|---|---|---|---|
+| qwen3.8-27b | 95% | 17 | 3 / 14 / 0 | 0 | 0 / 0 |
+| qwen3.8-27b-short | 100% | 17 | 8 / 9 / 0 | 0 | 0 / 0 |
+| qwen3.8-27b-thinking | 100% | 4 | 1 / 3 / 0 | 0 | 0 / 0 |
+
+The lenient shapes never disagreed with gold on a final answer, so C+R had nothing to repair. All
+requests were unneeded, and accepted revisions did not change the gold rule count (no shape drift).
+
+### Free naming and stress test (gold score pending)
+
+`analysis_self_free/` (verified free-naming shapes, qwen3.8-27b-thinking) and `analysis_stress_free/`
+(maki-chat, qwen3.8-27b, qwen3.8-27b-short with shapes that **failed** their own tests) show **0% solved**.
+That figure only means the answers are not scored yet. These solvable answers still have
+`"gold_pending": true` because no mapping exists yet. `UNSOLVABLE` answers are graded against the solver
+and are already final. Loop verdicts so far:
+
+- Verified free shapes (qwen3.8-27b-thinking): all 20 unsolvable problems are detected, and all 20 answers
+  to solvable problems pass the model's own SHACL. C and C+R behave the same.
+- Stress test: the broken SHACL blocks correct work in C (4 / 3 / 7 solvable problems need extra rounds),
+  and C+R does not repair it. Of 57 requests, 4 were accepted, 39 were KEEP and 14 were rejected, and
+  success did not change. 9 solvable problems were wrongly answered `UNSOLVABLE`.
+
+## Open work
+
+- **Mapping team:** write one `mapping.json` per free-naming Loop 1 ontology, then run `rescore_loop2.py`
+  and `summarize_loop2_self.py`. The bundles are listed in [HANDOFF_loop2_self_gate.md](HANDOFF_loop2_self_gate.md).
+  An accepted C+R revision may rename terms, so the Loop 1 mapping may not cover `revisions/rev<n>/`.
+- **Loop 1 team:** the self-check must catch missing rules (especially Rule 9), not only test the rules
+  the model wrote.
+- **C+R v2:** rerun C+R with the v2 prompts that are already in `revision.py`.
+- **Easy / Medium:** the six wordings exist only for Hard so far. Easy and Medium use the CSV wording.
+- `summarize_loop2_self.py` labels every setting "fixed naming" in the header of `summary.md`, including
+  the free-naming folders.
+
+## Tests
+
+```bash
+python -m pytest -q                                                    # everything, no API key needed
+python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py tests/test_revision_loop.py \
+    tests/test_run_pipeline.py                                         # Sprint 2 + run_pipeline.py
+python -m pytest -q tests/test_tiered_pipeline.py                      # Sprint 1 pipeline, ~1 minute
+```
+
+---
+
+## Reference: Sprint 1 baseline loop
+
+The Sprint 1 loop is still the basis of Loop 2: Loop 2 reuses its generation, feedback, answer format and
+confirmation protocol for `UNSOLVABLE`. Problem instances come from a generator, and an exact solver labels
+each instance as solvable or unsolvable, so every run can be compared with the ground truth.
+
+```bash
+cp loop_pipeline/configs/batch_loop.toml loop_pipeline/configs/my_test.toml   # edit models, case_ids, ...
 python loop_pipeline/run_batch.py loop_pipeline/configs/my_test.toml --tag my_test
-
-# 3. read loop_pipeline/results/{...}_my_test/summary.md
+# -> loop_pipeline/results/{YYYY-MM-DD_HHMM}_my_test/summary.md
 ```
 
-## The task: rules per difficulty
+### The task: rules per difficulty
 
 Each instance lists books (topic, optionally size, rare flag and series) and shelves (capacity,
 optionally size and collection). The model must store every book on a shelf. The rules file
@@ -121,12 +380,12 @@ without confirmation. The previous format ("return only Turtle", `UNSOLVABLE` fi
 Rule numbers are the same on every level, so statistics per rule stay comparable. Attributes that
 are not given take the defaults in the rules (size Normal, not rare, no series, collection General).
 
-## Running experiments
+### Running experiments
 
 There are two ways to run experiments. Each run is saved as one experiment folder under
 `loop_pipeline/results/` (see [Results](#results)).
 
-### `run_batch.py`: everything from the TOML file
+#### `run_batch.py`: everything from the TOML file
 
 ```bash
 python loop_pipeline/run_batch.py loop_pipeline/configs/my_test.toml --tag my_test --note "what I am testing"
@@ -143,7 +402,7 @@ python loop_pipeline/run_batch.py loop_pipeline/configs/my_test.toml --tag my_te
 Models, instances, rounds, temperature and feedback mode all come from the config.
 `[llm] model` can be one model or a list; the models run one after another on all selected instances.
 
-### `run_models.py`: models and rounds from the command line
+#### `run_models.py`: models and rounds from the command line
 
 ```bash
 python loop_pipeline/run_models.py --tag solv_unsolv --case-ids easy_001 easy_002 medium_001 medium_004 hard_001 hard_002
@@ -166,7 +425,7 @@ python loop_pipeline/run_models.py --models llama-3.3-70b gemma4-26b --max-round
 If `case_ids` are set in the config but `--case-ids` is not given, `--limit` still defaults to 1,
 so only the first matching instance per CSV file runs. Pass `--limit 0` to run all of them.
 
-### Which one to use
+#### Which one to use
 
 | | `run_batch.py` | `run_models.py` |
 |---|---|---|
@@ -178,7 +437,7 @@ so only the first matching instance per CSV file runs. Pass `--limit 0` to run a
 Both write the same output: a new folder `results/{YYYY-MM-DD_HHMM}_{tag}/` with `experiment.json`,
 `stats.jsonl`, `answers/`, `problems/` and `summary.md`.
 
-## Batch config (`batch_loop.toml`)
+### Batch config (`batch_loop.toml`)
 
 All paths are relative to `loop_pipeline/`. Copy `batch_loop.toml` and change only the values you need.
 Text values need double quotes, e.g. `case_ids = ["easy_001", "easy_004"]`.
@@ -204,7 +463,7 @@ The config is validated before anything runs: unknown difficulties, `max_rounds 
 `check = false` with `max_rounds > 1`, an unknown feedback mode, missing input files or an
 empty model list stop with an error.
 
-## Single-problem runs (`answer_generation.py`)
+### Single-problem runs (`answer_generation.py`)
 
 `answer_generation.py` runs the loop on one problem file, e.g. the example
 `pipeline_input/problem.txt` with the Hard rules. This is useful for debugging the checker or the feedback.
@@ -234,7 +493,7 @@ Output: answers go to `[output] dir` (default `loop_pipeline/`) as `{model}_roun
 `pipeline_input/problem.txt` is unsolvable (Series1 mixes Genetics and Physics), but it passes
 the pre-check, so it tests Rule 8.
 
-## Results
+### Results
 
 The completed five-model study is published in
 [Component Ablation: 30 October 2026](loop_pipeline/results/2026-10-30_component_ablation/README.md),
@@ -266,7 +525,7 @@ python loop_pipeline/summarize.py loop_pipeline/results/<folder> \
   --output loop_pipeline/analysis/<folder>/summary_timing_fixed.md
 ```
 
-### Run time (`experiment.json`)
+#### Run time (`experiment.json`)
 
 | Field | Meaning |
 |---|---|
@@ -281,7 +540,7 @@ python loop_pipeline/summarize.py loop_pipeline/results/<folder> \
 `experiment.json` is rewritten after each model, so an interrupted experiment keeps the times of the
 finished models. A model that stops with an error also gets its time, next to its entry in `errors`.
 
-### Statistics (`stats.jsonl`)
+#### Statistics (`stats.jsonl`)
 
 | Field | Meaning |
 |---|---|
@@ -331,7 +590,7 @@ runs.groupby(["difficulty", "expected_solvable"])["outcome"].value_counts()
 
 (`pandas` is not in `requirements.txt`; install it separately.)
 
-## How an answer is checked
+### How an answer is checked
 
 `loop_checker.check()` runs these steps:
 
@@ -346,7 +605,7 @@ runs.groupby(["difficulty", "expected_solvable"])["outcome"].value_counts()
 `verbalizer.py` turns the violations into the next user message: in `detailed` mode, one numbered
 sentence per violation (at most 20); in `raw` mode, the pySHACL report plus the parse/compare problems.
 
-## Instance generator and solver
+### Instance generator and solver
 
 ```bash
 python Problem_instance_generator/generate_instances.py --cases 20 --seed 42 [--out folder]
@@ -373,7 +632,7 @@ CSV columns: `case_id`, `difficulty`, `seed`, `solvable`, `passes_precheck`, `n_
 `check_assignment(problem, assignment)` (independent rule check) and `passes_precheck(problem)`
 (necessary conditions only, used by `precheck`).
 
-## Tests
+### Tests
 
 ```bash
 python -m pytest -q tests/test_tiered_pipeline.py      # no API key needed, ~1 minute
@@ -387,7 +646,7 @@ The tests cover:
 - the statistics fields;
 - the loop with a fake LLM.
 
-## Known limitations
+### Known limitations
 
 - `UNSOLVABLE` must be spelled exactly. Variants such as `UNSCOLVABLE`, `UN_SOLVABLE` or
   `UNSATISFIABLE` are counted as Turtle syntax errors, and the feedback then asks for valid Turtle.
