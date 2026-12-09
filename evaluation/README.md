@@ -1,5 +1,9 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+For Call C v2, the review of real mappings and RDFLib/SPARQL placement conversion,
+start with [the evaluation pipeline guide](PIPELINE.md). The original benchmark
+and its results below are preserved.
+
 This standalone evaluation component maps a Loop 1 ontology to the Sprint 1
 reference ontology. Each live trial makes **one completion request**, using the
 existing MAKI wrapper. Loop 1, Loop 2 and the existing gold checker are unchanged.
