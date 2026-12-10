@@ -1,4 +1,9 @@
-# Connected mapping and Gold evaluation
+# Bonus: connected mapping and Gold evaluation
+
+This module is optional. It does not replace the main `run_pipeline.py` entry
+point, change the default TOML or turn on extra API calls. The published results
+remain pinned to the earlier self-gate/stress snapshot; the newer syntax-gate/P
+settings in main are not covered by those measurements.
 
 `evaluation.evaluation_pipeline` is the unified entry point. It connects Call C,
 the existing answer parser, RDFLib/SPARQL CONSTRUCT, trusted facts, the original

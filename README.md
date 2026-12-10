@@ -37,6 +37,7 @@ problem ──► │ LLM ──► answer (Turtle | UNSOLVABLE) ──► own S
 - [Loop 2 variants: A, C and C+R](#loop-2-variants-a-c-and-cr)
 - [Current results](#current-results)
 - [Open work](#open-work)
+- [Bonus: Independent Evaluation (optional)](#bonus-independent-evaluation-optional)
 - [Tests](#tests)
 - [Reference: Sprint 1 baseline loop](#reference-sprint-1-baseline-loop)
 
@@ -320,6 +321,38 @@ and are already final. Loop verdicts so far:
 - **Easy / Medium:** the six wordings exist only for Hard so far. Easy and Medium use the CSV wording.
 - `summarize_loop2_self.py` labels every setting "fixed naming" in the header of `summary.md`, including
   the free-naming folders.
+
+## Bonus: Independent Evaluation (optional)
+
+The optional `evaluation/` module adds an independent post-run evaluation path:
+Call C mapping generator -> RDFLib/SPARQL CONSTRUCT -> trusted problem facts ->
+the existing Gold SHACL and Exact Solver. It does not replace `run_pipeline.py`,
+change `configs/pipeline.toml`, or enable additional calls in the default pipeline.
+
+The bonus includes mapping reliability/model-comparison reports, version-aware
+assignment scoring and operational loop-versus-Gold/request analysis. Its published
+220-case results use the saved Hard/pv1 self-gate and stress snapshot `03384098`;
+they do not evaluate the newer syntax-gate/P settings. Original experiment files
+and reports remain unchanged, including any pending scores in `result.json`.
+
+Replay the published bonus evaluation without an API key or new model calls:
+
+```bash
+python -m evaluation.evaluation_pipeline \
+  --source-ref 03384098 \
+  --mapping-cache evaluation/results/connected_evaluation_2026-12-09/mapping_cache \
+  --output /tmp/bonus-evaluation-replay
+```
+
+Outputs are written to a new directory. Live mapping requires the explicit
+`--generate-missing` flag; starting new experiments requires `--run-loop2-model`.
+The supplied cache includes one separately reviewed mapping override, with its
+original LLM failure retained; it is not an unaided automatic-mapping success.
+Full SHACL behavior/repair scoring and the Max frontend are not integrated here.
+
+See [Bonus evaluation guide](evaluation/CONNECTED_EVALUATION.md),
+[Pipeline overview](evaluation/PIPELINE.md), and
+[220-case report](evaluation/results/connected_evaluation_2026-12-09/REPORT.md).
 
 ## Tests
 
