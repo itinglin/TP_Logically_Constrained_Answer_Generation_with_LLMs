@@ -1,4 +1,11 @@
-"""Shared CLI and orchestration for the Sprint 2 answer loops: V2 (B), variants A and C, and C+R."""
+"""Shared CLI and orchestration for the Sprint 2 answer loops.
+
+check (the validator inside the loop):
+    loop1   the SHACL of a saved Loop 1 run: variants C, A (--hide-shacl) and C+R (revisable)
+    gold    the team's gold SHACL (loop_pipeline/shacl.ttl): V2, loop2_variant "B"
+    python  the independent Python judge (solver.check_assignment), no SHACL: loop2_variant "P"
+Every final answer gets the same gold score, whatever check ran in the loop.
+"""
 
 import argparse
 from dataclasses import replace
@@ -11,7 +18,7 @@ from tempfile import mkdtemp
 
 from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, check_max_tokens, outcome, run_loop
 
-from .checking import AnswerChecker
+from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
 from .problems import PIPELINE, ROOT, VARIANTS, ProblemCase
 from .revision import REVISION_INSTRUCTIONS, TESTS_FILE, RevisionChecker, contains_answer
@@ -19,6 +26,8 @@ from .vocabulary import ShapeBundle, Vocabulary, find_bundles, load_mapping, ont
 
 LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
 LOOP1_SELF = ROOT / "Shape synthesis loop" / "Loop1_output_self"  # Loop 1 with the self-test gate
+LOOP1_SYNTAX = ROOT / "Shape synthesis loop" / "Loop1_output_syntax"  # Loop 1 with the syntax gate (check 1)
+CHECKS = ("loop1", "gold", "python")
 DEFAULT_MODEL = "maki-chat"
 
 GIVEN_IDS = "Include every book and every shelf of the problem with exactly the IDs and values given:"
@@ -61,6 +70,8 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False)
     revisable=True is variant C+R: the prompt of C plus the instructions for a revision request.
     """
     extra = REVISION_INSTRUCTIONS if revisable else ""
+    shacl_label = ("\n\nSHACL shapes for this ontology:\n\n" if is_gold_bundle(bundle)
+                   else "\n\nGenerated SHACL for this ontology:\n\n")
     vocabulary = bundle.vocabulary
     answer_format = OUTPUT_FORMAT.replace("http://example.org/bookshelf#", str(vocabulary.namespace))
     if case.variant == "pv2c":
@@ -74,14 +85,14 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False)
                 ANONYMOUS_IDS.replace("\n", " ") + " Include:")
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
-            prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+            prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     if bundle.mapping_source == "call_b":
         # The model maps the standard names itself and reports the mapping in its answer.
         answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
-            prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+            prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     rules = vocabulary.model_terms(rules)
     answer_format = vocabulary.model_terms(answer_format)
@@ -91,7 +102,7 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False)
         if renamed:
             prompt += "\n\nVocabulary used in this answer (standard label -> Turtle name):\n" + "\n".join(renamed)
     if show_shacl:
-        prompt += "\n\nGenerated SHACL for this ontology:\n\n" + bundle.shacl.read_text(encoding="utf-8")
+        prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
     return prompt + extra
 
 
@@ -111,9 +122,20 @@ def loop_vs_gold(round_result, gold_result):
         (bool(round_result["conforms"]), bool(gold_result["conforms"]))]
 
 
-def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=True, revisable=False,
-             score_vocabulary=None, defer_gold=False):
+def resolve_check(check, gold_in_loop):
+    """check wins; gold_in_loop (the older boolean) maps to "gold" / "loop1"."""
+    check = check or ("gold" if gold_in_loop else "loop1")
+    if check not in CHECKS:
+        raise ValueError(f"check must be one of {CHECKS}, not {check!r}")
+    return check
+
+
+def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client=None, show_shacl=True,
+             revisable=False, score_vocabulary=None, defer_gold=False):
     """Run the shared feedback loop and judge its final answer.
+
+    check: "loop1" (Loop 1 SHACL), "gold" (gold SHACL) or "python" (Python judge) in the loop;
+    gold_in_loop=True is the older spelling of check="gold".
 
     defer_gold: no gold score at all while the run is going on, not even for logging; the final answer and
     every C+R choice are scored after the run with rescore_loop2.py (result.json: gold_pending).
@@ -122,11 +144,15 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=
     for a revision of the Loop 1 files at any time; the request re-runs Loop 1 (see revision.py).
     The run is scored on its last answer, which is not the last reply when that reply had none.
     """
-    if revisable and (gold_in_loop or not show_shacl):
+    check = resolve_check(check, gold_in_loop)
+    if revisable and (check != "loop1" or not show_shacl):
         raise ValueError("SHACL revision (C+R) needs the generated SHACL in the loop and in the prompt")
+    if not show_shacl and check != "loop1":
+        raise ValueError("hiding the SHACL (variant A) applies to the Loop 1 SHACL check only")
     checker = AnswerChecker(bundle, case, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
     ontology = bundle.ontology.read_text(encoding="utf-8")
-    mode = "gold_shacl" if gold_in_loop else "revision_shacl" if revisable else "generated_shacl"
+    mode = {"gold": "gold_shacl", "python": "python_check"}.get(
+        check, "revision_shacl" if revisable else "generated_shacl")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
                                 score_vocabulary=score_vocabulary, defer_gold=defer_gold) if revisable else None)
     run_info = {
@@ -144,7 +170,9 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=
         "difficulty": bundle.status["difficulty"],
         "naming": bundle.status["naming"],
         "validator": mode,
-        "loop2_variant": "B" if gold_in_loop else "C+R" if revisable else ("C" if show_shacl else "A"),
+        "loop2_variant": {"gold": "B", "python": "P"}.get(check) or ("C+R" if revisable else ("C" if show_shacl else "A")),
+        "check": check,
+        "prompt_ontology": "gold" if is_gold_bundle(bundle) else "loop1",
         "shacl_in_prompt": show_shacl,
         "expected_solvable": case.expected_solvable,
         "feedback_mode": cfg["feedback"]["mode"],
@@ -157,7 +185,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
         system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable),
-        check_answer=checker.gold if gold_in_loop else revision or checker.generated,
+        check_answer={"gold": checker.gold, "python": checker.python}.get(check) or revision or checker.generated,
     )
 
     # C+R: the last reply may be a revision; the run is scored on the last answer.
@@ -196,10 +224,16 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop, client=None, show_shacl=
     }
 
 
-def main(*, gold_in_loop, revisable=False, argv=None):
-    description = ("Gold SHACL feedback on every answer round." if gold_in_loop else
-                   "Generated SHACL feedback; the model may revise its own SHACL (C+R), final Gold check."
-                   if revisable else "Generated SHACL feedback with a final independent Gold check.")
+DESCRIPTIONS = {
+    "gold": "Gold SHACL feedback on every answer round.",
+    "python": "Python rule-check feedback (no SHACL) on every answer round, final Gold check.",
+    "loop1": "Generated SHACL feedback with a final independent Gold check.",
+}
+
+
+def build_parser(check, revisable=False):
+    description = ("Generated SHACL feedback; the model may revise its own SHACL (C+R), final Gold check."
+                   if revisable else DESCRIPTIONS[check])
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--difficulty", choices=("Easy", "Medium", "Hard"), default="Hard")
     selection = parser.add_mutually_exclusive_group()
@@ -212,12 +246,17 @@ def main(*, gold_in_loop, revisable=False, argv=None):
     # Defaults = main pipeline (P3): self-gate shapes, free naming, mapping written by call B,
     # every verified Loop 1 run. Upper bound (P1 / P2): --shape-gate gold --naming fixed.
     parser.add_argument("--naming", choices=("fixed", "free"), default="free", help="Loop 1 naming mode")
-    parser.add_argument("--shape-gate", choices=("gold", "self"), default="self",
-                        help="Which Loop 1 results to load: self-test gate (Loop1_output_self, default) "
-                             "or gold-judge gate (Loop1_output, upper bound)")
+    parser.add_argument("--shape-gate", choices=("gold", "self", "syntax"), default="self",
+                        help="Which Loop 1 results to load: self-test gate (Loop1_output_self, default), "
+                             "syntax gate (Loop1_output_syntax) or gold-judge gate (Loop1_output, upper bound)")
     parser.add_argument("--shape-run", default="all",
-                        help="Self gate: 'all' verified Loop 1 runs (default) or the name of one run folder")
+                        help="Self / syntax gate: 'all' verified Loop 1 runs (default) or the name of one run folder")
     parser.add_argument("--bundle", type=Path, help="Explicit Loop 1 output directory (one run)")
+    parser.add_argument("--prompt-ontology", choices=("gold", "loop1"),
+                        default="gold" if check == "python" else "loop1",
+                        help="Gold or Python check only: show the gold ontology (no Loop 1 run needed) or the "
+                             "ontology and SHACL of a saved Loop 1 run in the prompt (default: "
+                             + ("gold" if check == "python" else "loop1") + ")")
     parser.add_argument("--mapping", type=Path,
                         help="mapping.json from call C (variant); without it, free naming lets call B "
                              "write the mapping in every answer")
@@ -238,8 +277,11 @@ def main(*, gold_in_loop, revisable=False, argv=None):
                              "(it still checks every answer in the loop)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
-    args = parser.parse_args(argv)
+    return parser
 
+
+def prepare(args, parser, check, revisable=False):
+    """Validate the parsed arguments and load everything a run needs. Errors go to parser.error."""
     level = args.difficulty
     variant = args.variant or ("pv1" if level == "Hard" else "csv")
     if level != "Hard" and variant != "csv":
@@ -249,8 +291,8 @@ def main(*, gold_in_loop, revisable=False, argv=None):
     rounds = args.max_rounds if args.max_rounds is not None else (1 if args.answer_file else 3)
     if rounds < 1:
         parser.error("--max-rounds must be at least 1.")
-    if args.hide_shacl and (gold_in_loop or revisable):
-        parser.error("--hide-shacl applies to the generated-SHACL loop only (variant A, not B or C+R).")
+    if args.hide_shacl and (check != "loop1" or revisable):
+        parser.error("--hide-shacl applies to the generated-SHACL loop only (variant A, not B, P or C+R).")
     if args.answer_file and (case_ids is None or len(case_ids) != 1 or len(variants) != 1):
         parser.error("--answer-file requires a single case and variant.")
     if args.answer_file and not args.answer_file.is_file():
@@ -258,10 +300,14 @@ def main(*, gold_in_loop, revisable=False, argv=None):
     if (not args.answer_file or rounds > 1) and not os.getenv("MAKI_API_KEY"):
         parser.error("Set MAKI_API_KEY for a model run, or use --answer-file to check a saved response.")
 
-    if args.bundle:
+    gold_prompt = check != "loop1" and args.prompt_ontology == "gold"
+    if gold_prompt:
+        bundle_dirs = []
+    elif args.bundle:
         bundle_dirs = [args.bundle]
-    elif args.shape_gate == "self":
-        level_dir = LOOP1_SELF / args.shape_model / args.naming / level
+    elif args.shape_gate in ("self", "syntax"):
+        root = LOOP1_SELF if args.shape_gate == "self" else LOOP1_SYNTAX
+        level_dir = root / args.shape_model / args.naming / level
         bundle_dirs = find_bundles(level_dir) if args.shape_run == "all" else [level_dir / args.shape_run]
         if not bundle_dirs:
             parser.error(f"No verified Loop 1 run in {level_dir}. Run Loop 1 first: "
@@ -279,11 +325,17 @@ def main(*, gold_in_loop, revisable=False, argv=None):
     if args.mapping and len(bundle_dirs) > 1:
         parser.error("--mapping belongs to one Loop 1 run: add --shape-run NAME or --bundle.")
     try:
-        if args.allow_unverified and args.shape_run == "all" and not args.bundle:
+        if args.allow_unverified and args.shape_run == "all" and not args.bundle and not gold_prompt:
             parser.error("--allow-unverified needs one Loop 1 run: add --shape-run NAME or --bundle.")
         own = args.loop_mapping == "none"
-        bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
-                                    require_verified=not args.allow_unverified) for d in bundle_dirs]
+        if own and check != "loop1":
+            parser.error("--loop-mapping none applies to the Loop 1 SHACL check only: the gold and Python "
+                         "checks need the answer in the standard names.")
+        if gold_prompt:
+            bundles = [gold_bundle(level)]
+        else:
+            bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
+                                        require_verified=not args.allow_unverified) for d in bundle_dirs]
         score_vocabulary = None
         if own:
             if any(b.status["naming"] != "free" for b in bundles):
@@ -303,25 +355,42 @@ def main(*, gold_in_loop, revisable=False, argv=None):
         check_max_tokens(llm, "answer loop")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
+            "score_vocabulary": score_vocabulary}
 
+
+def run(args, prepared, check, revisable=False):
+    """Run every case with every bundle; returns the new output folder."""
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    mode = ("gold_shacl" if gold_in_loop else "revision_shacl" if revisable else
-            "generated_shacl_hidden" if args.hide_shacl else "generated_shacl")
+    mode = {"gold": "gold_shacl", "python": "python_check"}.get(check) or (
+        "revision_shacl" if revisable else "generated_shacl_hidden" if args.hide_shacl else "generated_shacl")
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output = Path(mkdtemp(prefix=f"{stamp}_{mode}_", dir=args.output_dir))
+    bundles = prepared["bundles"]
     for bundle in bundles:
-        print(f"Loop 1 shapes: {bundle.ontology.parent} (mapping: {bundle.mapping_source})")
+        print(f"Prompt ontology and shapes: {bundle.ontology.parent} (mapping: {bundle.mapping_source})")
         bundle_output = output / bundle.name if len(bundles) > 1 else output
         bundle_output.mkdir(exist_ok=True)
-        run_bundle(bundle, cases, rules, llm, rounds, args.answer_file, bundle_output, gold_in_loop,
-                   show_shacl=not args.hide_shacl, revisable=revisable, score_vocabulary=score_vocabulary,
-                   defer_gold=args.defer_gold)
+        run_bundle(bundle, prepared["cases"], prepared["rules"], prepared["llm"], prepared["rounds"],
+                   args.answer_file, bundle_output, check=check, show_shacl=not args.hide_shacl,
+                   revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold)
     print(f"Results: {output}")
+    return output
 
 
-def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop, show_shacl=True,
-               revisable=False, score_vocabulary=None, defer_gold=False):
+def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
+    """Command line of the answer loops. Returns the output folder."""
+    check = resolve_check(check, gold_in_loop)
+    parser = build_parser(check, revisable)
+    args = parser.parse_args(argv)
+    prepared = prepare(args, parser, check, revisable)
+    return run(args, prepared, check, revisable)
+
+
+def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
+               revisable=False, score_vocabulary=None, defer_gold=False, check=None):
     """Run every case with one Loop 1 result and write one folder per case."""
+    check = resolve_check(check, gold_in_loop)
     for case in cases:
         case_dir = output / case.label
         case_dir.mkdir()
@@ -332,7 +401,7 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             "feedback": {"mode": "detailed"},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
-        result = run_case(case, bundle, rules, cfg, gold_in_loop=gold_in_loop, show_shacl=show_shacl,
+        result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,
                           revisable=revisable, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
         (case_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         shown = result["outcome"] if not result["gold_pending"] else f"gold pending, loop: {result['loop_outcome']}"

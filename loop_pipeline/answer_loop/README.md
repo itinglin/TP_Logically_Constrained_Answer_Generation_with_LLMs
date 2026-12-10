@@ -8,7 +8,7 @@ Loop 1 prepares two files per difficulty. The ontology defines the words an answ
 
 ## Sprint 2 experiment options
 
-Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2** and `revision_loop` for **C+R** (V1 in which the model may revise its own SHACL, see below). All default to Hard and accept the options below.
+Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2**, `python_check_loop` for **P** (the independent Python judge, `solver.check_assignment`, checks every answer; no SHACL) and `revision_loop` for **C+R** (V1 in which the model may revise its own SHACL, see below). All default to Hard and accept the options below. The same runs can be configured in one TOML with `run_pipeline.py` (see the main README).
 
 | Option | What it changes | Default |
 | --- | --- | --- |
@@ -18,7 +18,8 @@ Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2** 
 | `--model NAME` | Chooses the model that answers this run. | `maki-chat` |
 | `--shape-model NAME` | Chooses whose previously saved Loop 1 files to load, for example `maki-chat`, `qwen3.5-122b` or `qwen3.8-27b-thinking`. | `maki-chat` |
 | `--difficulty LEVEL` | `Easy`, `Medium` or `Hard`. | `Hard` |
-| `--shape-gate self\|gold` | Loads Loop 1 results from the self-test gate (`Loop1_output_self/<model>/<naming>/<level>/`, main pipeline) or from the gold-judge gate (`Loop1_output/`, upper bound). | `self` |
+| `--shape-gate self\|syntax\|gold` | Loads Loop 1 results from the self-test gate (`Loop1_output_self/<model>/<naming>/<level>/`, main pipeline), the syntax gate (`Loop1_output_syntax/...`, check 1) or the gold-judge gate (`Loop1_output/`, upper bound). | `self` |
+| `--prompt-ontology gold\|loop1` | `gold_shacl_loop` and `python_check_loop` only: show the gold ontology (`pipeline_input/Ontology.ttl`, no Loop 1 run needed) or the ontology and SHACL of the selected Loop 1 run in the prompt. | `loop1` for V2, `gold` for P |
 | `--naming free\|fixed` | Loads free-name or fixed-name Loop 1 results. | `free` |
 | `--shape-run all\|NAME` | Self gate: runs every verified Loop 1 run (one output subfolder per run) or one run folder. | `all` |
 | `--mapping FILE` | Variant (P4): a `mapping.json` from call C for one Loop 1 run. Without it, call B writes the mapping. | none |

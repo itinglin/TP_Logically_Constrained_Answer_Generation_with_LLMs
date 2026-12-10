@@ -314,3 +314,76 @@ def test_cli_defaults_to_the_main_pipeline(tmp_path, monkeypatch):
     result_file, = (tmp_path / "res").glob("*/easy_001_csv/result.json")
     result = json.loads(result_file.read_text(encoding="utf-8"))
     assert result["mapping_source"] == "call_b" and result["outcome"] == "solved"
+
+
+# ---------------------------------------------------------------- Python check, gold prompt ontology
+
+def answer_with(case, assignment):
+    return f"```turtle\n{solution_to_turtle(case.facts, assignment)}```"
+
+
+def test_python_check_accepts_a_solution_and_names_the_broken_rules():
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    case, _ = case_for(case_id=next(f"hard_{n:03d}" for n in range(1, 21)
+                                    if case_for(case_id=f"hard_{n:03d}")[0].expected_solvable))
+    checker = AnswerChecker(gold_bundle("Hard"), case)
+    assert checker.python(answer_for(case))["conforms"]
+
+    solution = solve(case.facts)
+    first_shelf = next(iter(case.facts["shelves"]))
+    crowded = checker.python(answer_with(case, {book: first_shelf for book in solution}))
+    assert not crowded["conforms"] and "Rule 4" in {v["rule"] for v in crowded["violations"]}
+    assert {v["source"] for v in crowded["violations"]} == {"python"}
+
+    missing_book = next(iter(solution))
+    partial = checker.python(answer_with(case, {b: s for b, s in solution.items() if b != missing_book}))
+    assert any(v["rule"] == "Rule 2" and missing_book in v["message"] for v in partial["violations"])
+
+
+def test_gold_bundle_needs_no_loop1_folder_and_labels_its_shacl():
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    from loop_pipeline.answer_loop.runner import make_prompt
+    case, rules = case_for()
+    bundle = gold_bundle("Hard")
+    prompt = make_prompt(rules, bundle.ontology.read_text(encoding="utf-8"), bundle, case)
+    assert "SHACL shapes for this ontology" in prompt and "Generated SHACL" not in prompt
+
+
+def test_python_check_loop_gives_feedback_and_is_scored_with_gold(tmp_path):
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    case, rules = case_for("Easy", "csv", "easy_001")
+    if not case.expected_solvable:
+        case, rules = case_for("Easy", "csv", "easy_002")
+    solution = solve(case.facts)
+    shelf = next(iter(case.facts["shelves"]))
+    client = FakeLLM([answer_with(case, {book: shelf for book in solution}), answer_for(case)])
+    result = run_case(case, gold_bundle("Easy"), rules, config(tmp_path), check="python", client=client)
+    assert result["loop2_variant"] == "P" and result["validator"] == "python_check"
+    assert result["check"] == "python" and result["prompt_ontology"] == "gold"
+    assert result["rounds"] == 2 and result["outcome"] == "solved" and result["loop_vs_gold"] == "both_pass"
+    assert "Rule" in client.calls[1]["messages"][-1]["content"]
+
+
+def test_python_cli_runs_without_any_loop1_result(tmp_path, monkeypatch):
+    from loop_pipeline.answer_loop import runner
+    monkeypatch.setattr(runner, "LOOP1_SELF", tmp_path / "missing")
+    monkeypatch.setattr(runner, "LOOP1", tmp_path / "missing")
+    case, _ = case_for("Easy", "csv")
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text(answer_for(case) if case.expected_solvable else "UNSOLVABLE", encoding="utf-8")
+    output = runner.main(check="python", argv=["--difficulty", "Easy", "--answer-file", str(answer_file),
+                                               "--output-dir", str(tmp_path / "res")])
+    result = json.loads((output / "easy_001_csv" / "result.json").read_text(encoding="utf-8"))
+    assert result["loop2_variant"] == "P" and result["shape_model"] == "gold"
+    assert result["shape_run"] == "pipeline_input"   # the gold ontology's folder, no Loop 1 run
+    assert result["prompt_ontology"] == "gold" and "_python_check_" in output.name
+
+
+def test_hide_shacl_and_loop_mapping_none_are_refused_with_the_python_check(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text("UNSOLVABLE", encoding="utf-8")
+    base = ["--difficulty", "Easy", "--answer-file", str(answer_file), "--output-dir", str(tmp_path)]
+    for extra in (["--hide-shacl"], ["--loop-mapping", "none"]):
+        with pytest.raises(SystemExit):
+            runner.main(check="python", argv=base + extra)

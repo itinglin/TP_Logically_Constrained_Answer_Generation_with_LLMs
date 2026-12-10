@@ -12,6 +12,8 @@ in a real deployment. This gate only uses what the LLM wrote itself:
                  its SHACL must accept every valid example and reject every invalid one
                  with a shape of the rule the example is about
 
+With syntax_only=True (gate = "syntax", check 1) only steps 1 and 2 run.
+
 Nothing here reads concepts_*.json, checker.py, mutations.py or the gold SHACL. The
 gold-judge gate is still useful afterwards as an evaluation of the result
 (evaluate_shapes.py), but it never sends feedback in this mode.
@@ -130,17 +132,24 @@ def rules_of_result(shapes, report, result):
     return {int(n) for text in texts for n in _RULE_REF.findall(text)}
 
 
-def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print):
+def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
+              syntax_only=False):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
-    ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback"."""
-    report = {"passed": False, "failed_stage": None, "verdicts": {}, "details": [], "problems": []}
+    ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
+
+    syntax_only=True is check 1, the syntax gate (gate = "syntax"): only steps 1 and 2 run (ontology and
+    SHACL syntax, terms, SPARQL, meta-SHACL); there is no rule coverage and there are no self-tests, so
+    tests may be None.
+    """
+    report = {"passed": False, "failed_stage": None, "verdicts": {}, "details": [], "problems": [],
+              "gate": "syntax" if syntax_only else "self"}
 
     def finish(stage=None, problems=()):
         report["failed_stage"] = stage
         report["passed"] = stage is None
         report["problems"] = list(problems)
         report["feedback"] = None if stage is None else build_feedback(report)
-        log(f"    SELF GATE: {'PASS' if stage is None else 'FAIL at ' + stage}")
+        log(f"    {'SYNTAX' if syntax_only else 'SELF'} GATE: {'PASS' if stage is None else 'FAIL at ' + stage}")
         return report
 
     # 1. ontology
@@ -181,6 +190,9 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
             validate(Graph(), shacl_graph=shapes, meta_shacl=True)
         except Exception as e:
             return finish("meta_shacl", ["The shapes are not well-formed SHACL: " + " ".join(str(e).split())[:600]])
+
+    if syntax_only:   # check 1: the files are well-formed; nothing is said about the rules
+        return finish()
 
     # 3. every rule has a shape
     described = {int(n) for o in shapes.objects(None, SH.description) for n in _RULE_REF.findall(str(o))}
@@ -253,7 +265,9 @@ def build_feedback(report):
     lines = ["Your files did not pass the check."]
     if report["failed_stage"] != "self_tests":
         lines += [""] + [f"- {p}" for p in report["problems"]]
-        lines += ["", "Fix this and reply again with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."]
+        sections = ("both sections (### ONTOLOGY, ### SHACL)" if report.get("gate") == "syntax"
+                    else "all three sections (### ONTOLOGY, ### SHACL, ### TESTS)")
+        lines += ["", f"Fix this and reply again with {sections}."]
         return "\n".join(lines)
     ok = [r for r, v in report["verdicts"].items() if v == "OK"]
     lines.append("Your SHACL and your own examples disagree for these rules. For each one, decide which of the two "

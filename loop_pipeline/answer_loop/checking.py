@@ -1,4 +1,4 @@
-"""Round checks and final scoring with Loop 1 SHACL or the team's gold SHACL and trusted facts."""
+"""Round checks and final scoring with Loop 1 SHACL, the team's gold SHACL or the Python judge, and trusted facts."""
 
 from collections import defaultdict, deque
 
@@ -11,13 +11,28 @@ from loop_pipeline.loop_checker import (
     shacl_check, short, violation,
 )
 
+from Problem_instance_generator.solver import check_assignment
+
 from .mapping_call import load_concepts, mapping_from_answer
 from .problems import PIPELINE
-from .vocabulary import Vocabulary
+from .vocabulary import ShapeBundle, Vocabulary
 
 GOLD_ONTOLOGY = PIPELINE / "pipeline_input" / "Ontology.ttl"
 GOLD_SHACL = PIPELINE / "shacl.ttl"
 BOOK_PROPERTIES = ("topic", "size", "rare", "series")
+GOLD_RUN = "gold_ontology"   # ShapeBundle.name of gold_bundle()
+
+
+def gold_bundle(difficulty):
+    """The team's ontology and SHACL as a Loop 1 bundle: the prompt source when Loop 2 runs without any
+    Loop 1 result (--prompt-ontology gold). Fixed names, so no mapping is needed."""
+    status = {"model": "gold", "difficulty": difficulty, "naming": "fixed", "gate": "gold", "verified": True,
+              "fact_rules": False, "experiment_id": None}
+    return ShapeBundle(GOLD_ONTOLOGY, GOLD_SHACL, status, Vocabulary(EX, {}))
+
+
+def is_gold_bundle(bundle):
+    return bundle.ontology == GOLD_ONTOLOGY and bundle.shacl == GOLD_SHACL
 
 
 def anonymous_book_facts(graph, facts):
@@ -76,6 +91,8 @@ class AnswerChecker:
 
     generated()  V1 loop check: model decisions + trusted facts, Loop 1 SHACL
     gold()       V2 loop check: the full answer + given facts, gold SHACL (Sprint 1 style)
+    python()     Python loop check: model decisions + trusted facts, the independent Python judge
+                 (solver.check_assignment), no SHACL
     score()      final score of every version: model decisions + trusted facts, gold SHACL
 
     With bundle.mapping_source == "call_b" every answer must carry its own ### MAPPING section;
@@ -145,6 +162,39 @@ class AnswerChecker:
                 return self._with_issues(result, issues, vocabulary)
             expected = build_expected_graph(matched)
         return self._validate(result, graph + expected, GOLD_SHACL, GOLD_ONTOLOGY, vocabulary)
+
+    def python(self, answer):
+        """Python round: the model's :storedOn decisions checked by the independent rule judge, no SHACL.
+
+        Like V1 the facts are trusted data from the problem file; only the placements come from the answer.
+        """
+        if self.own:
+            raise ValueError("the Python check needs a mapping in the loop (not --loop-mapping none)")
+        graph, result, vocabulary = self._parse(answer)
+        if graph is None:
+            return result
+        _, facts, issues = self._decision_graph(graph, vocabulary)
+        if issues:
+            return self._with_issues(result, issues, vocabulary)
+        gold_graph = vocabulary.translate(graph, to_gold=True)
+        assignment = {}
+        for book, shelf in gold_graph.subject_objects(EX.storedOn):
+            book_id, shelf_id = str(book)[len(EX):], str(shelf)[len(EX):]
+            if book_id in facts["books"] and shelf_id in facts["shelves"]:
+                if book_id in assignment and assignment[book_id] != shelf_id:
+                    result["violations"].append(violation(
+                        "python", "Rule 2", book_id, f"{book_id} is stored on more than one shelf",
+                    ))
+                assignment.setdefault(book_id, shelf_id)
+        problem = {**facts, "topics": facts.get("topics") or self.case.facts.get("topics", {})}
+        for rule, message in check_assignment(problem, assignment):
+            result["violations"].append(violation("python", rule, None, message))
+        for issue in result["violations"]:
+            issue["message"] = vocabulary.model_terms(issue["message"], feedback=True)
+            if issue["focus"]:
+                issue["focus"] = vocabulary.model_terms(issue["focus"], feedback=True)
+        result.update(conforms=not result["violations"], raw_report="")
+        return result
 
     # ------------------------------------------------------------ helpers
 
