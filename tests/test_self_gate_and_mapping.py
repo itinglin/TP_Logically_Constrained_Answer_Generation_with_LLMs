@@ -157,3 +157,64 @@ def test_repeated_self_gate_runs_are_kept_apart(tmp_path):
     (exp_dir / "experiment.json").write_text(json.dumps({"experiment_id": "exp"}), encoding="utf-8")
     summary = shape_loop.write_summary(exp_dir)
     assert "scripted run 1" in summary and "scripted run 2" in summary
+
+
+# ---------------------------------------------------------------- check 1: syntax gate
+
+EMPTY_SHACL = "@prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+
+
+def syntax_reply(shacl=None):
+    shacl = (EASY / "SHACL.ttl").read_text(encoding="utf-8") if shacl is None else shacl
+    return ("### ONTOLOGY\n```turtle\n" + (EASY / "Ontology.ttl").read_text(encoding="utf-8") + "\n```\n"
+            "### SHACL\n```turtle\n" + shacl + "\n```\n")
+
+
+def test_syntax_gate_accepts_well_formed_files_without_rule_shapes_or_tests():
+    report = self_gate.self_gate(EASY / "Ontology.ttl", EMPTY_SHACL, None, "Easy", log=lambda *_: None,
+                                 syntax_only=True)
+    assert report["passed"] and report["gate"] == "syntax" and report["verdicts"] == {}
+    # the self gate rejects the same files: no shape per rule
+    report = self_gate.self_gate(EASY / "Ontology.ttl", EMPTY_SHACL, [], "Easy", log=lambda *_: None)
+    assert not report["passed"] and report["failed_stage"] == "rule_coverage"
+
+
+def test_syntax_gate_rejects_broken_turtle_and_asks_for_two_sections():
+    report = self_gate.self_gate(EASY / "Ontology.ttl", EMPTY_SHACL + ":S a sh:NodeShape ;", None, "Easy",
+                                 log=lambda *_: None, syntax_only=True)
+    assert report["failed_stage"] == "shacl_syntax"
+    assert "both sections (### ONTOLOGY, ### SHACL)" in report["feedback"] and "TESTS" not in report["feedback"]
+
+
+def test_shape_loop_syntax_gate_publishes_apart_without_tests(tmp_path):
+    cfg = {
+        "llm": {"model": ["scripted"], "temperature": 0.2},
+        "input": {"rules_files": {"Easy": SHAPES / "rules" / "rules_easy.txt"}},
+        "run": {"difficulties": ["Easy"], "max_rounds": 2, "naming": "fixed", "fact_rules": True,
+                "history": "last", "unstick_temperature": 0.8, "gate": "syntax"},
+        "gate": {"seeds": 1, "inference": "light", "jobs": 1, "meta_shacl": True, "keep_test_files": False,
+                 "seed_base": 1000},
+        "output": {"loop1_dir": tmp_path / "Loop1_output", "loop1_self_dir": tmp_path / "Loop1_output_self",
+                   "loop1_syntax_dir": tmp_path / "Loop1_output_syntax"},
+    }
+    shape_loop.check_gate(cfg["run"])
+    assert cfg["run"]["fact_rules"] is False
+    client = FakeLLM([syntax_reply("@prefix sh: <http://www.w3.org/ns/shacl#> .\n:S a sh:NodeShape ;"),
+                      syntax_reply()])
+    result = shape_loop.run_shape_loop(cfg, client, "scripted", "Easy", tmp_path / "run", tmp_path / "stats.jsonl",
+                                       {"experiment_id": "test"})
+    assert result["outcome"] == "verified" and result["rounds"] == 2 and result["verified"]
+    system = client.calls[0]["messages"][0]["content"]
+    assert "### TESTS" not in system and "### MAPPING" not in system
+    assert "### SHACL" in client.calls[1]["messages"][-1]["content"]
+    target = tmp_path / "Loop1_output_syntax" / "scripted" / "fixed" / "Easy" / "test_r1"
+    assert result["published_dir"] == str(target)
+    status = json.loads((target / "status.json").read_text(encoding="utf-8"))
+    assert status["gate"] == "syntax" and status["verified"]
+    assert (target / "SHACL.ttl").is_file() and not (target / "Tests.md").exists()
+    assert not (tmp_path / "Loop1_output").exists() and not (tmp_path / "Loop1_output_self").exists()
+
+
+def test_gate_must_be_known():
+    with pytest.raises(ValueError):
+        shape_loop.check_gate({"gate": "syntax-only", "fact_rules": False})

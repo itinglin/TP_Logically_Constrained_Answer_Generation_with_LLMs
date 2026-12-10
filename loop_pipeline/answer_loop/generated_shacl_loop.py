@@ -3,4 +3,4 @@
 from .runner import main
 
 if __name__ == "__main__":
-    main(gold_in_loop=False)
+    main(check="loop1")
