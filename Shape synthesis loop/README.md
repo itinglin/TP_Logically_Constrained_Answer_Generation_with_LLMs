@@ -14,45 +14,6 @@ rules_{level}.txt ──► LLM ──► ontology + SHACL ──► gate ──
 the gate passed. These files are the input of Loop 2. A verified result is never replaced by an
 unverified one.
 
-## Three gates: `syntax`, `self` and `gold`
-
-| `[run] gate` / `--gate` | Check | What decides that the shapes are accepted | Output folder |
-|---|---|---|---|
-| `syntax` | 1 | only that the files are well-formed: ontology Turtle + domain/range, SHACL Turtle, own-ontology terms, SPARQL, meta-SHACL (`self_gate.py`, `syntax_only`). No rule coverage, no tests; the reply has only `### ONTOLOGY` and `### SHACL` | `Loop1_output_syntax/{model}/{naming}/{level}/{experiment}_r{n}/` |
-| `self` (main pipeline) | 2 | only what the LLM wrote: syntax, meta-SHACL, own-ontology terms, one shape per rule, and the LLM's own valid / invalid example per rule (`self_gate.py`) | `Loop1_output_self/{model}/{naming}/{level}/{experiment}_r{n}/` (one folder per run) |
-| `gold` (default) | 3 | our random worlds, mutations and independent Python judge (`run_gate.py`) | `Loop1_output/` |
-
-With `syntax` and `self`, `fact_rules` is always false and call A writes no mapping.
-Loop 1 can also be run from the pipeline TOML (`python run_pipeline.py configs/pipeline.toml` at the
-repository root), alone or followed by Loop 2.
-
-The gold gate is not available in a real deployment (if we had a judge, we would not need
-the SHACL). With `gate = "self"` no gold knowledge reaches the LLM: the prompt asks for a
-`### TESTS` section with a valid and an invalid example answer for every rule, and the SHACL
-must accept every valid example and reject every invalid one with a shape of that rule. When
-they disagree, the feedback asks the LLM to decide which of the two is wrong. Call A then
-writes no mapping (with free naming the answering model writes it in Loop 2, call B), and
-`fact_rules` is always false because Loop 2 adds the given facts as trusted data.
-
-The main pipeline runs every model on Easy, Medium and Hard, three independent runs each
-(`[run] repeats = 3`); Loop 2 uses every verified run:
-
-```bash
-python shape_loop.py configs/self_gate.toml --tag self_free
-```
-
-The gold gate can still measure the quality of a self-gate result afterwards, without any
-feedback and with new seeds:
-
-```bash
-python evaluate_shapes.py --bundle Loop1_output_self/qwen3.5-122b/free/Hard/<run folder> \
-    --mapping reference_mapping.json
-```
-
-With free naming the evaluation needs a mapping: use the reference mapping written by hand for
-that run (or a call C mapping). It writes `evaluation/evaluation.json` with the per-rule verdicts (`OK`, `MISSING`,
-`INCOMPLETE`, `TOO STRICT`) and the ontology check against the concept inventory.
-
 ## Run
 
 ```bash
@@ -69,9 +30,7 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 |---|---|
 | `[llm] base_url`, `model`, `temperature` | MAKI endpoint, one model or a list, temperature (0.2 recommended) |
 | `[run] difficulties`, `max_rounds` | Levels to run; LLM attempts per model and level |
-| `[run] gate` | `"gold"` (default): gold-judge gate; `"self"`: self-test gate; `"syntax"`: syntax only, see above |
-| `[run] repeats` | independent runs per model and difficulty (self gate: each kept in its own folder) |
-| `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping (from call A with the gold gate; with the self gate call B writes it in Loop 2) |
+| `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping |
 | `[run] fact_rules` | `false` (recommended): only rule shapes; the `problem:` shapes are added in Loop 2 |
 | `[run] unstick_temperature` | Temperature for one round after the LLM repeats its previous reply |
 | `[gate] seeds` | Random worlds per round (about 20-45 tests each) |
@@ -148,8 +107,6 @@ Loop1_output/{model}/{level}/     final ontology + SHACL (+ status.json), the in
 | File | Role |
 |---|---|
 | `shape_loop.py` | Loop 1: prompt, LLM call, gate, feedback, rounds, storage |
-| `self_gate.py` | the self-test gate (`gate = "self"`) and the syntax gate (`gate = "syntax"`): no gold knowledge |
-| `evaluate_shapes.py` | scores a Loop 1 result with the gold gate, without feedback |
 | `prompts.py`, `feedback.py` | the prompt and reading the reply; the feedback text |
 | `run_gate.py` | the gate |
 | `check_ontology.py` | gate step 1 |
