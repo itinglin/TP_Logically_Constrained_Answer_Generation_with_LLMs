@@ -205,9 +205,7 @@ def behaviour_body(report, variant, rules_text, max_rules=3):
     """
     verdicts, tests = report["verdicts"], report["_tests"]
     vocab = set(variant.terms)
-    hierarchy_wrong = verdicts.get("R9", {}).get("verdict", "OK") != "OK"   # then Rule 3's shapes must change
-    passed = [RULE_LABEL[r] for r, v in verdicts.items() if v["verdict"] == "OK"
-              and not (r == "R3" and hierarchy_wrong)]
+    passed = [RULE_LABEL[r] for r, v in verdicts.items() if v["verdict"] == "OK"]
     failed = sorted(((r, v) for r, v in verdicts.items() if v["verdict"] != "OK"),
                     key=lambda rv: ORDER.get(rv[1]["verdict"], 3))
     out = []
@@ -229,12 +227,7 @@ def behaviour_body(report, variant, rules_text, max_rules=3):
 
     for rule, v in failed[:max_rules]:
         n += 1
-        if rule == "R9":   # no shapes of its own: the hierarchy is used by the Rule 3 shapes
-            out.append(f"\n{n}. Rule 9 (topic hierarchy, used by Rule 3):\n{rule_quote('R3', rules_text)}\n"
-                       "   Rule 9 lists each topic's parent. It needs no shape of its own: these cases are about how "
-                       "your Rule 3 shapes use the parent links. Fix the Rule 3 shapes.")
-        else:
-            out.append(f"\n{n}. {RULE_LABEL[rule]}:\n{rule_quote(rule, rules_text)}")
+        out.append(f"\n{n}. {RULE_LABEL[rule]}:\n{rule_quote(rule, rules_text)}")
         if v["missed"]:
             v = dict(v, missed=sorted(v["missed"], key=lambda m: "without" not in m))  # the default case first
             what = "; ".join(TEST_TEXT.get(m, m) for m in v["missed"])
@@ -261,74 +254,6 @@ def behaviour_body(report, variant, rules_text, max_rules=3):
     return "\n".join(out)
 
 
-def _clip(text, lines=25):
-    rows = text.strip().splitlines()
-    return "\n".join("   " + r for r in rows[:lines]) + ("\n   ..." if len(rows) > lines else "")
-
-
-def _no_prefixes(ttl):
-    return "\n".join(l for l in ttl.splitlines() if not l.lstrip().lower().startswith(("@prefix", "prefix "))).strip("\n")
-
-
-def examples_body(report, rules_text, max_rules=3):
-    """Level 2: which of the LLM's own examples its SHACL got wrong.
-
-    At level 2 the examples are the only reference, so the feedback does not say which side is
-    wrong. It shows the LLM's own shape for the rule next to the example and asks it to check the
-    shape first (the examples are usually right; the shapes usually are not).
-    """
-    verdicts, results = report["verdicts"], report["example_results"]
-    passed = [RULE_LABEL[r] for r, v in verdicts.items() if v["verdict"] == "OK"]
-    failed = [(r, v) for r, v in verdicts.items() if v["verdict"] != "OK"]
-    out = []
-    if passed:
-        out.append("PASSED (your SHACL agrees with your examples; keep these shapes unchanged): " + ", ".join(passed) + ".")
-    for n, (rule, v) in enumerate(failed[:max_rules], start=1):
-        out.append(f"\n{n}. {RULE_LABEL[rule]}:\n{rule_quote(rule, rules_text)}")
-        shapes = (report.get("_rule_shapes") or {}).get(rule) or []
-        if not v["invalid_rejected"]:
-            out.append(f"   Your SHACL ACCEPTS your own invalid example for {RULE_LABEL[rule]}: no shape reported a "
-                       "violation.")
-            out.append("   Your invalid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "invalid")])))
-        if not v["valid_accepted"]:
-            msgs = results[rule]["valid"]["messages"][:4]
-            out.append(f"   Your SHACL REJECTS your own valid example for {RULE_LABEL[rule]}.")
-            out.append("   Your valid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "valid")])))
-            if msgs:
-                out.append("   Your SHACL reported:\n" + "\n".join(f"   - {m}" for m in msgs))
-        if shapes:
-            out.append(f"   Your shape(s) for {RULE_LABEL[rule]}:\n" + "\n\n".join(_clip(t) for t in shapes))
-        else:
-            out.append(f"   No shape in your SHACL mentions \"{RULE_LABEL[rule]}\"; find the shapes that check it.")
-        if not v["invalid_rejected"]:
-            out.append("   Check the shape first: go through the invalid example with it. Which nodes does it target, "
-                       "and what does its query return for each of them (with $this bound to that node)? If it returns "
-                       "nothing, the shape is wrong: fix it. Change the example only if it does not break the rule "
-                       "as written above.")
-        else:
-            out.append("   Check the shape first: which condition in it matches the valid example? Fix that condition. "
-                       "Change the example only if it really breaks a rule.")
-    if len(failed) > max_rules:
-        out.append("\nAlso not correct yet: " + ", ".join(RULE_LABEL[r] for r, _ in failed[max_rules:]) + ".")
-    return "\n".join(out)
-
-
-_SPARQL_WORDS = {"a", "as", "in", "not", "exists", "filter", "optional", "union", "minus", "bind", "values",
-                 "select", "where", "distinct", "graph", "service", "true", "false", "undef"}
-
-
-def bare_words(query):
-    """Words used as a predicate in a triple pattern without a prefix (e.g. `?t1 sameAs ?t2`)."""
-    q = re.sub(r"#[^\n]*", "", query)
-    q = re.sub(r'"[^"\n]*"|<[^>\s]*>', " ", q)
-    found = []
-    for m in re.finditer(r"[?$]\w+\s+([A-Za-z_]\w*)\s+(?=[?$:<\"\w])", q):
-        w = m.group(1)
-        if w.lower() not in _SPARQL_WORDS and w not in found:
-            found.append(w)
-    return found
-
-
 def build_feedback(report, variant, rules_text, max_rules=3):
     stage = report["failed_stage"]
     if stage is None:
@@ -350,19 +275,11 @@ def build_feedback(report, variant, rules_text, max_rules=3):
     if stage == "sparql_syntax":
         parts = [HEADER]
         for b in report["sparql_syntax"]:
-            if b.get("missing_prefixes") and not any(b["missing_prefixes"].values()):
-                # declared nowhere, not even with @prefix in the file (lenient mode)
-                names = ", ".join(f"{p}:" for p in b["missing_prefixes"])
-                parts.append(f"The SPARQL query in {b['shape']} uses the prefix {names}, which is declared nowhere "
-                             f"(not in the query and not with @prefix in the file). Use a prefix you declared, "
-                             f"or declare it.")
-                continue
             if b.get("missing_prefixes"):
                 decl = "\n".join(f"      PREFIX {p}: <{iri or '...'}>" for p, iri in b["missing_prefixes"].items())
                 parts.append(f"The SPARQL query in {b['shape']} {b['error']}. A SPARQL query does not see the "
                              f"@prefix lines of the Turtle file around it, so it must declare its own prefixes. "
-                             f"Start the query (inside the \"\"\" string, as its first lines) with:\n{decl}\n"
-                             f"Write it exactly like this inside the query; do not add an sh:prefixes line for it.")
+                             f"Start the query (inside the \"\"\" string) with:\n{decl}")
                 continue
             lines = b["query"].splitlines()   # numbered as the parser counts them (from the opening """)
             first = next((k for k, l in enumerate(lines) if l.strip()), 0)
@@ -371,57 +288,14 @@ def build_feedback(report, variant, rules_text, max_rules=3):
                                   for k in range(first, last + 1))
             parts.append(f"The SPARQL query in {b['shape']} is not valid SPARQL: {b['error']}\n"
                          f"(line numbers of the query)\n{numbered}")
-            bare = bare_words(b["query"])
-            if bare:
-                ws = ", ".join(f"`{w}`" for w in bare)
-                parts.append(f"Most likely cause: {ws} has no prefix, so it is not a SPARQL term (the parser may "
-                             f"report the error a few lines earlier, at the start of the block). Write every property "
-                             f"with its prefix (e.g. :bookTopic). To test whether two variables are the same node, "
-                             f"use FILTER(?x = ?y), e.g. {{ FILTER(?t1 = ?t2) }} as one branch of a UNION.")
-        if any(not b.get("missing_prefixes") and re.search(r"\b(GROUP\s+BY|HAVING|COUNT|SUM|MIN|MAX|AVG)\b",
-                                                               b["query"], re.IGNORECASE)
-               for b in report["sparql_syntax"]):
+        if any(not b.get("missing_prefixes") for b in report["sparql_syntax"]):
             parts.append("Check the clause order: SELECT ... WHERE { ... } GROUP BY ... HAVING (...) ORDER BY ... ; "
                          "HAVING and GROUP BY go after the closing } of WHERE, and every variable you SELECT next to "
                          "an aggregate must be in GROUP BY.")
         return "\n\n".join(parts) + "\n" + FOOTER
-    if stage == "sparql_focus":
-        bullets = []
-        for b in report["sparql_focus"]:
-            label = f"{b['shape']} (Rule {b['rule']})" if b.get("rule") else b["shape"]
-            bullets.append(f"- {label}: {b['problem']}.")
-        parts = [HEADER, "These SPARQL constraints cannot report a violation of the node being checked:\n"
-                 + "\n".join(bullets)]
-        if any(b["kind"] == "no_this" for b in report["sparql_focus"]):
-            parts.append("In sh:sparql, pySHACL runs the query once for every target node, with $this bound to that "
-                         "node, and reports one violation per result row. So select $this and use it in the patterns, "
-                         "e.g. for a shape with sh:targetClass :Shelf:\n"
-                         "      SELECT $this WHERE { ?b1 :storedOn $this . ?b2 :storedOn $this . ... FILTER(...) }\n"
-                         "A query with its own variable instead (SELECT ?shelf WHERE { ?shelf a :Shelf ... }) is "
-                         "not tied to the node being checked and reports nothing.")
-        if any(b["kind"] == "subquery" for b in report["sparql_focus"]):
-            parts.append("To count per node, return the node from the subquery and group by it:\n"
-                         "      { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b :storedOn $this } GROUP BY $this }\n"
-                         "or use no subquery: SELECT $this WHERE { ... } GROUP BY $this ... HAVING (...).")
-        return "\n\n".join(parts) + "\n" + FOOTER
     if stage == "shacl_runtime":
         return (f"{HEADER}\nValidating with your shapes failed with an error, so they cannot be used:\n"
                 f"{report['runtime_error']}\nCheck your SPARQL queries and shapes. {FOOTER}")
-    if stage == "coverage":
-        rules = ", ".join(RULE_LABEL[r] for r in report["uncovered_rules"])
-        return (f"{HEADER}\nThese rules have no shape: {rules}. Write at least one shape for each of them and mark "
-                f'it with sh:description "Rule <n>".\n{FOOTER}')
-    if stage == "examples_format":
-        return (f"{HEADER}\nThe EXAMPLES section is missing examples for: " + ", ".join(report["examples_missing"]) +
-                ". Write a valid and an invalid example for every rule, each as '#### Rule <n> valid' or "
-                "'#### Rule <n> invalid' followed by a ```turtle block.\n" + FOOTER)
-    if stage == "examples_syntax":
-        parts = [HEADER]
-        for s in report["examples_syntax"]:
-            parts.append(describe_syntax(f"Your {s['kind']} example for {RULE_LABEL[s['rule']]}", s))
-        return "\n\n".join(parts) + "\n" + FOOTER
-    if stage == "examples":
-        return f"{HEADER}\n{examples_body(report, rules_text)}\n{FOOTER}"
     if stage == "meta_shacl":
         return f"{HEADER}\nThe shapes are not well-formed SHACL:\n{report['meta_shacl_error']}\n{FOOTER}"
     return f"{HEADER}\n{behaviour_body(report, variant, rules_text, max_rules)}\n{FOOTER}"
