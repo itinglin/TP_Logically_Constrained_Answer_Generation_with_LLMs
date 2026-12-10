@@ -47,21 +47,41 @@ fact{hierarchy_clause}.{defaults_clause}
 """
 
 
-def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard",
-                 with_mapping=True, extra="", output=None):
+RULE_NUMBERS = {"Easy": [1, 2, 3, 4], "Medium": [1, 2, 3, 4, 5, 6, 7], "Hard": [1, 2, 3, 4, 5, 6, 7]}   # Rule 9 (topic hierarchy) is checked by Rule 3's shapes
+
+EXAMPLES_REQUIREMENTS = """
+## Example answers (write these too)
+For every rule except Rule 8 ({rule_list}), write two small example answers in Turtle,
+using your ontology:
+- a VALID example that follows all rules, and
+- an INVALID example that breaks only this rule.
+Each example is a complete answer on its own: declare its prefixes, type every book, shelf,
+topic{series} and give every book its topic and shelf and every shelf its capacity{hierarchy}.
+Your SHACL must accept every valid example and reject every invalid one.
+"""
+
+EXAMPLES_OUTPUT = """### EXAMPLES
+#### Rule 1 valid
+```turtle
+...
+```
+#### Rule 1 invalid
+```turtle
+...
+```
+(and so on for every rule listed above)"""
+
+
+def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard", verifier_level=3):
     """(system_prompt, user_message) for LLM call A.
 
-    with_mapping  free naming only: False leaves the MAPPING section out (the mapping is
-                  then written in Loop 2 by call B, or by call C as a variant;
-                  see loop_pipeline/answer_loop/mapping_call.py)
-    extra         text added before the output format (e.g. the self-test instructions)
-    output        replaces the output format section
+    verifier_level 2 also asks for a valid and an invalid example answer per rule.
     """
     if naming == "fixed":
         vocabulary = f"""- Use the namespace @prefix : <{GOLD_NS}> .
 - Use exactly these names, and no other classes, properties or individuals:
 {vocabulary_list(concepts)}"""
-        output = output or OUTPUT_FIXED
+        output = OUTPUT_FIXED
     elif naming == "free":
         vocabulary = """- Choose your own namespace and your own names for classes, properties and
   individuals. The rules text uses names like :bookTopic; you do not have to reuse them.
@@ -69,7 +89,7 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
 - Do not add classes, properties or individuals that the rules do not need."""
         keys = concept_keys(concepts)
         skeleton = json.dumps({"namespace": "", **{k: "" for k in keys}}, indent=1)
-        output = output or (OUTPUT_FREE.replace("{SKELETON}", skeleton) if with_mapping else OUTPUT_FIXED)
+        output = OUTPUT_FREE.replace("{SKELETON}", skeleton)
     else:
         raise ValueError(f"naming must be 'fixed' or 'free', not {naming!r}")
 
@@ -87,6 +107,22 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
 
     defaults = ("- A missing optional value has a meaning (a book without a size is Normal, a shelf\n"
                 "  without a collection is not Special). Answers that leave such values out are valid.\n") if medium else ""
+    examples = ""
+    if verifier_level == 2:
+        numbers = RULE_NUMBERS[difficulty]
+        examples = EXAMPLES_REQUIREMENTS.format(
+            rule_list=", ".join(f"Rule {n}" for n in numbers),
+            series=" and series" if medium else "",
+            hierarchy=", plus the :ParentTopic links of Rule 9 for the topics it uses" if difficulty == "Hard" else "")
+        if fact_rules:
+            examples += ("Each example also contains the given facts (problem:ExpectedBook, problem:expectedTopic, ...)\n"
+                         "of its books, shelves and topics, as described above.\n")
+        output = output.replace("Reply with exactly these two sections", "Reply with exactly these three sections") \
+                       .replace("Reply with exactly these three sections and nothing else:\n### ONTOLOGY",
+                                "Reply with exactly these sections and nothing else:\n### ONTOLOGY")
+        output = output + "\n" + EXAMPLES_OUTPUT
+    rule9 = (" and Rule 9 (it only lists the topic hierarchy; the shapes for Rule 3 use it, so Rule 9 needs\n"
+             "  no shape of its own)") if difficulty == "Hard" else ""
     system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
 rules below as an OWL ontology, and write SHACL shapes that check whether an answer
 (an RDF graph that assigns books to shelves) follows the rules.
@@ -106,9 +142,13 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
 ## Requirements for the SHACL
 - Use only terms that your ontology defines, plus sh:, xsd:, rdf: and rdfs:.
 - Declare every prefix you use, including rdf:, rdfs: and xsd:.
-- Write one or more shapes for every rule except Rule 8, and put the rule number in
+- Write one or more shapes for every rule except Rule 8{rule9}, and put the rule number in
   sh:description, e.g. sh:description "Rule 3".
 - SPARQL constraints (sh:sparql) are allowed. Declare every prefix a query uses.
+  In a SPARQL constraint, $this is the node being checked: write SELECT $this WHERE {{ ... $this ... }},
+  one result row per violation. A query that never uses $this reports nothing.
+  A subquery is evaluated on its own and does not see the variables outside it: to count per node,
+  return the node from the subquery and GROUP BY it.
 - Turtle syntax: end every top-level statement (each shape) with " ." . Inside a
   statement, ";" means "same subject, next property", so a "[ ... ]" block that is the
   last part of a shape is closed with "] ." , not "] ;" .
@@ -117,11 +157,12 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
   (p*) instead of relying on a transitive property.
 {defaults}- The shapes must work for any problem with these rules. Do not refer to specific
   books, shelves or values.
-{facts}{extra}
+{facts}{examples}
 ## Output format
 {output}"""
     user = "Write the ontology and the SHACL shapes for these rules." + (
-        " Also give the mapping." if naming == "free" and with_mapping else "")
+        " Also give the mapping." if naming == "free" else "") + (
+        " Also write the example answers." if verifier_level == 2 else "")
     return system, user
 
 
@@ -156,14 +197,22 @@ use each of your terms at most once.
 # ------------------------------------------------------------------ parsing the reply
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_SECTION = re.compile(r"^#{1,4}\s*(ONTOLOGY|SHACL|MAPPING)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_SECTION = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL|MAPPING|EXAMPLES)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_EXAMPLE = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:(]?\s*(invalid|valid)\b[^\n]*\n+\s*```[A-Za-z]*[^\S\n]*\n(.*?)```",
+                      re.IGNORECASE | re.MULTILINE | re.DOTALL)
+
+
+def parse_examples(text):
+    """{(rule_number, "valid"|"invalid"): turtle} from an EXAMPLES section (or a whole reply)."""
+    text = _THINK.sub("", text or "")
+    m = re.search(r"^#{1,3}\s*EXAMPLES\b[^\n]*$", text, re.IGNORECASE | re.MULTILINE)
+    body = text[m.end():] if m else text
+    return {(int(n), kind.lower()): block.strip() for n, kind, block in _EXAMPLE.findall(body)}
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
 
 
-def parse_reply(text, naming, concepts, need_mapping=True):
+def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard"):
     """-> (sections, problems).
-
-    need_mapping=False: free naming without a MAPPING section; sections["mapping"] is None.
 
     sections: {"ontology": str, "shacl": str, "mapping": {"namespace": str, "terms": {...}}}
     problems: list of strings describing what is wrong with the format (empty = OK)
@@ -183,9 +232,15 @@ def parse_reply(text, naming, concepts, need_mapping=True):
         if not blocks:
             problems.append("The reply has no ### ONTOLOGY / ### SHACL sections and no ``` code blocks.")
 
-    if naming == "free" and not need_mapping:
-        sections["mapping"] = None
-    needed = ["ontology", "shacl"] + (["mapping"] if naming == "free" and need_mapping else [])
+    if verifier_level == 2:
+        sections["examples"] = parse_examples(text)
+        sections["examples_text"] = text[text.upper().find("### EXAMPLES"):] if "### EXAMPLES" in text.upper() else ""
+        missing = [f"Rule {n} {kind}" for n in RULE_NUMBERS[difficulty] for kind in ("valid", "invalid")
+                   if not sections["examples"].get((n, kind))]
+        if missing:
+            problems.append("The EXAMPLES section has no example (#### Rule <n> valid / invalid with a ```turtle block) for: "
+                            + ", ".join(missing) + ".")
+    needed = ["ontology", "shacl"] + (["mapping"] if naming == "free" else [])
     for name in needed:
         if not sections.get(name):
             problems.append(f"Section ### {name.upper()} is missing or empty.")
@@ -193,7 +248,7 @@ def parse_reply(text, naming, concepts, need_mapping=True):
     keys = concept_keys(concepts)
     if naming == "fixed":
         sections["mapping"] = {"namespace": GOLD_NS, "terms": {k: k for k in keys}}
-    elif need_mapping and sections.get("mapping"):
+    elif sections.get("mapping"):
         try:
             raw = json.loads(sections["mapping"])
         except json.JSONDecodeError as e:
