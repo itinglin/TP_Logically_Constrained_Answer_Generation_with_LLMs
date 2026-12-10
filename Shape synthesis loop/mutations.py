@@ -374,11 +374,6 @@ RULES_BY_DIFFICULTY = {
     "Medium": ["R1", "R2", "R3", "R4", "R5", "R6", "R7"],
     "Hard": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R9"],
 }
-# Rule 9 (the topic hierarchy) has no shapes of its own: Rule 3's shapes use it. Its row in the logs
-# groups the Rule 3 tests whose outcome depends on the hierarchy; the typing tests of :ParentTopic
-# (a parent given as a string) are left out.
-HIERARCHY_TESTS = {"valid_R3_parent_and_child", "valid_R3_siblings", "R3_child_topics_of_different_parents"}
-SKIPPED_TESTS = {"R9_parent_is_a_literal", "R9_parent_is_a_literal_in_answer_only"}
 FACT_RULES_BY_DIFFICULTY = {
     "Easy": ["F-presence", "F-book", "F-shelf"],
     "Medium": ["F-presence", "F-book", "F-shelf"],
@@ -393,8 +388,6 @@ def active_rules(difficulty, fact_rules=True):
 def test_allowed(name, target, difficulty, fact_rules):
     from scenario import LEVEL
     if target != "base" and target not in active_rules(difficulty, fact_rules):
-        return False
-    if name in SKIPPED_TESTS:
         return False
     if name in HARD_TESTS:
         return LEVEL[difficulty] >= 2
@@ -457,7 +450,4 @@ def build_battery(seed, rdfs_inference=True, max_candidates=60, difficulty="Hard
     skipped += sorted(all_names - names_with_tests)
     for t in tests:
         t.seed = seed
-    for t in tests:   # reported under Rule 9 (after isolation was decided against Rule 3)
-        if t.name in HIERARCHY_TESTS and "R9" in active:
-            t.target = "R9"
     return w, tests, sorted(set(skipped))
