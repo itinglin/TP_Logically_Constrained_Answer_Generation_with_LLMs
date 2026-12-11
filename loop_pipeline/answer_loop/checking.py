@@ -13,6 +13,7 @@ from loop_pipeline.loop_checker import (
 
 from Problem_instance_generator.solver import check_assignment
 
+from .consistency import consistency_violations
 from .mapping_call import load_concepts, mapping_from_answer
 from .problems import PIPELINE
 from .vocabulary import ShapeBundle, Vocabulary
@@ -100,7 +101,9 @@ class AnswerChecker:
 
     With bundle.mapping_source == "own" (free naming, no mapping in the loop) the loop never sees the
     standard vocabulary: generated() checks the answer graph as written (its facts and placements in the
-    model's own names) with the Loop 1 SHACL, and score() needs score_vocabulary (a mapping.json written
+    model's own names) with the Loop 1 SHACL, plus (bundle.consistency_check) the problem-text check of
+    consistency.py: book and shelf IDs and the stated values, so invented IDs, missing books, an empty graph
+    or a miscopied capacity are reported like SHACL violations. score() needs score_vocabulary (a mapping.json written
     outside the loop, e.g. by call C) or returns None (scored later, see rescore_loop2.py).
     """
 
@@ -124,7 +127,14 @@ class AnswerChecker:
         if graph is None:
             return result
         if self.own:   # no mapping in the loop: the answer graph as written, own SHACL and ontology
-            return self._validate(result, graph, self.bundle.shacl, self.bundle.ontology, None)
+            result = self._validate(result, graph, self.bundle.shacl, self.bundle.ontology, None)
+            if self.bundle.consistency_check:
+                # IDs and values come from the problem text only; no gold schema or mapping is used.
+                issues = consistency_violations(graph, self.case.facts, self.anonymous)
+                result["violations"] = issues + result["violations"]
+                result["n_consistency_violations"] = len(issues)
+                result["conforms"] = not result["violations"]
+            return result
         data, facts, issues = self._decision_graph(graph, vocabulary)
         if issues:
             return self._with_issues(result, issues, vocabulary)
