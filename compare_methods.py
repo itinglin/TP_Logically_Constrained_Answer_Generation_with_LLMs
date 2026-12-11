@@ -44,7 +44,7 @@ def main():
         scored = [r for r in rows if r[1]]
         passed = [r for r in scored if r[0]]
         good = [r for r in passed if r[1].get("gold_gate_passed")]
-        total = next((r[1]["rules_total"] for r in scored), "?")
+        total = max((r[1]["rules_total"] for r in scored), default="?")
         mean = sum(r[1]["rules_ok"] for r in scored) / len(scored) if scored else None
         rounds = sum(r[2] for r in passed) / len(passed) if passed else None
         out.append(f"| {c} ({LABELS.get(c, '?')}) | {level} | {naming} | {len(scored)} | {len(passed)} | {len(good)} | "
