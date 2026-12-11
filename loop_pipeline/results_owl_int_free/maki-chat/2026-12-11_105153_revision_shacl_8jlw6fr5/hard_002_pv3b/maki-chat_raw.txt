@@ -1,0 +1,250 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+What is wrong: The generated SHACL for Rule 3 uses `lib:parentTopic*` which is a zero-or-more property path. This means that a topic is always considered to have a common parent with itself (the reflexive closure). Therefore, `?topic1 lib:parentTopic* ?commonParent` will always match if `?topic1` is a valid topic, effectively making the `FILTER NOT EXISTS` clause fail to detect any incompatibility between *different* top-level topics (e.g., Biology and Physics) unless the SHACL engine treats the path strictly as "one or more" or if the logic is flawed in a way that always finds a common ancestor (which it does, because it finds the topic itself as a "common parent" for itself, but the query checks if *both* topics share *any* common ancestor via this path). Actually, looking closer: `?topic1 lib:parentTopic* ?commonParent` finds all ancestors of topic1 (including topic1). `?topic2 lib:parentTopic* ?commonParent` finds all ancestors of topic2 (including topic2). The `FILTER NOT EXISTS` checks if there is NO triple where both conditions hold for the *same* `?commonParent`.
+If Topic1 is Biology and Topic2 is Physics:
+Ancestors of Biology (via *): {Biology}
+Ancestors of Physics (via *): {Physics}
+Is there a `?commonParent` in the intersection? No.
+So `FILTER NOT EXISTS` returns True (i.e., the violation is triggered) if there is NO common parent.
+Wait, the SHACL query is:
+```sparql
+FILTER NOT EXISTS {
+    ?topic1 lib:parentTopic* ?commonParent .
+    ?topic2 lib:parentTopic* ?commonParent .
+}
+```
+This triggers if there is NO common ancestor.
+If Topic1 = Biology, Topic2 = Physics.
+Common ancestors? None.
+So `NOT EXISTS` is True. The violation is reported. This is correct behavior for Rule 3.
+
+However, let's re-evaluate the solvability. My previous deduction was that it was unsolvable. Let's look closer.
+
+**Re-evaluation of Constraints:**
+
+1.  **Large Books (B7, B8, B9)** must go to **Oversized** shelves.
+    *   Oversized Shelves: **S3** (Cap 1), **S5** (Cap 4).
+    *   Total Oversized Capacity: 1 + 4 = 5.
+    *   We have 3 Large books. This is feasible capacity-wise.
+
+2.  **Rare Books (B2, B7)** must go to **Special** shelves.
+    *   Special Shelves: **S1** (Cap 3), **S3** (Cap 1), **S5** (Cap 4).
+    *   B7 is both Large and Rare. It MUST be on an **Oversized AND Special** shelf.
+    *   Candidates for B7: **S3** or **S5**.
+
+3.  **Topic Compatibility (Rule 3):**
+    *   **Biology Group**: B2 (MolBio), B3 (Bio), B5 (Bio), B6 (MolBio), B7 (MolBio), B9 (Genetics). All share top-level **Biology**.
+    *   **Physics Group**: B1 (Phys), B8 (Phys), B10 (Mech). All share top-level **Physics**.
+    *   **Chemistry Group**: B4 (Chem), B11 (Chem). All share top-level **Chemistry**.
+
+4.  **Series Constraint (Rule 7):**
+    *   B4 and B11 are Series1. They MUST be on the **same shelf**.
+    *   A shelf holding B4/B11 can ONLY hold books that belong to a series.
+    *   **CRITICAL CONSTRAINT**: "A shelf that holds a book of a series may only hold books that belong to a series."
+    *   This means the shelf containing B4 and B11 **cannot** contain any other books unless those other books also belong to a series.
+    *   Do B1, B2, B3, B5, B6, B7, B8, B9, B10 belong to a series? The prompt says: "The remaining books ... are standard." It does not assign them to any series.
+    *   Therefore, the shelf holding B4 and B11 must contain **ONLY** B4 and B11 (or other Series1 books, of which there are none).
+    *   So, B4 and B11 must be on a shelf that holds **exactly** B4 and B11 (and no others).
+
+5.  **Assigning B4 and B11:**
+    *   They need a shelf with capacity >= 2.
+    *   They are Chemistry.
+    *   They are not Large, not Rare.
+    *   Candidate Shelves for B4/B11:
+        *   S1 (Cap 3, Special): Can hold them. But if they are here, no other books can be on S1.
+        *   S2 (Cap 1, General): Too small.
+        *   S3 (Cap 1, Oversized/Special): Too small.
+        *   S4 (Cap 2, General): Can hold them. If they are here, no other books can be on S4.
+        *   S5 (Cap 4, Oversized/Special): Can hold them. But if they are here, no other books can be on S5.
+
+    Let's test the placements for B4/B11:
+
+    **Option A: B4 and B11 on S4.**
+    *   S4 is full (Cap 2). S4 contains only B4, B11.
+    *   Remaining Books: B1, B2, B3, B5, B6, B7, B8, B9, B10. (9 books).
+    *   Remaining Shelves: S1 (Cap 3), S2 (Cap 1), S3 (Cap 1), S5 (Cap 4).
+    *   Total Remaining Capacity: 3 + 1 + 1 + 4 = 9. **Exact fit.**
+
+    *   **Constraints on Remaining Books:**
+        *   **B7** (Large, Rare, MolBio): Must be on Oversized + Special.
+            *   Candidates: S3 (Oversized, Special, Cap 1) or S5 (Oversized, Special, Cap 4).
+        *   **B8** (Large, Phys): Must be on Oversized.
+            *   Candidates: S3 or S5.
+        *   **B9** (Large, Genetics): Must be on Oversized.
+            *   Candidates: S3 or S5.
+        *   **B2** (Rare, MolBio): Must be on Special.
+            *   Candidates: S1, S3, S5.
+        *   **B1, B10** (Phys, Standard): Can be anywhere (except S4 which is full).
+        *   **B3, B5, B6** (Bio, Standard): Can be anywhere (except S4 which is full).
+
+    *   **Analyzing Oversized Shelves (S3, S5):**
+        *   We have 3 Large books: B7, B8, B9.
+        *   They must go to S3 or S5.
+        *   S3 has capacity 1. S5 has capacity 4.
+        *   Topic Compatibility on Oversized Shelves:
+            *   B7 (Bio), B9 (Bio) are compatible.
+            *   B8 (Phys) is incompatible with B7/B9.
+            *   Therefore, B8 cannot be on the same shelf as B7 or B9.
+
+    *   **Scenario A1: B7 is on S3.**
+        *   S3 contains B7. (Cap 1, Full).
+        *   S3 is Special, Oversized. B7 is Rare, Large, Bio. OK.
+        *   Remaining Large Books: B8 (Phys), B9 (Bio).
+        *   They must go to S5 (only other Oversized).
+        *   S5 currently empty.
+        *   Can B8 and B9 be on S5 together? No (Phys vs Bio).
+        *   So one of them must go somewhere else? No, they are Large, must be Oversized.
+        *   S3 is full.
+        *   So B8 and B9 cannot both be on S5 if they are incompatible.
+        *   Wait, do they *have* to be on the *same* shelf? No.
+        *   But they *must* be on an Oversized shelf.
+        *   The only Oversized shelves are S3 and S5.
+        *   If S3 holds B7, it holds nothing else.
+        *   So B8 MUST go to S5.
+        *   So B9 MUST go to S5.
+        *   S5 would contain B8 (Phys) and B9 (Bio). **Violation of Rule 3.**
+        *   Therefore, B7 cannot be on S3.
+
+    *   **Scenario A2: B9 is on S3.**
+        *   S3 contains B9. (Cap 1, Full).
+        *   Remaining Large Books: B7 (Bio), B8 (Phys).
+        *   Both must go to S5.
+        *   S5 would contain B7 (Bio) and B8 (Phys). **Violation of Rule 3.**
+        *   Therefore, B9 cannot be on S3.
+
+    *   **Scenario A3: B8 is on S3.**
+        *   S3 contains B8. (Cap 1, Full).
+        *   Remaining Large Books: B7 (Bio), B9 (Bio).
+        *   Both must go to S5.
+        *   S5 contains B7 and B9.
+        *   Topics: MolBio and Genetics. Both are Biology. **Compatible.**
+        *   So S5 contains B7, B9.
+        *   S5 Capacity: 4. Used: 2. Remaining: 2.
+        *   S5 is Special.
+        *   Now place **B2** (Rare, MolBio, Bio).
+            *   Must be on Special shelf.
+            *   Candidates: S1, S3 (Full), S5.
+            *   Can B2 go to S5? Yes, topic is Bio (compatible with B7/B9).
+            *   Can B2 go to S1? Yes.
+        
+        Let's look at remaining books:
+        Books left to place: B1 (Phys), B2 (Bio, Rare), B3 (Bio), B5 (Bio), B6 (Bio), B10 (Phys).
+        Shelves left:
+        S1 (Cap 3, Special, Empty)
+        S2 (Cap 1, General, Empty)
+        S5 (Cap 4, Special, Oversized, has B7, B9. 2 spots left.)
+        
+        Total spots left: 3 (S1) + 1 (S2) + 2 (S5) = 6.
+        Books left: 6.
+        
+        **Placement of B2 (Rare, Bio):**
+        Must be Special.
+        Option 1: B2 on S5.
+        Option 2: B2 on S1.
+
+        **Sub-scenario A3a: B2 on S5.**
+        S5 now has: B7, B9, B2. (3 books). 1 spot left.
+        S5 Topic: Biology.
+        Remaining Books: B1 (Phys), B3 (Bio), B5 (Bio), B6 (Bio), B10 (Phys).
+        Remaining Shelves: S1 (Cap 3, Special), S2 (Cap 1, General).
+        S5 has 1 spot left. Must be a Biology book (B3, B5, or B6).
+        
+        Let's put **B3** on S5.
+        S5 is now Full (4 books: B7, B9, B2, B3). All Biology. OK.
+        
+        Remaining Books: B1 (Phys), B5 (Bio), B6 (Bio), B10 (Phys).
+        Remaining Shelves: S1 (Cap 3, Special), S2 (Cap 1, General).
+        
+        We have 2 Phys books (B1, B10) and 2 Bio books (B5, B6).
+        
+        S1 is Special. Can hold any topic? Yes, as long as they are compatible with each other.
+        S2 is General. Can hold any topic? Yes, as long as they are compatible with each other.
+        
+        We need to split {B1, B10, B5, B6} into S1 (max 3) and S2 (max 1).
+        Since S2 has capacity 1, it will take exactly one book.
+        S1 will take the other three.
+        
+        **Constraint on S1:** All books on S1 must have compatible topics.
+        **Constraint on S2:** All books on S2 (just 1) are trivially compatible.
+        
+        So, the 3 books on S1 must all have the same top-level topic.
+        
+        Can we pick 3 books from {B1(Phys), B10(Phys), B5(Bio), B6(Bio)} that share a topic?
+        - Pick B1, B10 (Phys). Need a 3rd. B5/B6 are Bio. Incompatible.
+        - Pick B5, B6 (Bio). Need a 3rd. B1/B10 are Phys. Incompatible.
+        
+        So we cannot fill S1 with 3 compatible books from this set.
+        
+        Is it possible S1 holds fewer books?
+        S1 Cap 3. S2 Cap 1.
+        If S1 holds 2 books, S2 holds 1. Total 3. But we have 4 books left.
+        Where does the 4th go?
+        S5 is full. S3 full. S4 full.
+        So all 4 books MUST be placed on S1 and S2.
+        S1 + S2 capacity = 4.
+        So S1 must hold 3 books, S2 must hold 1 book.
+        
+        As shown above, any 3 books from {Phys, Phys, Bio, Bio} will contain at least one Phys and one Bio (since max count of one type is 2).
+        Therefore, S1 will always contain mixed topics.
+        **Violation of Rule 3.**
+        
+        So Sub-scenario A3a fails.
+
+        **Sub-scenario A3b: B2 on S1.**
+        S1 contains B2 (Bio, Rare).
+        S1 Cap 3. 2 spots left.
+        S1 Topic: Biology.
+        S5 contains B7, B9 (Bio). 2 spots left.
+        S5 Topic: Biology.
+        S2 Empty. Cap 1.
+        
+        Remaining Books: B1 (Phys), B3 (Bio), B5 (Bio), B6 (Bio), B10 (Phys).
+        
+        S1 (Bio) can take B3, B5, B6.
+        S5 (Bio) can take B3, B5, B6.
+        S2 (Any) can take anything.
+        
+        Physics books B1, B10 cannot go to S1 or S5 (both Biology).
+        So B1 and B10 MUST go to S2?
+        S2 has capacity 1.
+        It can only hold ONE of B1 or B10.
+        The other Physics book has nowhere to go.
+        **Violation.**
+
+    Therefore, Option A (B4/B11 on S4) is UNSOLVABLE.
+
+    **Option B: B4 and B11 on S1.**
+    *   S1 contains B4, B11. (Cap 3).
+    *   Rule 7: S1 can ONLY hold series books.
+    *   So S1 can hold NO other books.
+    *   S1 is effectively full (regarding non-series books).
+    *   Remaining Books: B1, B2, B3, B5, B6, B7, B8, B9, B10. (9 books).
+    *   Remaining Shelves: S2 (Cap 1), S3 (Cap 1), S4 (Cap 2), S5 (Cap 4).
+    *   Total Capacity: 1 + 1 + 2 + 4 = 8.
+    *   We have 9 books.
+    *   **Capacity Violation.**
+    *   Option B is UNSOLVABLE.
+
+    **Option C: B4 and B11 on S5.**
+    *   S5 contains B4, B11. (Cap 4).
+    *   Rule 7: S5 can ONLY hold series books.
+    *   So S5 can hold NO other books.
+    *   S5 is effectively full (regarding non-series books).
+    *   Remaining Books: B1, B2, B3, B5, B6, B7, B8, B9, B10. (9 books).
+    *   Remaining Shelves: S1 (Cap 3), S2 (Cap 1), S3 (Cap 1), S4 (Cap 2).
+    *   Total Capacity: 3 + 1 + 1 + 2 = 7.
+    *   We have 9 books.
+    *   **Capacity Violation.**
+    *   Option C is UNSOLVABLE.
+
+    **Option D: B4 and B11 on S2?**
+    *   S2 Cap 1. B4 and B11 are 2 books.
+    *   **Capacity Violation.**
+
+    **Option E: B4 and B11 on S3?**
+    *   S3 Cap 1.
+    *   **Capacity Violation.**
+
+    Since all options for placing the Series books lead to a violation (either capacity or topic incompatibility for the remaining large/rare books), the problem is unsolvable.
+
+UNSOLVABLE

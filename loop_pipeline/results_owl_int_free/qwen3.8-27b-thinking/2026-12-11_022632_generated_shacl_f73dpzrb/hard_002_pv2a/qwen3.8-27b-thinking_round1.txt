@@ -1,0 +1,316 @@
+
+
+Looking at this problem, I need to assign 11 books to 5 shelves while satisfying all constraints.
+
+**Step 1: Identify key constraints**
+
+- **Large books (B7, B8, B9)** need Oversized shelves → only S3 (cap 1) or S5 (cap 4)
+- **Rare books (B2, B7)** need Special shelves → S1, S3, or S5
+- **B7** needs BOTH Oversized AND Special → S3 or S5
+- **B4 + B11 (Series1)** must be on same shelf, and that shelf can only hold series books → need cap ≥ 2 → S1, S4, or S5
+- **Topic families:** Biology family (B2,B3,B5,B6,B7,B9), Chemistry family (B4,B11), Physics family (B1,B8,B10)
+
+**Step 2: Determine S3 assignment**
+
+S3 has cap 1, so only one large book fits. If B7 goes on S3, then B8 (Physics) and B9 (Genetics/Biology) both need S5 but are incompatible. Same if B9 goes on S3. So **B8 must go on S3**.
+
+**Step 3: Place B7 and B9 on S5** (both Biology family, compatible)
+
+**Step 4: Place B4+B11 on S4** (cap 2, General, only series books)
+
+**Step 5: Place remaining books**
+- B2 (MolecularBiology, rare) → S5 (Biology family, Special) ✓
+- B1 (Physics) → S2 (cap 1, General) ✓
+- B3, B5, B6 (Biology family) → S1 (cap 3, Special) ✓
+
+**Step 3: Verify all rules** — all pass ✓
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :parentTopic :Biology .
+:Genetics a :Topic ; :parentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :parentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :parentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ; :parentTopic :Physics .
+:Optics a :Topic ; :parentTopic :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Books
+:B1 a :Book ; :bookTopic :Physics ; :storedOn :S2 .
+:B2 a :Book ; :bookTopic :MolecularBiology ; :isRare true ; :storedOn :S5 .
+:B3 a :Book ; :bookTopic :Biology ; :storedOn :S1 .
+:B4 a :Book ; :bookTopic :Chemistry ; :series :Series1 ; :storedOn :S4 .
+:B5 a :Book ; :bookTopic :Biology ; :storedOn :S1 .
+:B6 a :Book ; :bookTopic :MolecularBiology ; :storedOn :S1 .
+:B7 a :Book ; :bookTopic :MolecularBiology ; :bookSize :Large ; :isRare true ; :storedOn :S5 .
+:B8 a :Book ; :bookTopic :Physics ; :bookSize :Large ; :storedOn :S3 .
+:B9 a :Book ; :bookTopic :Genetics ; :bookSize :Large ; :storedOn :S5 .
+:B10 a :Book ; :bookTopic :Mechanics ; :storedOn :S5 .
+:B11 a :Book ; :bookTopic :Chemistry ; :series :Series1 ; :storedOn :S4 .
+
+# Shelves
+:S1 a :Shelf ; :capacity 3 ; :collection :Special .
+:S2 a :Shelf ; :capacity 1 ; :collection :General .
+:S3 a :Shelf ; :capacity 1 ; :shelfSize :Oversized ; :collection :Special .
+:S4 a :Shelf ; :capacity 2 ; :collection :General .
+:S5 a :Shelf ; :capacity 4 ; :shelfSize :Oversized ; :collection :Special .
+```
+
+Wait — I placed B10 (Mechanics, Physics family) on S5 which has Biology family books. That violates Rule 3! Let me fix this.
+
+B10 is Mechanics (Physics family). It can't go on S5 (Biology family). It can go on S1, S2, S3, or S4.
+- S3: full (B8)
+- S4: has series books only → can't
+- S2: full (B1)
+- S1: has Biology family → incompatible with Physics
+
+Hmm, this is a problem. Let me reconsider.
+
+**Revised plan:** B10 needs a Physics-family shelf. Options: S1, S2, S3, S4.
+- S3: full. S4: series-only. S2: cap 1. S1: cap 3.
+
+If I put B10 on S2 and B1 on S1:
+- S1: B1 (Physics), B3 (Biology), B5 (Biology) → INCOMPATIBLE!
+
+If B1 and B10 both go on S1 (both Physics family), that's 2 books. Then B3, B5, B6 need somewhere.
+- S2: cap 1 → only one of them
+- S5: Biology family, has 3 books (B7, B9, B2), cap 4 → 1 spot
+
+So: S1: B1, B10 (Physics). S2: one Biology book. S5: B7, B9, B2 + one more Biology book.
+
+S1: B1, B10 → 2 books, cap 3 ✓
+S2: B3 (Biology) → 1 book, cap 1 ✓
+S5: B7, B9, B2, B5 → 4 books, cap 4 ✓ (all Biology family)
+S4: B4, B11 ✓
+S3: B8 ✓
+Remaining: B6 (MolecularBiology) → needs Biology family shelf. S1 has Physics. S2 full. S3 full. S4 series. S5 full.
+
+No room for B6! Let me try B5 on S2 instead of B3.
+
+Actually, let me reconsider. S1 has cap 3. Can I put B1, B10, and one Biology book? No — Physics and Biology are incompatible.
+
+What if B1 goes on S2 and B10 on S1?
+- S1: B10 (Mechanics/Physics) + Biology books? No, incompatible.
+
+The only Physics-compatible books are B1, B8, B10. B8 is on S3. So B1 and B10 need a Physics shelf.
+
+S1 (cap 3): B1, B10 → 2 books. That's fine.
+Then B3, B5, B6 (Biology) need to go on S2 (cap 1) or S5 (cap 4, currently B7, B9, B2 = 3 books, 1 spot).
+
+S2: 1 Biology book. S5: 1 more Biology book. But we have 3 Biology books (B3, B5, B6) and only 2 spots (S2: 1, S5: 1).
+
+That's a problem. 3 books, 2 spots.
+
+What if I move B2 to S1? B2 is MolecularBiology (Biology family). S1 would have B1 (Physics), B10 (Mechanics/Physics), B2 (MolecularBiology) → INCOMPATIBLE.
+
+What if B2 stays on S5 and I don't put B1 on S1?
+
+Let me try: S1: B10 (Mechanics) only + Biology books? No, incompatible.
+
+Actually wait — can B10 go on S3 with B8? No, S3 cap is 1.
+
+Let me try a completely different approach. What if B8 is NOT on S3?
+
+Earlier I argued B8 MUST be on S3 because if B7 or B9 is on S3, the other two large books can't both fit on S5 due to topic incompatibility. Let me re-examine.
+
+If B7 (MolecularBiology) on S3: B8 (Physics) and B9 (Genetics) need S5. Incompatible. ✗
+If B9 (Genetics) on S3: B7 (MolecularBiology) and B8 (Physics) need S5. Incompatible. ✗
+If B8 (Physics) on S3: B7 and B9 on S5. Both Biology. ✓
+
+So B8 MUST be on S3. Confirmed.
+
+Now the issue is B10. Let me see if B10 can share a shelf with B1.
+
+S1: B1 (Physics), B10 (Mechanics) → both Physics family ✓. Cap 3, 2 books.
+S2: cap 1 → one Biology book
+S5: B7, B9, B2 → 3 books, cap 4, 1 spot → one more Biology book
+
+Biology books to place: B3, B5, B6 (3 books). Spots: S2 (1) + S5 (1) = 2 spots. Not enough!
+
+Unless... I can fit more on S5. S5 cap is 4. Currently B7, B9, B2 = 3. One more spot.
+
+What if I move B2 to S1? S1 would be B1 (Physics), B10 (Mechanics), B2 (MolecularBiology). Physics and Biology are NOT compatible. ✗
+
+What if B2 goes to S1 without B1 or B10? But then where do B1 and B10 go?
+- S2: cap 1, only one fits
+- S3: full
+- S4: series only
+- S5: Biology family, incompatible with Physics
+
+So B1 and B10 MUST be together on a Physics shelf. The only option is S1 (since S3 is full, S2 cap 1, S4 series, S5 Biology).
+
+S1: B1, B10 (2 books, cap 3). Can I add a third? Only Physics family. No other Physics books.
+
+So S1: B1, B10. That's 2 of 3 capacity used.
+
+Biology books: B2, B3, B5, B6 (4 books). Available spots:
+- S2: cap 1 → 1 book
+- S5: cap 4, has B7, B9 → 2 spots
+
+Total spots for Biology: 1 + 2 = 3. But we need 4. NOT ENOUGH!
+
+Hmm. Is there another option? What about putting a Biology book on S1? No, S1 has Physics books.
+
+Wait, what if I put B2 on S1? B2 is MolecularBiology (Biology). S1 has B1 (Physics) and B10 (Mechanics). Incompatible. ✗
+
+What if I don't put both B1 and B10 on S1? What if one goes on S2?
+- S2: B1 (Physics), cap 1 ✓
+- S1: B10 (Mechanics), cap 3. Can add Biology books? No, incompatible.
+
+So S1: B10 only (1 book). S2: B1 (1 book).
+Biology spots: S5 (2 spots: B7, B9 already there, cap 4 → 2 more) + ... S1 can't take Biology. S2 full. S3 full. S4 series.
+Only 2 spots for 4 Biology books (B2, B3, B5, B6). Still not enough!
+
+This seems unsolvable... unless I can fit more on S5.
+
+Wait, S5 cap is 4. B7 and B9 are there. That's 2. So 2 more spots. B2, B3, B5, B6 need 4 spots. Only 2 available on S5.
+
+Is there any other shelf that can take Biology books?
+- S1: if it only has Physics books, no. But what if S1 has NO books? Then it could take Biology. But B1 and B10 need somewhere.
+
+Actually, what if S1 is used for Biology books?
+- S1: B3, B5, B6 (Biology family, cap 3) ✓
+- Then B1 and B10 need Physics shelves: S2 (cap 1) and... S3 is full, S4 is series, S5 is Biology.
+- S2: B1 (1 book). B10 has nowhere to go!
+
+What if B10 goes on S2 and B1 goes... nowhere? Same problem.
+
+The fundamental issue: B1 and B10 are Physics family, and the only shelves available for them are S1 (cap 3) and S2 (cap 1). S3 is taken by B8. S4 is series-only. S5 will be Biology.
+
+So B1 and B10 must share S1 (since S2 can only take 1). That uses 2 of S1's 3 capacity.
+
+Then Biology books (B2, B3, B5, B6) need: S5 (2 spots) + S2 (1 spot) = 3 spots. But we have 4 books.
+
+Unless... S1's 3rd spot can be used? No, S1 has Physics books, can't mix with Biology.
+
+Wait, what about S4? S4 has B4 and B11 (Chemistry, Series1). Can't add non-series books.
+
+I'm stuck. Let me reconsider whether B4+B11 MUST be on S4.
+
+What if B4+B11 go on S1?
+- S1: B4, B11 (Chemistry, Series1), cap 3. Only series books allowed. So S1 can only have B4 and B11.
+- Then B1 and B10 need: S2 (cap 1) and... S3 full, S4 (cap 2, General), S5 (Biology).
+- S4: B1 (Physics) + B10 (Mechanics)? Both Physics family! Cap 2, 2 books. ✓
+- S2: empty (cap 1)
+- S5: B7, B9 + Biology books
+
+Biology books: B2, B3, B5, B6 (4 books). Spots: S5 (cap 4, has B7, B9 → 2 spots) + S2 (cap 1) = 3 spots. Still not enough for 4!
+
+Hmm. What if one Biology book goes on S1? No, S1 is series-only.
+
+What if B4+B11 go on S5?
+- S5: B4, B11 (Chemistry, Series1) + B7, B9 (Biology, Large). INCOMPATIBLE topics! ✗
+
+What if B4+B11 go on S3? Cap 1, can't fit 2. ✗
+
+What if B4+B11 go on S2? Cap 1, can't fit 2. ✗
+
+So B4+B11 must go on S1 or S4.
+
+Case A: B4+B11 on S4.
+- S1: available for B1, B10 (Physics) → 2 books
+- S2: 1 book
+- S5: B7, B9 + up to 2 more Biology
+- Biology books: B2, B3, B5, B6 → need 4 spots, have S2(1) + S5(2) = 3. NOT ENOUGH.
+
+Case B: B4+B11 on S1.
+- S1: B4, B11 (series only)
+- S4: B1, B10 (Physics, cap 2) ✓
+- S2: 1 book
+- S5: B7, B9 + up to 2 more Biology
+- Biology books: B2, B3, B5, B6 → need 4 spots, have S2(1) + S5(2) = 3. NOT ENOUGH.
+
+In both cases, I have 4 Biology books but only 3 spots. 
+
+Wait, let me recount. In Case B:
+- S5: cap 4, B7 + B9 = 2 books. 2 remaining spots.
+- S2: cap 1. 1 spot.
+- Total: 3 spots for 4 Biology books.
+
+Is there any way to free up a spot? What if I don't put B2 on a Biology shelf? B2 is MolecularBiology. It MUST be on a Biology-family shelf (Rule 3). And it's rare, so it needs Special (S1, S3, S5). S1 is series-only, S3 is full. So B2 must go on S5.
+
+So S5: B7, B9, B2 = 3 books. 1 remaining spot.
+S2: 1 spot.
+Total for remaining Biology (B3, B5, B6): 2 spots. But 3 books!
+
+This is truly unsolvable... unless I'm missing something.
+
+Wait — can I put a non-Biology book on S5 to free up space? No, that would violate Rule 3.
+
+Can I put fewer books on S5? B7 and B9 MUST be on Oversized shelves (S3 or S5). S3 is taken by B8. So they MUST be on S5. B2 must be on S5 (rare + Biology + Special). So S5 has at minimum B7, B9, B2 = 3 books.
+
+Hmm, what if B8 is NOT on S3? Let me re-examine.
+
+Actually wait - I proved B8 MUST be on S3. Let me double-check.
+
+The three large books are B7 (MolecularBiology), B8 (Physics), B9 (Genetics).
+Oversized shelves: S3 (cap 1), S5 (cap 4).
+
+If B7 on S3: B8 (Physics) and B9 (Genetics/Biology) both need S5. Incompatible. ✗
+If B8 on S3: B7 (MolecularBiology) and B9 (Genetics) both on S5. Both Biology. ✓
+If B9 on S3: B7 (MolecularBiology) and B8 (Physics) both need S5. Incompatible. ✗
+
+Yes, B8 MUST be on S3.
+
+So the problem is: 4 Biology books (B2, B3, B5, B6) but only 3 available spots (S5 has 1 free after B7, B9, B2; S2 has 1).
+
+Actually wait. Let me recount S5. S5 cap is 4. B7, B9, B2 = 3 books. 1 free spot. Plus S2: 1 spot. Total: 2 spots for B3, B5, B6 (3 books). Not enough.
+
+Unless I can put one of B3, B5, B6 on S1? In Case B, S1 has B4, B11 (series). Can't add non-series. In Case A, S1 has B1, B10 (Physics). Can't add Biology.
+
+I think this problem is UNSOLVABLE.
+
+Let me verify once more:
+- 11 books total
+- Total capacity: 3+1+1+2+4 = 11. So all capacity must be used!
+- S3: B8 (1/1)
+- S4 or S1: B4, B11 (2 books)
+- S5: B7, B9, B2, + 1 more (4/4)
+- Remaining 2 books go on remaining 2 spots
+
+If B4+B11 on S4: S1(3) + S2(1) + S5(1 remaining) = 5 spots for B1, B10, B3, B5, B6 (5 books). 
+- B1, B10 need Physics shelf → S1 (2 books)
+- B3, B5, B6 need Biology shelf → S2(1) + S5(1) = 2 spots. 3 books, 2 spots. ✗
+
+If B4+B11 on S1: S4(2) + S2(1) + S5(1 remaining) = 4 spots for B1, B10, B3, B5, B6 (5 books).
+- B1, B10 on S4 (Physics, cap 2) ✓
+- B3, B5, B6 on S2(1) + S5(1) = 2 spots. 3 books, 2 spots. ✗
+
+Either way, 3 Biology books compete for 2 spots. UNSOLVABLE.
+
+Actually, wait. Let me reconsider. In Case A (B4+B11 on S4):
+- S1: cap 3, Special. Can hold B1, B10 (Physics) = 2 books. 1 spot left.
+- Can that 1 spot hold a Biology book? NO - S1 would have Physics AND Biology books. Incompatible.
+
+In Case B (B4+B11 on S1):
+- S4: cap 2, General. B1, B10 (Physics) = 2 books. Full.
+- S2: cap 1. One Biology book.
+- S5: 1 remaining spot. One Biology book.
+- B3, B5, B6: 3 books, 2 spots. ✗
+
+What if in Case B, I put only B1 on S4 and B10 somewhere else?
+- B10 (Mechanics/Physics): S1 is series, S2 (cap 1), S3 full, S5 Biology.
+- S2: B10. Then B1 needs: S4 (1 spot left, Physics compatible) ✓
+- S4: B1 (1 book, cap 2). 1 spot left but can only hold Physics. No more Physics books.
+- Biology: B2, B3, B5, B6 → S5(1 spot) + ... S2 is taken by B10. 
+- Only 1 spot for 4 Biology books. Even worse.
+
+What if neither B1 nor B10 is on S4?
+- B1: S2 (cap 1)
+- B10: ??? S1 is series, S3 full, S4 empty (cap 2), S5 Biology.
+- S4: B10 (1 book). Then B1 on S2.
+- Biology: B2, B3, B5, B6 → S5(1 spot). Only 1 spot. Even worse.
+
+I'm now confident this is UNSOLVABLE.
+
+The core issue: We have 4 Biology-family books (B2, B3, B5, B6) that need to go on Biology-compatible shelves, but after placing the mandatory books (B7, B9 on S5; B8 on S3; B4+B11 on S1 or S4; B1+B10 on a Physics shelf), there are only 2 available spots for Biology books (1 on S5, 1 on S2), but 4 Biology books need placement.
+
+UNSOLVABLE

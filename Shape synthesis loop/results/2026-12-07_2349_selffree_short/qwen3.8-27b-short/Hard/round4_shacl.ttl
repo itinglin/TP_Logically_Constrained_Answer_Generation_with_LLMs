@@ -1,0 +1,189 @@
+@prefix ex: <http://example.org/ontology#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+ex:Rule1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Topic ;
+        sh:description "Rule 1"
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+ex:Rule2Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b2 ex:storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 ex:bookTopic ?t1 .
+                ?b2 ex:bookTopic ?t2 .
+                FILTER(?t1 != ?t2)
+                FILTER NOT EXISTS {
+                    {
+                        ?t1 ex:parentTopic* ?t2 .
+                    }
+                    UNION
+                    {
+                        ?t2 ex:parentTopic* ?t1 .
+                    }
+                    UNION
+                    {
+                        ?t1 ex:parentTopic ?p .
+                        ?t2 ex:parentTopic ?p .
+                    }
+                }
+            }
+        """
+        sh:message "Rule 3: Books on the same shelf must have compatible topics." ;
+        sh:description "Rule 3"
+    ] .
+
+# Rule 4: Shelf capacity
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?this ex:capacity ?cap .
+                {
+                    SELECT ?this (COUNT(?b) AS ?count) WHERE {
+                        ?b ex:storedOn ?this .
+                    }
+                    GROUP BY ?this
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+        sh:message "Rule 4: Shelf capacity exceeded." ;
+        sh:description "Rule 4"
+    ] .
+
+# Rule 5: Large books must be stored on oversized shelves
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:bookSize ex:Large .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:shelfSize ex:Oversized .
+                }
+            }
+        """
+        sh:message "Rule 5: Large book must be on an oversized shelf." ;
+        sh:description "Rule 5"
+    ] .
+
+# Rule 6: Rare books must be stored in the special collection
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:isRare true .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:collection ex:Special .
+                }
+            }
+        """
+        sh:message "Rule 6: Rare book must be in a special collection shelf." ;
+        sh:description "Rule 6"
+    ] .
+
+# Rule 7: Books of the same series must be shelved together
+ex:Rule7Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:series ?s .
+                ?other a ex:Book .
+                ?other ex:series ?s .
+                FILTER(?this != ?other)
+                ?this ex:storedOn ?shelf1 .
+                ?other ex:storedOn ?shelf2 .
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+        sh:message "Rule 7: Books of the same series must be on the same shelf." ;
+        sh:description "Rule 7"
+    ] .
+
+ex:Rule7PurityShape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b1 ex:series ?s1 .
+                ?b2 ex:storedOn ?this .
+                FILTER NOT EXISTS {
+                    ?b2 ex:series ?s2 .
+                }
+            }
+        """
+        sh:message "Rule 7: A shelf with a series book can only hold series books." ;
+        sh:description "Rule 7"
+    ] .
+
+# Rule 9: Topics and their parent topics
+ex:Rule9Shape a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Topic .
+                FILTER NOT EXISTS {
+                    VALUES ?validTopic {
+                        ex:Biology
+                        ex:MolecularBiology
+                        ex:Genetics
+                        ex:Chemistry
+                        ex:OrganicChemistry
+                        ex:InorganicChemistry
+                        ex:Physics
+                        ex:Mechanics
+                        ex:Optics
+                    }
+                    FILTER(?this = ?validTopic)
+                }
+            }
+        """
+        sh:message "Rule 9: Topic must be from the allowed set." ;
+        sh:description "Rule 9"
+    ] .

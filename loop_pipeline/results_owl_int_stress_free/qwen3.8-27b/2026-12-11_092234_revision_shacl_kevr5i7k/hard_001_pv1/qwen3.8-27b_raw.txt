@@ -1,0 +1,407 @@
+### SHACL REVISION REQUEST
+> All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+What is wrong: The `book:ShelfShape` SPARQL query incorrectly defines topic compatibility. It only checks if two topics have the *same* parent (`?p1 = ?p2`) or if one is the direct parent of the other. It fails to account for the case where two topics are the *same* topic (e.g., two books with topic `Biology`) or where they share a grand-parent (though not present in this specific ontology, the logic is flawed). More importantly, the current query logic `FILTER NOT EXISTS { ?topic1 book:parentTopic ?p1 . ?topic2 book:parentTopic ?p2 . FILTER(?p1 = ?p2) }` combined with the other `FILTER NOT EXISTS` blocks implies that if topics *do* share a parent, the violation is *not* triggered (which is correct), but it also fails to explicitly handle the case where `?topic1 = ?topic2`. However, the main issue in the previous "Unsolvable" conclusion was a logical error in my manual deduction regarding shelf capacities and topic grouping, not necessarily the SHACL. Let's re-evaluate the solvability first.
+
+**Re-evaluation of Solvability:**
+
+Let's look at the constraints again.
+**Books:**
+- **Biology Group (Top-level: Biology):**
+    - B2: MolBio, Large, Rare
+    - B5: Biology, Normal, Not Rare, Series1
+    - B6: Genetics, Normal, Not Rare
+    - B7: Genetics, Large, Not Rare
+    - B9: Biology, Normal, Not Rare, Series1
+    - B11: Biology, Large, Not Rare, Series1
+- **Physics Group (Top-level: Physics):**
+    - B1: Physics, Normal, Not Rare
+    - B3: Optics, Normal, Rare
+    - B4: Mechanics, Normal, Rare
+    - B8: Mechanics, Normal, Not Rare
+    - B12: Optics, Normal, Not Rare
+- **Chemistry Group (Top-level: Chemistry):**
+    - B10: OrganicChemistry, Normal, Not Rare
+
+**Shelves:**
+- **S1:** Cap 5, Oversized, Special
+- **S2:** Cap 3, Oversized, (No Collection -> Not Special)
+- **S3:** Cap 2, Oversized, Special
+- **S4:** Cap 1, (No Size -> Not Oversized), Special
+- **S5:** Cap 2, Oversized, General
+
+**Constraints:**
+1.  **Series1 (B5, B9, B11)** must be on the same shelf.
+    -   B11 is Large, so the shelf must be **Oversized**.
+    -   Shelf must have capacity >= 3.
+    -   Candidates: **S1** (Cap 5, Oversized, Special) or **S2** (Cap 3, Oversized, Not Special).
+2.  **Rare Books (B2, B3, B4)** must be on **Special** shelves (S1, S3, S4).
+3.  **Large Books (B2, B7, B11)** must be on **Oversized** shelves (S1, S2, S3, S5).
+
+**Analysis of Series1 Placement:**
+
+**Case 1: Series1 (B5, B9, B11) on S2.**
+-   S2 is Not Special.
+-   B5, B9, B11 are Not Rare. This is allowed.
+-   S2 is full (3/3).
+-   Remaining Books: B1, B2, B3, B4, B6, B7, B8, B10, B12.
+-   Remaining Shelves: S1 (5, Spec, Oversized), S3 (2, Spec, Oversized), S4 (1, Spec, Normal), S5 (2, Gen, Oversized).
+
+-   **B2 (MolBio, Large, Rare):**
+    -   Must be Special (S1, S3, S4).
+    -   Must be Oversized (S1, S3, S5).
+    -   Intersection: **S1** or **S3**.
+
+-   **B3 (Optics, Normal, Rare):**
+    -   Must be Special (S1, S3, S4).
+
+-   **B4 (Mechanics, Normal, Rare):**
+    -   Must be Special (S1, S3, S4).
+
+-   **B7 (Genetics, Large, Not Rare):**
+    -   Must be Oversized (S1, S3, S5).
+    -   Topic: Biology.
+
+-   **B6 (Genetics, Normal, Not Rare):**
+    -   Topic: Biology.
+
+-   **B1, B8, B12 (Physics, Normal, Not Rare):**
+    -   Topic: Physics.
+
+-   **B10 (OrgChem, Normal, Not Rare):**
+    -   Topic: Chemistry.
+
+Let's try to place **B2** on **S1**.
+-   S1: B2. (1/5). Topic: Biology.
+-   S1 is Special, so it can hold Rare books.
+-   S1 is Oversized, so it can hold Large books.
+
+Let's try to place **B7 (Large, Biology)** and **B6 (Normal, Biology)**.
+-   They are Biology, so they can go with B2 on S1.
+-   S1: B2, B7, B6. (3/5). All Biology. All constraints met so far.
+-   Remaining Spots on S1: 2.
+
+Remaining Books: B1, B3, B4, B8, B10, B12.
+Remaining Shelves: S1 (2 spots), S3 (2 spots), S4 (1 spot), S5 (2 spots).
+
+**Rare Books B3 (Optics) and B4 (Mechanics) must go to Special shelves (S1, S3, S4).**
+-   S1 currently has Biology books (B2, B7, B6).
+-   B3 and B4 are Physics.
+-   **Rule 3:** Topics on the same shelf must be compatible. Biology and Physics are **not** compatible.
+-   Therefore, **B3 and B4 cannot go to S1**.
+-   So B3 and B4 must go to **S3** or **S4**.
+
+S3 has capacity 2. S4 has capacity 1.
+We have two rare Physics books: B3 and B4.
+They can be split between S3 and S4, or both on S3.
+
+**Subcase 1a: B3 and B4 both on S3.**
+-   S3: B3, B4. (2/2). Full.
+-   Topics: Optics, Mechanics. Both Physics. Compatible.
+-   S3 is Special. Both are Rare. OK.
+-   S3 is Oversized. Both are Normal. OK.
+
+Remaining Books: B1 (Physics), B8 (Physics), B12 (Physics), B10 (Chemistry).
+Remaining Shelves: S1 (2 spots, Biology), S4 (1 spot, Special, Normal), S5 (2 spots, General, Oversized).
+
+-   **B10 (Chemistry):**
+    -   Cannot go to S1 (Biology).
+    -   Can go to S4 or S5.
+    -   S4 is Special. B10 is not Rare. OK.
+    -   S5 is General. B10 is not Rare. OK.
+
+-   **B1, B8, B12 (Physics):**
+    -   Cannot go to S1 (Biology).
+    -   Can go to S4 or S5.
+
+Let's place **B10**.
+If B10 goes to **S4**:
+-   S4: B10. (1/1). Full.
+-   Remaining Books: B1, B8, B12 (Physics).
+-   Remaining Shelves: S1 (2 spots, Biology), S5 (2 spots, General).
+-   S1 is Biology. Physics books cannot go there.
+-   So B1, B8, B12 must go to **S5**.
+-   S5 capacity is 2. We have 3 books.
+-   **Conflict.** S5 cannot hold 3 books.
+
+If B10 goes to **S5**:
+-   S5: B10. (1/2). Topic: Chemistry.
+-   Remaining Books: B1, B8, B12 (Physics).
+-   Remaining Shelves: S1 (2 spots, Biology), S4 (1 spot, Special), S5 (1 spot, Chemistry).
+-   S1 is Biology. Physics books cannot go there.
+-   S5 has Chemistry. Physics books cannot go there (Incompatible).
+-   So B1, B8, B12 must go to **S4**.
+-   S4 capacity is 1. We have 3 books.
+-   **Conflict.**
+
+So Subcase 1a fails.
+
+**Subcase 1b: Split B3 and B4 between S3 and S4.**
+Say B3 on S4, B4 on S3.
+-   S4: B3. (1/1). Full.
+-   S3: B4. (1/2). 1 spot left.
+-   Remaining Books: B1, B8, B12 (Physics), B10 (Chemistry).
+-   Remaining Shelves: S1 (2 spots, Biology), S3 (1 spot, Physics), S5 (2 spots, General).
+
+-   **B10 (Chemistry):**
+    -   Cannot go to S1 (Biology).
+    -   Cannot go to S3 (Physics).
+    -   Must go to **S5**.
+    -   S5: B10. (1/2).
+
+-   **B1, B8, B12 (Physics):**
+    -   Cannot go to S1 (Biology).
+    -   Can go to S3 (1 spot) or S5 (1 spot left).
+    -   Total spots for Physics: 1 (S3) + 1 (S5) = 2 spots.
+    -   We have 3 Physics books (B1, B8, B12).
+    -   **Conflict.** Not enough space.
+
+So Case 1 (Series1 on S2) appears unsolvable.
+
+**Case 2: Series1 (B5, B9, B11) on S1.**
+-   S1: B5, B9, B11. (3/5).
+-   S1 is Special, Oversized.
+-   Topics: Biology.
+-   B11 is Large (OK, S1 Oversized).
+-   B5, B9, B11 are Not Rare (OK, S1 Special).
+
+Remaining Books: B1, B2, B3, B4, B6, B7, B8, B10, B12.
+Remaining Shelves: S1 (2 spots), S2 (3, Oversized, Not Special), S3 (2, Oversized, Special), S4 (1, Normal, Special), S5 (2, Oversized, General).
+
+**B2 (MolBio, Large, Rare):**
+-   Must be Special (S1, S3, S4).
+-   Must be Oversized (S1, S3, S5).
+-   Intersection: **S1** or **S3**.
+-   S1 is Biology. B2 is MolBio (Biology). Compatible.
+-   S3 is empty.
+
+**B7 (Genetics, Large, Not Rare):**
+-   Must be Oversized (S1, S3, S5).
+-   Topic: Biology.
+-   Can go to S1 (Biology), S3, or S5.
+
+**B6 (Genetics, Normal, Not Rare):**
+-   Topic: Biology.
+-   Can go to S1 (Biology), S2, S3, S4, S5.
+
+**B3 (Optics, Normal, Rare):**
+-   Must be Special (S1, S3, S4).
+-   Topic: Physics.
+-   S1 is Biology. Incompatible.
+-   So B3 must go to **S3** or **S4**.
+
+**B4 (Mechanics, Normal, Rare):**
+-   Must be Special (S1, S3, S4).
+-   Topic: Physics.
+-   S1 is Biology. Incompatible.
+-   So B4 must go to **S3** or **S4**.
+
+**B1, B8, B12 (Physics, Normal, Not Rare):**
+-   Topic: Physics.
+-   Can go to S2, S3, S5. (Not S1 because S1 is Biology).
+
+**B10 (OrgChem, Normal, Not Rare):**
+-   Topic: Chemistry.
+-   Can go to S2, S5. (Not S1/Biology, Not S3/S4 if they hold Physics).
+
+Let's place **B2**.
+**Option 2a: B2 on S1.**
+-   S1: B5, B9, B11, B2. (4/5).
+-   Topic: Biology.
+-   1 spot left on S1.
+
+Remaining Books: B1, B3, B4, B6, B7, B8, B10, B12.
+Remaining Shelves: S1 (1 spot, Biology), S2 (3, Not Spec), S3 (2, Spec), S4 (1, Spec), S5 (2, Gen).
+
+**B3 and B4 (Rare, Physics)** must go to S3 or S4.
+S3 Cap 2, S4 Cap 1.
+
+If **B3 on S4** and **B4 on S3**:
+-   S4: B3. (1/1). Full.
+-   S3: B4. (1/2). 1 spot left.
+
+Remaining Books: B1, B6, B7, B8, B10, B12.
+Remaining Spots: S1 (1, Biology), S2 (3), S3 (1, Physics), S5 (2).
+
+**B7 (Large, Biology):**
+-   Must be Oversized.
+-   Can go to S1 (Biology), S3 (Physics - Incompatible), S5 (General).
+-   If B7 goes to S1:
+    -   S1: B5, B9, B11, B2, B7. (5/5). Full.
+    -   Remaining Books: B1, B6, B8, B10, B12.
+    -   Remaining Spots: S2 (3), S3 (1, Physics), S5 (2).
+    -   **B6 (Biology):**
+        -   Cannot go to S3 (Physics).
+        -   Cannot go to S5 (General, but S5 is empty so topic is open? No, S5 doesn't have a topic yet).
+        -   Can go to S2 or S5.
+    -   **B10 (Chemistry):**
+        -   Can go to S2 or S5.
+    -   **B1, B8, B12 (Physics):**
+        -   Can go to S2, S3, S5.
+
+    Let's place B6 and B10.
+    They are incompatible with each other (Biology vs Chemistry).
+    They are incompatible with Physics (B1, B8, B12).
+    
+    If we put **B6** in **S5**:
+    -   S5: B6. (1/2). Topic: Biology.
+    -   Remaining Spots in S5: 1.
+    -   **B10** cannot go to S5 (Chemistry vs Biology).
+    -   So **B10** must go to **S2**.
+    -   S2: B10. (1/3). Topic: Chemistry.
+    -   Remaining Spots in S2: 2.
+    
+    Remaining Books: B1, B8, B12 (Physics).
+    Remaining Spots: S2 (2, Chemistry), S3 (1, Physics), S5 (1, Biology).
+    
+    -   S2 has Chemistry. Physics books cannot go there.
+    -   S5 has Biology. Physics books cannot go there.
+    -   S3 has Physics. Physics books can go there.
+    -   We have 3 Physics books (B1, B8, B12).
+    -   Only 1 spot in S3.
+    -   **Conflict.**
+
+    What if **B10** goes to **S5**?
+    -   S5: B10. (1/2). Topic: Chemistry.
+    -   **B6** must go to **S2**.
+    -   S2: B6. (1/3). Topic: Biology.
+    -   Remaining Books: B1, B8, B12 (Physics).
+    -   Remaining Spots: S2 (2, Biology), S3 (1, Physics), S5 (1, Chemistry).
+    -   Physics books can only go to S3.
+    -   3 books, 1 spot.
+    -   **Conflict.**
+
+    What if **B7** goes to **S5** instead of S1?
+    -   S1: B5, B9, B11, B2. (4/5). 1 spot left.
+    -   S5: B7. (1/2). Topic: Biology.
+    -   Remaining Books: B1, B6, B8, B10, B12.
+    -   Remaining Spots: S1 (1, Biology), S2 (3), S3 (1, Physics), S5 (1, Biology).
+    
+    -   **B6 (Biology):**
+        -   Can go to S1 or S5.
+        -   If B6 goes to S1: S1 Full.
+        -   If B6 goes to S5: S5 Full (B7, B6).
+    
+    Let's say **B6 goes to S1**.
+    -   S1 Full.
+    -   S5: B7. (1/2).
+    -   Remaining Books: B1, B8, B10, B12.
+    -   Remaining Spots: S2 (3), S3 (1, Physics), S5 (1, Biology).
+    
+    -   **B10 (Chemistry):**
+        -   Cannot go to S3 (Physics).
+        -   Cannot go to S5 (Biology).
+        -   Must go to **S2**.
+        -   S2: B10. (1/3). Topic: Chemistry.
+    
+    -   Remaining Books: B1, B8, B12 (Physics).
+    -   Remaining Spots: S2 (2, Chemistry), S3 (1, Physics), S5 (1, Biology).
+    -   Physics books can only go to S3.
+    -   3 books, 1 spot.
+    -   **Conflict.**
+
+    Let's say **B6 goes to S5**.
+    -   S5: B7, B6. (2/2). Full.
+    -   S1: B5, B9, B11, B2. (4/5). 1 spot left.
+    -   Remaining Books: B1, B8, B10, B12.
+    -   Remaining Spots: S1 (1, Biology), S2 (3), S3 (1, Physics).
+    
+    -   **B10 (Chemistry):**
+        -   Cannot go to S1 (Biology).
+        -   Cannot go to S3 (Physics).
+        -   Must go to **S2**.
+        -   S2: B10. (1/3). Topic: Chemistry.
+    
+    -   Remaining Books: B1, B8, B12 (Physics).
+    -   Remaining Spots: S1 (1, Biology), S2 (2, Chemistry), S3 (1, Physics).
+    -   Physics books can only go to S3.
+    -   3 books, 1 spot.
+    -   **Conflict.**
+
+So Option 2a (B2 on S1) fails.
+
+**Option 2b: B2 on S3.**
+-   S3: B2. (1/2). Topic: Biology. Special. Oversized.
+-   S1: B5, B9, B11. (3/5). Topic: Biology. Special. Oversized.
+-   S2: Empty. (3, Oversized, Not Special).
+-   S4: Empty. (1, Normal, Special).
+-   S5: Empty. (2, Oversized, General).
+
+Remaining Books: B1, B3, B4, B6, B7, B8, B10, B12.
+
+**B3 (Optics, Rare)** and **B4 (Mechanics, Rare)** must go to Special shelves (S1, S3, S4).
+-   S1 is Biology. B3/B4 are Physics. Incompatible.
+-   S3 is Biology (B2). B3/B4 are Physics. Incompatible.
+-   So B3 and B4 **MUST** go to **S4**.
+-   But S4 has capacity **1**.
+-   We have 2 books (B3, B4) that *must* go to S4.
+-   **Conflict.**
+
+Therefore, Case 2 (Series1 on S1) is also unsolvable.
+
+Wait, did I miss a possibility?
+In Case 2, B2 is on S3 (Biology).
+S1 is Biology.
+B3 (Physics, Rare) and B4 (Physics, Rare).
+Can B3 or B4 go to S1? No, topic mismatch.
+Can B3 or B4 go to S3? No, topic mismatch.
+So they must go to S4.
+S4 capacity is 1.
+We have 2 rare physics books.
+This is a hard block.
+
+Is there any way to avoid this?
+What if B2 is on S1? (Option 2a).
+Then S1 is Biology.
+B3 and B4 (Physics, Rare) cannot go to S1.
+They must go to S3 or S4.
+S3 is empty. S4 is empty.
+S3 Cap 2. S4 Cap 1.
+We can put B3 on S4 and B4 on S3.
+This worked in the previous subcase, but failed later due to Physics books not fitting in S3/S5.
+
+Let's re-examine **Option 2a** failure.
+S1: B5, B9, B11, B2, B7. (Full, Biology).
+S4: B3. (Full, Physics).
+S3: B4. (1/2, Physics).
+S5: Empty.
+S2: Empty.
+
+Books left: B1, B8, B12 (Physics), B6 (Biology), B10 (Chemistry).
+Spots left: S3 (1), S5 (2), S2 (3).
+
+B6 (Biology) cannot go to S3 (Physics).
+B10 (Chemistry) cannot go to S3 (Physics).
+B1, B8, B12 (Physics) CAN go to S3.
+
+If we put **one** Physics book in S3:
+S3: B4, B1. (Full).
+Remaining Books: B8, B12 (Physics), B6 (Biology), B10 (Chemistry).
+Remaining Spots: S5 (2), S2 (3).
+
+B6 (Biology) and B10 (Chemistry) are incompatible with each other and with Physics.
+They must be on separate shelves or alone.
+S5 and S2 are available.
+
+If B6 goes to S5:
+S5: B6. (1/2).
+If B10 goes to S2:
+S2: B10. (1/3).
+
+Remaining Books: B8, B12 (Physics).
+Remaining Spots: S5 (1), S2 (2).
+Physics books cannot go to S5 (Biology) or S2 (Chemistry).
+**Conflict.**
+
+If B6 goes to S2:
+S2: B6. (1/3).
+If B10 goes to S5:
+S5: B10. (1/2).
+
+Remaining Books: B8, B12 (Physics).
+Remaining Spots: S2 (2), S5 (1).
+Physics books cannot go to S2 (Biology) or S5 (Chemistry).
+**Conflict.**
+
+So, it seems there is truly no solution.
+
+UNSOLVABLE

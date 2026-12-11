@@ -1,0 +1,831 @@
+The previous SHACL queries were not firing because `sh:sparql` by default requires the query to return a result to generate a violation. My previous queries selected `?shelf` or `?book` *when a violation existed*. However, the logic inside the queries (especially for Rule 3) was flawed or the variable binding didn't match the shape's target class correctly in all contexts.
+
+The issue reported is that the SHACL *accepted* the invalid examples. This means the SPARQL queries returned **empty** results for those invalid cases.
+
+Let's analyze why:
+1.  **Rule 3**: The query looked for pairs of books on the same shelf where topics are *not* compatible. It used `FILTER NOT EXISTS` chains. If the logic was "Find a violation", it should return the shelf. In the invalid example, `:topic1` and `:topic2` have no parents and are not equal. They should be incompatible. Why did it return empty?
+    *   The query structure was: `SELECT ?shelf WHERE { ... FILTER NOT EXISTS { compatible } }`.
+    *   Wait, the previous query logic for Rule 3 was:
+        ```sparql
+        FILTER NOT EXISTS { FILTER(?topic1 = ?topic2) }
+        FILTER NOT EXISTS { ?topic2 :hasParentTopic ?topic1 . }
+        ...
+        ```
+    *   This logic says: "It is NOT the case that (they are equal) AND It is NOT the case that (t2 parent t1)...". This is logically complex and likely buggy due to how `FILTER NOT EXISTS` interacts with multiple conditions. A better approach is to define "Compatible" and then check `FILTER NOT EXISTS { Compatible }`.
+    *   Actually, a simpler and more robust way to check Rule 3 is to check that for every pair of books on a shelf, their topics *are* compatible. If we find a pair that is *not* compatible, we report a violation.
+    *   Let's rewrite the SPARQL for Rule 3 to explicitly find incompatible pairs.
+
+2.  **Rule 4**: The query selected `?shelf` if `count > cap`. In the invalid example, count=2, cap=1. `2 > 1` is true. Why did it return empty?
+    *   Ah, `sh:sparql` violations are generated for each row in the result set. If the result set is not empty, a violation is reported.
+    *   Perhaps the issue is that `sh:targetClass :Shelf` binds the `this` variable, but my query didn't use `?this`. However, pySHACL usually handles `sh:targetClass` by checking if the subject of the violation matches the target. If I select `?shelf`, and `?shelf` is the target, it should work.
+    *   Wait, looking at the error: "Your SHACL accepts this example". This implies the query returned *no rows*.
+    *   Let's check the Rule 4 query again:
+        ```sparql
+        SELECT ?shelf WHERE {
+            ?shelf a :Shelf .
+            ?shelf :capacity ?cap .
+            { SELECT (COUNT(?book) AS ?count) WHERE { ?book :storedOn ?shelf . } }
+            FILTER(?count > ?cap)
+        }
+        ```
+    *   This looks correct. Why would it fail?
+    *   Maybe the `:capacity` value in the test data was not parsed as an integer? `:capacity 1` is an integer literal in Turtle. `xsd:nonNegativeInteger` range in ontology should ensure it's treated as such.
+    *   Let's look at Rule 5. `FILTER NOT EXISTS { ?shelf :shelfSize :Oversized . }`. If the shelf is Normal, this exists is false, so `NOT EXISTS` is true. The row is returned.
+    *   Is it possible that `sh:sparql` in pySHACL requires the query to use `?this`?
+    *   According to SHACL spec, `sh:sparql` can use `?this` to refer to the current node being validated. If I don't use `?this`, the result must still be associated with the node. For `sh:targetClass`, pySHACL typically validates each instance of that class. If the SPARQL query returns a row, it generates a violation *for the node associated with the query context*.
+    *   However, if I don't constrain the query to the specific `?this` node, the query might run against the whole graph. If it finds *any* violation anywhere, it might report a violation, but is it attached to the right node?
+    *   Actually, if I use `sh:targetClass :Book` and my SPARQL query returns `?book`, pySHACL should map the result `?book` to the current node if they match, or generate a generic violation.
+    *   Let's try to be more explicit. I will use `?this` in the SPARQL queries to ensure the violation is tied to the specific node being validated.
+
+    **Revised Strategy for SHACL:**
+    *   Use `sh:targetClass`.
+    *   In `sh:sparql`, use `?this` to refer to the current node.
+    *   The query should return `?this` (or nothing, but the violation is triggered if *any* result is returned? No, typically the subject of the violation is the node `?this`).
+    *   Actually, the standard way is: The SPARQL query should find violations. If the query returns a result, a violation is reported. The `sh:message` is attached.
+    *   Let's stick to finding the specific offending node.
+
+    **Fixing Rule 3 Logic:**
+    Two topics $T_1, T_2$ are compatible if:
+    1. $T_1 = T_2$
+    2. $T_1$ is an ancestor of $T_2$ (i.e., $T_2 \xrightarrow{hasParent^*} T_1$)
+    3. $T_2$ is an ancestor of $T_1$ (i.e., $T_1 \xrightarrow{hasParent^*} T_2$)
+    4. They share a parent $P$ such that $T_1 \xrightarrow{hasParent} P$ and $T_2 \xrightarrow{hasParent} P$. Note: Rule 9 says "same parent". It doesn't say "common ancestor". It specifically says "one is the parent of the other, or they have the same parent".
+    
+    So, Incompatible if:
+    - NOT ($T_1 = T_2$)
+    - AND NOT ($T_2$ hasParent* $T_1$)
+    - AND NOT ($T_1$ hasParent* $T_2$)
+    - AND NOT ($\exists P, T_1 \xrightarrow{hasParent} P \land T_2 \xrightarrow{hasParent} P$)
+
+    SPARQL for "T2 is ancestor of T1" (T1 is parent of T2, or T1 is grandparent, etc.):
+    `?T1 :hasParentTopic* ?T2` ? No, `hasParent` goes Child -> Parent.
+    So `?T2 :hasParentTopic+ ?T1` means T1 is an ancestor of T2.
+    
+    Let's write the "Compatible" condition:
+    ```sparql
+    {
+      ?t1 :hasTopic ?t1Topic .
+      ?t2 :hasTopic ?t2Topic .
+      # Compatible if:
+      FILTER(
+        ?t1Topic = ?t2Topic
+        ||
+        EXISTS { ?t2Topic :hasParentTopic+ ?t1Topic . }
+        ||
+        EXISTS { ?t1Topic :hasParentTopic+ ?t2Topic . }
+        ||
+        EXISTS { ?t1Topic :hasParentTopic ?p . ?t2Topic :hasParentTopic ?p . }
+      )
+    }
+    ```
+    We want to find shelves where there exists a pair of books that are **NOT** compatible.
+    
+    Query:
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Shelf .
+      ?b1 :storedOn ?this .
+      ?b2 :storedOn ?this .
+      FILTER(?b1 != ?b2)
+      ?b1 :hasTopic ?t1 .
+      ?b2 :hasTopic ?t2 .
+      FILTER NOT EXISTS {
+         # Check if t1 and t2 ARE compatible
+         FILTER(
+            ?t1 = ?t2
+            || EXISTS { ?t2 :hasParentTopic+ ?t1 . }
+            || EXISTS { ?t1 :hasParentTopic+ ?t2 . }
+            || EXISTS { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+         )
+      }
+    }
+    ```
+    Wait, `FILTER NOT EXISTS { ... }` with a `FILTER` inside is tricky.
+    Better:
+    ```sparql
+    FILTER NOT EXISTS {
+       # True if compatible
+       { FILTER(?t1 = ?t2) }
+       UNION
+       { ?t2 :hasParentTopic+ ?t1 . }
+       UNION
+       { ?t1 :hasParentTopic+ ?t2 . }
+       UNION
+       { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+    }
+    ```
+    This logic: If there is NO pattern that proves compatibility, then they are incompatible.
+
+3.  **Fixing Rule 4, 5, 6, 7:**
+    The previous queries seemed logically sound. Why did they fail?
+    Maybe `sh:sparql` needs to be tied to `?this`.
+    Let's use `?this` in all queries.
+    
+    Rule 4:
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Shelf .
+      ?this :capacity ?cap .
+      { SELECT (COUNT(?b) AS ?count) WHERE { ?b :storedOn ?this . } }
+      FILTER(?count > ?cap)
+    }
+    ```
+    
+    Rule 5:
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Book .
+      ?this :bookSize :Large .
+      ?this :storedOn ?shelf .
+      FILTER NOT EXISTS { ?shelf :shelfSize :Oversized . }
+    }
+    ```
+    
+    Rule 6:
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Book .
+      ?this :isRare true .
+      ?this :storedOn ?shelf .
+      FILTER NOT EXISTS { ?shelf :collection :Special . }
+    }
+    ```
+    
+    Rule 7 (Series together):
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Book .
+      ?this :hasSeries ?s .
+      ?this :storedOn ?shelf1 .
+      ?other :hasSeries ?s .
+      ?other :storedOn ?shelf2 .
+      FILTER(?this != ?other)
+      FILTER(?shelf1 != ?shelf2)
+    }
+    ```
+    
+    Rule 7 (Shelf with series only holds series):
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Shelf .
+      ?b1 :storedOn ?this .
+      ?b1 :hasSeries ?s .
+      ?b2 :storedOn ?this .
+      FILTER(?b1 != ?b2)
+      FILTER NOT EXISTS { ?b2 :hasSeries ?s2 . }
+    }
+    ```
+
+4.  **Fixing Rule 9:**
+    The invalid example had `:topic1 :hasParentTopic :notATopic` where `:notATopic a :Shelf`.
+    My previous shape:
+    ```turtle
+    :Rule9Shape a sh:NodeShape ;
+        sh:targetClass :Topic ;
+        sh:property [
+            sh:path :hasParentTopic ;
+            sh:class :Topic ;
+        ] .
+    ```
+    This should catch it. `:notATopic` is not `:Topic`.
+    Why did it fail?
+    Maybe `sh:class` doesn't work as expected with `sh:property` in some versions? Or maybe the invalid example didn't trigger it because `:topic1` is a `:Topic`?
+    Wait, the error says "Your SHACL accepts this example".
+    Let's check the invalid example for Rule 9:
+    ```turtle
+    :topic1 a :Topic ;
+        :hasParentTopic :notATopic .
+    :notATopic a :Shelf .
+    ```
+    The shape targets `:Topic`. `:topic1` is `:Topic`.
+    The property is `:hasParentTopic`.
+    The value is `:notATopic`.
+    `sh:class :Topic` requires `:notATopic` to be `a :Topic`. It is `a :Shelf`.
+    So it should fail.
+    Unless... `sh:property` with `sh:class` only validates if the property *exists*? No, it validates the values.
+    Maybe the issue is that `sh:targetClass` infers types? No, `:topic1` is explicitly `a :Topic`.
+    Let's switch to SPARQL for Rule 9 to be safe, or check if `sh:class` works on literals vs resources. `:notATopic` is a resource.
+    
+    Actually, looking at the previous output, I see `Rule 9` passed in the "keep their shapes" list? No, the prompt says: "These rules passed; keep their shapes and examples: R1, R2."
+    It lists 1, 2, 3, 4, 5, 6, 7, 9 as failing.
+    So Rule 9 failed.
+    
+    Let's rewrite Rule 9 with SPARQL to be absolutely sure.
+    ```sparql
+    SELECT ?this WHERE {
+      ?this a :Topic .
+      ?this :hasParentTopic ?parent .
+      FILTER NOT EXISTS { ?parent a :Topic . }
+    }
+    ```
+
+5.  **One more check on Rule 3:**
+    The `+` in `hasParentTopic+` requires SPARQL 1.1 property paths. pySHACL supports this.
+    
+    Let's assemble the final SHACL.
+
+### ONTOLOGY
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Classes
+:Book a rdfs:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book that can be stored on a shelf." .
+
+:Shelf a rdfs:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that can hold books." .
+
+:Topic a rdfs:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+:Series a rdfs:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+:Size a rdfs:Class ;
+    rdfs:label "Size" ;
+    rdfs:comment "Class for size values." .
+
+:Collection a rdfs:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "Class for collection values." .
+
+# Object Properties
+:hasTopic a rdf:Property ;
+    rdfs:label "hasTopic" ;
+    rdfs:comment "Links a book to its topic." ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic .
+
+:storedOn a rdf:Property ;
+    rdfs:label "storedOn" ;
+    rdfs:comment "Links a book to the shelf it is stored on." ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf .
+
+:hasParentTopic a rdf:Property ;
+    rdfs:label "hasParentTopic" ;
+    rdfs:comment "Links a topic to its parent topic." ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic .
+
+:hasSeries a rdf:Property ;
+    rdfs:label "hasSeries" ;
+    rdfs:comment "Links a book to its series." ;
+    rdfs:domain :Book ;
+    rdfs:range :Series .
+
+# Datatype Properties
+:capacity a rdf:Property ;
+    rdfs:label "capacity" ;
+    rdfs:comment "The maximum number of books a shelf can hold." ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:nonNegativeInteger .
+
+:bookSize a rdf:Property ;
+    rdfs:label "bookSize" ;
+    rdfs:comment "The size of a book." ;
+    rdfs:domain :Book ;
+    rdfs:range :Size .
+
+:isRare a rdf:Property ;
+    rdfs:label "isRare" ;
+    rdfs:comment "Whether a book is rare." ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean .
+
+:shelfSize a rdf:Property ;
+    rdfs:label "shelfSize" ;
+    rdfs:comment "The size of a shelf." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Size .
+
+:collection a rdf:Property ;
+    rdfs:label "collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection .
+
+# Named Individuals for Sizes
+:Normal a :Size ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+:Large a :Size ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+:Oversized a :Size ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+# Named Individuals for Collections
+:General a :Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+:Special a :Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+```
+
+### SHACL
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+:Rule1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [
+        sh:path :hasTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:message "Rule 1: Book must have exactly one topic."
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+:Rule2Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:message "Rule 2: Book must be stored on exactly one shelf."
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?b1 :storedOn ?this .
+                ?b2 :storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 :hasTopic ?t1 .
+                ?b2 :hasTopic ?t2 .
+                FILTER NOT EXISTS {
+                    # Check if t1 and t2 ARE compatible
+                    { FILTER(?t1 = ?t2) }
+                    UNION
+                    { ?t2 :hasParentTopic+ ?t1 . }
+                    UNION
+                    { ?t1 :hasParentTopic+ ?t2 . }
+                    UNION
+                    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 3: Books on the same shelf must have compatible topics." .
+
+# Rule 4: Shelf capacity
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?this :capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book :storedOn ?this .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:message "Rule 4: Number of books on shelf must not exceed capacity." .
+
+# Rule 5: Large books must be stored on oversized shelves
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :bookSize :Large .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 5: Large books must be on oversized shelves." .
+
+# Rule 6: Rare books must be stored in the special collection
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :isRare true .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 6: Rare books must be on shelves in Special collection." .
+
+# Rule 7: Books of the same series must be shelved together
+:Rule7Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :hasSeries ?series .
+                ?this :storedOn ?shelf1 .
+                ?otherBook :hasSeries ?series .
+                ?otherBook :storedOn ?shelf2 .
+                FILTER(?this != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Books of the same series must be on the same shelf." .
+
+# Rule 7b: A shelf that holds a book of a series may only hold books that belong to a series
+:Rule7bShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?book1 :storedOn ?this .
+                ?book1 :hasSeries ?series .
+                ?book2 :storedOn ?this .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 :hasSeries ?s2 .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Shelf with series books can only hold series books." .
+
+# Rule 9: Topics and their parent topics
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?this WHERE {
+                ?this a :Topic .
+                ?this :hasParentTopic ?parent .
+                FILTER NOT EXISTS {
+                    ?parent a :Topic .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 9: Parent topic must be a Topic." .
+```
+
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+:topic2 a :Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :storedOn :shelf2 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:shelf2 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic2 a :Topic ;
+    :hasParentTopic :topic3 .
+
+:topic3 a :Topic .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic2 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic .
+:topic2 a :Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :bookSize :Large .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized .
+
+:topic1 a :Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :bookSize :Large .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal .
+
+:topic1 a :Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :isRare true .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :collection :Special .
+
+:topic1 a :Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :isRare true .
+
+:shelf1 a :Shelf ;
+    :capacity 1 ;
+    :collection :General .
+
+:topic1 a :Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:shelf1 a :Shelf ;
+    :capacity 2 .
+
+:topic1 a :Topic .
+:series1 a :Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:book1 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf1 ;
+    :hasSeries :series1 .
+
+:book2 a :Book ;
+    :hasTopic :topic1 ;
+    :storedOn :shelf2 ;
+    :hasSeries :series1 .
+
+:shelf1 a :Shelf ;
+    :capacity 1 .
+
+:shelf2 a :Shelf ;
+    :capacity 1 .
+
+:topic1 a :Topic .
+:series1 a :Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:topic1 a :Topic ;
+    :hasParentTopic :topic2 .
+
+:topic2 a :Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:topic1 a :Topic ;
+    :hasParentTopic :notATopic .
+
+:notATopic a :Shelf .
+```

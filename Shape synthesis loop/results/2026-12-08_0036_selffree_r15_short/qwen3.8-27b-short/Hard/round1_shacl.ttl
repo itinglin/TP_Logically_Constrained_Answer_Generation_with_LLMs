@@ -1,0 +1,172 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Rule 1: Every book has exactly one topic
+lib:Rule1Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:property [
+        sh:path lib:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class lib:Topic ;
+        sh:message "Rule 1: Book must have exactly one topic."
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+lib:Rule2Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:property [
+        sh:path lib:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class lib:Shelf ;
+        sh:message "Rule 2: Book must be stored on exactly one shelf."
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+# Two topics are compatible if they are the same, one is parent of the other, or they have the same parent.
+# We check for every pair of books on the same shelf that their topics are compatible.
+lib:Rule3Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT ?shelf WHERE {
+                ?book1 lib:storedOn ?shelf .
+                ?book2 lib:storedOn ?shelf .
+                ?book1 lib:bookTopic ?topic1 .
+                ?book2 lib:bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                # Check if topics are NOT compatible
+                FILTER NOT EXISTS {
+                    # Same topic
+                    ?topic1 = ?topic2
+                }
+                FILTER NOT EXISTS {
+                    # topic1 is parent of topic2
+                    ?topic2 lib:parentTopic* ?topic1 .
+                }
+                FILTER NOT EXISTS {
+                    # topic2 is parent of topic1
+                    ?topic1 lib:parentTopic* ?topic2 .
+                }
+                FILTER NOT EXISTS {
+                    # Same parent
+                    ?topic1 lib:parentTopic ?parent .
+                    ?topic2 lib:parentTopic ?parent .
+                }
+            }
+        """
+        sh:message "Rule 3: Books on the same shelf must have compatible topics."
+    ] .
+
+# Rule 4: Shelf capacity
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf lib:capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book lib:storedOn ?shelf .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+        sh:message "Rule 4: Number of books on shelf must not exceed capacity."
+    ] .
+
+# Rule 5: Large books must be stored on oversized shelves
+lib:Rule5Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book lib:bookSize lib:Large .
+                ?book lib:storedOn ?shelf .
+                # Shelf must be Oversized
+                FILTER NOT EXISTS {
+                    ?shelf lib:shelfSize lib:Oversized .
+                }
+            }
+        """
+        sh:message "Rule 5: Large books must be on oversized shelves."
+    ] .
+
+# Rule 6: Rare books must be stored in the special collection
+lib:Rule6Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book lib:isRare true .
+                ?book lib:storedOn ?shelf .
+                # Shelf must be Special
+                FILTER NOT EXISTS {
+                    ?shelf lib:shelfCollection lib:Special .
+                }
+            }
+        """
+        sh:message "Rule 6: Rare books must be in special collection."
+    ] .
+
+# Rule 7: Books of the same series must be shelved together
+# Part 1: All books of a series must be on the same shelf.
+# Part 2: A shelf holding a series book may only hold series books.
+lib:Rule7Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                # Check Part 1: Books of same series on different shelves
+                {
+                    ?book1 lib:series ?series .
+                    ?book2 lib:series ?series .
+                    ?book1 lib:storedOn ?shelf1 .
+                    ?book2 lib:storedOn ?shelf2 .
+                    FILTER(?shelf1 != ?shelf2)
+                    BIND(?shelf1 AS ?shelf)
+                }
+                UNION
+                {
+                    # Check Part 2: Shelf has a series book and a non-series book
+                    ?seriesBook lib:series ?s .
+                    ?seriesBook lib:storedOn ?shelf .
+                    ?otherBook lib:storedOn ?shelf .
+                    FILTER NOT EXISTS {
+                        ?otherBook lib:series ?s2 .
+                    }
+                }
+            }
+        """
+        sh:message "Rule 7: Series books must be together and on shelves with only series books."
+    ] .
+
+# Rule 9: Topics and their parent topics
+# This rule defines the structure of topics. In SHACL, we can validate that 
+# if a topic has a parent, the parent is also a Topic. 
+# However, the rule is more about the data model. 
+# Since we don't have a fixed set of topics in the ontology (they are in the answer),
+# we can check that any topic used is of type lib:Topic and any parent is of type lib:Topic.
+# But the rule says "Topics and their parent topics" and lists specific ones.
+# The requirement says "Do not declare books, shelves, topics or series: they belong to the answers."
+# So we cannot hardcode the specific topics. 
+# Rule 9 is essentially a constraint on the topic hierarchy structure.
+# We can check that if a topic has a parent, the parent exists and is a Topic.
+lib:Rule9Shape a sh:NodeShape ;
+    sh:targetClass lib:Topic ;
+    sh:property [
+        sh:path lib:parentTopic ;
+        sh:class lib:Topic ;
+        sh:message "Rule 9: Parent of a topic must be a Topic."
+    ] .

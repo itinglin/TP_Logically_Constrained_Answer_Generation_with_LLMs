@@ -1,0 +1,143 @@
+To solve this problem, we need to assign 13 books to 5 shelves while satisfying all the given rules. Let's break down the constraints and the properties of each book and shelf.
+
+**1. Analyze Books:**
+
+*   **B1**: Topic: Biology. Standard.
+*   **B2**: Topic: Genetics. Size: Large. Rare: true.
+*   **B3**: Topic: Chemistry. Series: Series1.
+*   **B4**: Topic: Chemistry. Size: Large.
+*   **B5**: Topic: Chemistry. Series: Series1.
+*   **B6**: Topic: Chemistry. Rare: true.
+*   **B7**: Topic: Physics. Rare: true. Series: Series2.
+*   **B8**: Topic: Optics. Rare: true.
+*   **B9**: Topic: Physics. Size: Large. Series: Series2.
+*   **B10**: Topic: Chemistry. Series: Series1.
+*   **B11**: Topic: Chemistry. Standard.
+*   **B12**: Topic: Physics. Series: Series2.
+*   **B13**: Topic: Genetics. Standard.
+
+**2. Analyze Shelves:**
+
+*   **S1**: Size: Oversized. Capacity: 4. Collection: Not specified (implies not Special, or General? Rule 6 says "A shelf without a collection is not :Special". So S1 is not Special).
+*   **S2**: Size: Not specified (implies Normal). Capacity: 3. Collection: Not specified (Not Special).
+*   **S3**: Size: Oversized. Capacity: 4. Collection: Special.
+*   **S4**: Size: Not specified (Normal). Capacity: 2. Collection: General.
+*   **S5**: Size: Not specified (Normal). Capacity: 1. Collection: General.
+
+**3. Apply Constraints:**
+
+*   **Rule 5 (Large Books):** Large books (B2, B4, B9) must be on Oversized shelves (S1, S3).
+*   **Rule 6 (Rare Books):** Rare books (B2, B6, B7, B8) must be on Special shelves (S3).
+    *   This implies **B2, B6, B7, B8 must be on S3**.
+    *   S3 has capacity 4. So S3 is exactly full with {B2, B6, B7, B8}.
+    *   Let's check if these books are compatible with S3.
+        *   S3 is Oversized. B2 is Large (OK). B6, B7, B8 are Normal (OK).
+        *   S3 is Special. All are Rare (OK).
+        *   **Topic Compatibility (Rule 3):**
+            *   B2: Genetics (Parent: Biology)
+            *   B6: Chemistry
+            *   B7: Physics
+            *   B8: Optics (Parent: Physics)
+            *   Are these topics compatible?
+                *   Rule 3 says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                *   Let's check pairs:
+                    *   B2 (Genetics) vs B6 (Chemistry): Parents are Biology and Chemistry. Different. Not compatible.
+                *   **Conflict!** B2 (Genetics) and B6 (Chemistry) cannot be on the same shelf because they have different top-level topics (Biology vs Chemistry).
+                *   Wait, let's re-read Rule 3 carefully. "All books stored on the same shelf must have the same top-level topic".
+                *   Top-level topic definition: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                *   This definition is slightly ambiguous. Does "top-level topic" mean the root (Biology, Chemistry, Physics) or just the immediate parent?
+                *   Let's look at the SHACL for Rule 3 (`book:ShelfShape`):
+                    ```sparql
+                    FILTER NOT EXISTS {
+                        ?topic1 book:parentTopic ?p1 .
+                        ?topic2 book:parentTopic ?p2 .
+                        FILTER(?p1 = ?p2)
+                    }
+                    ```
+                    This checks if two topics have the *same parent*.
+                    It also checks:
+                    ```sparql
+                    FILTER NOT EXISTS {
+                        ?topic1 book:parentTopic ?topic2 .
+                    }
+                    FILTER NOT EXISTS {
+                        ?topic2 book:parentTopic ?topic1 .
+                    }
+                    ```
+                    This checks if one is the parent of the other.
+                    
+                    So, for two books to be on the same shelf, their topics must be compatible.
+                    Compatibility condition:
+                    1. Same topic.
+                    2. One is parent of the other.
+                    3. They have the same parent.
+                    
+                    Let's re-evaluate S3's contents: {B2, B6, B7, B8}.
+                    - B2: Genetics. Parent: Biology.
+                    - B6: Chemistry. Parent: Chemistry (itself? No, Chemistry is a top-level topic in the list. The list says "Chemistry". It doesn't list a parent for Chemistry. So Chemistry has no parent in the ontology provided in Rule 9. Or rather, it is a root).
+                    - B7: Physics. Root.
+                    - B8: Optics. Parent: Physics.
+                    
+                    Check B2 (Genetics) and B6 (Chemistry):
+                    - B2 parent: Biology.
+                    - B6 parent: None (Root).
+                    - Are they compatible?
+                        - Same? No.
+                        - Parent/Child? No.
+                        - Same Parent? No.
+                    - **Incompatible.**
+                    
+                    Therefore, **B2 and B6 cannot be on the same shelf.**
+                    
+                    However, Rule 6 states: "Every book marked true for :isRare must be stored on a shelf whose collection is :Special."
+                    The only Special shelf is **S3**.
+                    So B2 MUST be on S3.
+                    And B6 MUST be on S3.
+                    This creates a direct contradiction because B2 and B6 are incompatible topics for the same shelf.
+
+Let's double check the "Same Parent" rule.
+Rule 9 Topics:
+- Biology
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+- Physics
+- Mechanics: parent Physics
+- Optics: parent Physics
+
+B2 is Genetics. Parent is Biology.
+B6 is Chemistry. Parent is... well, Chemistry is a top-level topic. It has no parent listed.
+Does "Chemistry" have a parent? No.
+So B2's parent is Biology. B6's parent is undefined/none.
+They do not have the same parent.
+B2 is not the parent of B6.
+B6 is not the parent of B2.
+They are not the same topic.
+Therefore, they are NOT compatible.
+
+Since both B2 and B6 are Rare, both MUST be on S3 (the only Special shelf).
+Since S3 can only hold books with compatible topics, and B2 and B6 are not compatible, it is impossible to place both of them on S3.
+
+Consequently, no valid assignment exists.
+
+### SHACL REVISION REQUEST
+> All books stored on the same shelf must have the same top-level topic (see Rule 9).
+What is wrong: The `book:ShelfShape` SPARQL query checks for compatibility based on having the same parent or one being the parent of the other. This correctly implements the rule text. The issue is not with the SHACL, but with the problem instance itself which forces two incompatible rare books onto the only special shelf. The SHACL is correct in identifying that such a configuration would violate Rule 3.
+
+Wait, I should confirm if "Chemistry" is considered to have a parent. The list in Rule 9 is:
+- Biology
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry
+- ...
+It does not assign a parent to Chemistry. In OWL/RDF terms, if `book:parentTopic` is not defined for `Chemistry`, it has no parent.
+B2 (Genetics) has parent Biology.
+B6 (Chemistry) has no parent.
+They do not have the same parent.
+Thus, they are incompatible.
+
+The contradiction stands.
+
+UNSOLVABLE
