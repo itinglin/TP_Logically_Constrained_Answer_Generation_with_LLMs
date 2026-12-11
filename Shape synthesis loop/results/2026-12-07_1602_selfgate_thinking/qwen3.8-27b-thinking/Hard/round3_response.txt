@@ -1,0 +1,425 @@
+
+
+### ONTOLOGY
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Book a owl:Class ;
+  rdfs:label "Book" ;
+  rdfs:comment "A book that can be stored on a shelf." .
+
+:Shelf a owl:Class ;
+  rdfs:label "Shelf" ;
+  rdfs:comment "A shelf that can hold books." .
+
+:Topic a owl:Class ;
+  rdfs:label "Topic" ;
+  rdfs:comment "A topic that a book can have." .
+
+:Series a owl:Class ;
+  rdfs:label "Series" ;
+  rdfs:comment "A series that a book can belong to." .
+
+:BookSize a owl:Class ;
+  rdfs:label "BookSize" ;
+  rdfs:comment "The size category of a book." .
+
+:ShelfSize a owl:Class ;
+  rdfs:label "ShelfSize" ;
+  rdfs:comment "The size category of a shelf." .
+
+:Collection a owl:Class ;
+  rdfs:label "Collection" ;
+  rdfs:comment "The collection type of a shelf." .
+
+:bookTopic a owl:ObjectProperty ;
+  rdfs:label "bookTopic" ;
+  rdfs:comment "The topic of a book." ;
+  rdfs:domain :Book ;
+  rdfs:range :Topic .
+
+:storedOn a owl:ObjectProperty ;
+  rdfs:label "storedOn" ;
+  rdfs:comment "The shelf on which a book is stored." ;
+  rdfs:domain :Book ;
+  rdfs:range :Shelf .
+
+:ParentTopic a owl:ObjectProperty ;
+  rdfs:label "ParentTopic" ;
+  rdfs:comment "The parent topic of a topic in the topic hierarchy." ;
+  rdfs:domain :Topic ;
+  rdfs:range :Topic .
+
+:bookSize a owl:ObjectProperty ;
+  rdfs:label "bookSize" ;
+  rdfs:comment "The size of a book." ;
+  rdfs:domain :Book ;
+  rdfs:range :BookSize .
+
+:series a owl:ObjectProperty ;
+  rdfs:label "series" ;
+  rdfs:comment "The series a book belongs to." ;
+  rdfs:domain :Book ;
+  rdfs:range :Series .
+
+:shelfSize a owl:ObjectProperty ;
+  rdfs:label "shelfSize" ;
+  rdfs:comment "The size of a shelf." ;
+  rdfs:domain :Shelf ;
+  rdfs:range :ShelfSize .
+
+:collection a owl:ObjectProperty ;
+  rdfs:label "collection" ;
+  rdfs:comment "The collection type of a shelf." ;
+  rdfs:domain :Shelf ;
+  rdfs:range :Collection .
+
+:capacity a owl:DatatypeProperty ;
+  rdfs:label "capacity" ;
+  rdfs:comment "The maximum number of books a shelf can hold." ;
+  rdfs:domain :Shelf ;
+  rdfs:range xsd:integer .
+
+:isRare a owl:DatatypeProperty ;
+  rdfs:label "isRare" ;
+  rdfs:comment "Whether a book is rare." ;
+  rdfs:domain :Book ;
+  rdfs:range xsd:boolean .
+
+:Normal a :BookSize, :ShelfSize ;
+  rdfs:label "Normal" ;
+  rdfs:comment "Normal size for a book or a shelf." .
+
+:Large a :BookSize ;
+  rdfs:label "Large" ;
+  rdfs:comment "Large size for a book." .
+
+:Oversized a :ShelfSize ;
+  rdfs:label "Oversized" ;
+  rdfs:comment "Oversized size for a shelf." .
+
+:General a :Collection ;
+  rdfs:label "General" ;
+  rdfs:comment "General collection type for a shelf." .
+
+:Special a :Collection ;
+  rdfs:label "Special" ;
+  rdfs:comment "Special collection type for a shelf." .
+```
+
+### SHACL
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :bookTopic ;
+    sh:minCount 1 ;
+    sh:maxCount 1
+  ] ;
+  sh:description "Rule 1"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :storedOn ;
+    sh:minCount 1 ;
+    sh:maxCount 1
+  ] ;
+  sh:description "Rule 2"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Shelf ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT ?shelf WHERE {
+        ?b1 :storedOn ?shelf .
+        ?b2 :storedOn ?shelf .
+        ?b1 :bookTopic ?t1 .
+        ?b2 :bookTopic ?t2 .
+        FILTER(?b1 != ?b2)
+        FILTER(?t1 != ?t2)
+        FILTER NOT EXISTS { ?t2 :ParentTopic ?t1 . }
+        FILTER NOT EXISTS { ?t1 :ParentTopic ?t2 . }
+        FILTER NOT EXISTS { ?t1 :ParentTopic ?p . ?t2 :ParentTopic ?p . }
+      }
+    """
+  ] ;
+  sh:description "Rule 3"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Shelf ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT ?shelf WHERE {
+        ?shelf :capacity ?cap .
+        { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b :storedOn ?shelf } GROUP BY ?shelf }
+        FILTER(?count > ?cap)
+      }
+    """
+  ] ;
+  sh:description "Rule 4"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :storedOn ;
+    sh:condition [ sh:property [ sh:path :bookSize ; sh:hasValue :Large ; sh:minCount 1 ] ] ;
+    sh:qualifiedValueShape [
+      sh:property [ sh:path :shelfSize ; sh:hasValue :Oversized ; sh:minCount 1 ]
+    ] ;
+    sh:qualifiedMinCount 1
+  ] ;
+  sh:description "Rule 5"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :storedOn ;
+    sh:condition [ sh:property [ sh:path :isRare ; sh:hasValue true ; sh:minCount 1 ] ] ;
+    sh:qualifiedValueShape [
+      sh:property [ sh:path :collection ; sh:hasValue :Special ; sh:minCount 1 ]
+    ] ;
+    sh:qualifiedMinCount 1
+  ] ;
+  sh:description "Rule 6"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT ?x WHERE {
+        {
+          ?book :series ?s .
+          ?book :storedOn ?shelf1 .
+          ?other :series ?s .
+          ?other :storedOn ?shelf2 .
+          FILTER(?book != ?other)
+          FILTER(?shelf1 != ?shelf2)
+          BIND(?book AS ?x)
+        }
+        UNION
+        {
+          ?seriesBook :storedOn ?shelf .
+          ?seriesBook :series ?_ .
+          ?book :storedOn ?shelf .
+          FILTER NOT EXISTS { ?book :series ?_ }
+          BIND(?book AS ?x)
+        }
+      }
+    """
+  ] ;
+  sh:description "Rule 7"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Topic ;
+  sh:property [
+    sh:path :ParentTopic ;
+    sh:maxCount 1
+  ] ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT ?t WHERE {
+        ?t :ParentTopic+ ?t .
+      }
+    """
+  ] ;
+  sh:description "Rule 9"
+] .
+```
+
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1, :T2 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+:T2 a :Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:b2 a :Book ; :bookTopic :T2 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic ; :ParentTopic :T3 .
+:T2 a :Topic ; :ParentTopic :T3 .
+:T3 a :Topic .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:b2 a :Book ; :bookTopic :T2 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+:T2 a :Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:b2 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 2 .
+:T1 a :Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:b2 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 1 .
+:T1 a :Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :bookSize :Large .
+:S1 a :Shelf ; :capacity 5 ; :shelfSize :Oversized .
+:T1 a :Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :bookSize :Large .
+:S1 a :Shelf ; :capacity 5 ; :shelfSize :Normal .
+:T1 a :Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :isRare true .
+:S1 a :Shelf ; :capacity 5 ; :collection :Special .
+:T1 a :Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :isRare true .
+:S1 a :Shelf ; :capacity 5 ; :collection :General .
+:T1 a :Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :series :Ser1 .
+:b2 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :series :Ser1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+:Ser1 a :Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 ; :series :Ser1 .
+:b2 a :Book ; :bookTopic :T1 ; :storedOn :S2 ; :series :Ser1 .
+:S1 a :Shelf ; :capacity 5 .
+:S2 a :Shelf ; :capacity 5 .
+:T1 a :Topic .
+:Ser1 a :Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic ; :ParentTopic :T2 .
+:T2 a :Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ; :bookTopic :T1 ; :storedOn :S1 .
+:S1 a :Shelf ; :capacity 5 .
+:T1 a :Topic ; :ParentTopic :T2 .
+:T2 a :Topic ; :ParentTopic :T1 .
+```

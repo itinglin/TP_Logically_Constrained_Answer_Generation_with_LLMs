@@ -1,0 +1,148 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix book: <http://example.org/bookshelf#> .
+
+# Rule 3: A shelf contains books of compatible topics
+book:ShelfShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 book:storedOn $this .
+                ?book2 book:storedOn $this .
+                ?book1 book:bookTopic ?topic1 .
+                ?book2 book:bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                FILTER(?topic1 != ?topic2)
+                
+                # Check if they are NOT compatible
+                # Compatible if:
+                # 1. topic1 is ancestor of topic2 (including self, but we filtered !=)
+                # 2. topic2 is ancestor of topic1
+                # 3. They have the same parent
+                
+                # If NONE of these are true, it's a violation.
+                FILTER NOT EXISTS {
+                    ?topic1 book:parentTopic* ?topic2 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic2 book:parentTopic* ?topic1 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 book:parentTopic ?p .
+                    ?topic2 book:parentTopic ?p .
+                }
+            }
+        """ ;
+        sh:description "Rule 3"
+    ] .
+
+# Rule 4: Shelf capacity
+book:ShelfCapacityShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:capacity ?cap .
+                {
+                    SELECT $this (COUNT(?book) AS ?count) WHERE {
+                        ?book book:storedOn $this .
+                    } GROUP BY $this
+                }
+                FILTER(?count > ?cap)
+            }
+        """ ;
+        sh:description "Rule 4"
+    ] .
+
+# Rule 5: Large books must be stored on oversized shelves
+book:LargeBookShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:bookSize book:Large .
+                $this book:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf book:shelfSize book:Oversized .
+                }
+            }
+        """ ;
+        sh:description "Rule 5"
+    ] .
+
+# Rule 6: Rare books must be stored in the special collection
+book:RareBookShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:isRare true .
+                $this book:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf book:collection book:Special .
+                }
+            }
+        """ ;
+        sh:description "Rule 6"
+    ] .
+
+# Rule 7: Books of the same series must be shelved together
+book:SeriesTogetherShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:series ?series .
+                $this book:storedOn ?shelf1 .
+                ?otherBook book:series ?series .
+                ?otherBook book:storedOn ?shelf2 .
+                FILTER($this != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """ ;
+        sh:description "Rule 7"
+    ] .
+
+# Rule 7 (part 2): A shelf that holds a book of a series may only hold books that belong to a series.
+book:SeriesShelfShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 book:storedOn $this .
+                ?book1 book:series ?series1 .
+                ?book2 book:storedOn $this .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 book:series ?series2 .
+                }
+            }
+        """ ;
+        sh:description "Rule 7"
+    ] .
+
+# Rule 9: Topics and their parent topics
+# Ensures that if a topic has a parent, that parent is a Topic.
+book:TopicShape a sh:NodeShape ;
+    sh:targetClass book:Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:parentTopic ?parent .
+                FILTER NOT EXISTS {
+                    ?parent a book:Topic .
+                }
+            }
+        """ ;
+        sh:description "Rule 9"
+    ] .

@@ -1,0 +1,268 @@
+### SHACL REVISION REQUEST
+> Rule 4: The number of books on a shelf must not exceed its capacity.
+What is wrong: The SHACL shape for Rule 4 uses `sh:targetClass lib:Shelf`. In SHACL, when using `sh:targetClass`, the `$this` variable in the SPARQL query refers to the subject of the triple being checked (the Shelf). However, the query `?book lib:storedOn $this` correctly identifies books on that shelf. The issue might be a mismatch in how the validator interprets the count or the capacity type. But looking at the previous error, it flagged `lib:S1`. In my previous answer, I assigned B1 and B7 to S1. S1 has capacity 2. 2 books <= 2 capacity. This should be valid.
+Let's re-read the SHACL:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    {
+        SELECT (COUNT(?book) AS ?count) WHERE {
+            ?book lib:storedOn $this .
+        }
+    }
+    FILTER(?count > ?cap)
+}
+```
+This query selects the shelf if the count is strictly greater than the capacity. If count == capacity, it should not select it (i.e., it should pass).
+Why did it fail?
+Maybe the capacity `2` was interpreted as a string or integer type mismatch? The ontology says `xsd:nonNegativeInteger`. I used `2` which is an integer.
+Wait, let's look at the previous assignment again.
+S1: B1, B7. Count 2. Cap 2.
+S2: B6, B9. Count 2. Cap 2.
+S3: B5, B8, B2. Count 3. Cap 3.
+S4: B11, B12. Count 2. Cap 2.
+S5: B10. Count 1. Cap 1.
+S6: B3, B4. Count 2. Cap 3.
+
+Is there a hidden constraint?
+Rule 3: Topic compatibility.
+S1: B1 (Chemistry), B7 (InorganicChemistry).
+Rule 3 says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+B1 topic: Chemistry.
+B7 topic: InorganicChemistry.
+Parent of InorganicChemistry is Chemistry.
+So Chemistry is the parent of InorganicChemistry.
+Are they compatible? "one is the parent of the other". Yes, Chemistry is the parent of InorganicChemistry.
+So S1 is valid for Rule 3.
+
+Let's check S3: B5 (MolecularBiology), B8 (Genetics), B2 (MolecularBiology).
+Parents: Biology for all.
+Same parent? Yes. Compatible.
+
+Let's check S6: B3 (Biology), B4 (Genetics).
+Parent of Genetics is Biology.
+Biology is the parent of Genetics.
+Compatible.
+
+Let's check S2: B6 (Mechanics), B9 (Optics).
+Parent of Mechanics: Physics.
+Parent of Optics: Physics.
+Same parent. Compatible.
+
+Let's check S4: B11 (Physics), B12 (Mechanics).
+Parent of Mechanics: Physics.
+Physics is the parent of Mechanics.
+Compatible.
+
+So the logic seems sound. Why did S1 fail Rule 4?
+Perhaps the validator counts something else? Or maybe I made a typo in the previous submission that I didn't notice?
+In the previous submission:
+`lib:B1 ... lib:storedOn lib:S1`
+`lib:B7 ... lib:storedOn lib:S1`
+That is 2 books. Capacity 2.
+
+Is it possible that the SHACL query `?book lib:storedOn $this` is picking up books from other shelves due to some inference? Unlikely.
+
+Let's look at the error message again: `[n6a0f570177ea40f581e392392caae3d3b21] http://example.org/library#S1: Rule 4: The number of books on a shelf must not exceed its capacity.`
+
+Could it be that `lib:S1` has capacity `2` but the validator expects `xsd:integer` and I provided `2` (which is integer) but maybe it needs `2^^xsd:integer`? The ontology says `xsd:nonNegativeInteger`. I will use `2^^xsd:integer` or just `2`? Usually plain integers are fine, but explicit typing is safer.
+
+However, there is another possibility. Did I miss a book?
+B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12.
+12 books.
+My assignment:
+S1: B1, B7 (2)
+S2: B6, B9 (2)
+S3: B2, B5, B8 (3)
+S4: B11, B12 (2)
+S5: B10 (1)
+S6: B3, B4 (2)
+Total: 2+2+3+2+1+2 = 12.
+
+Wait, looking at my previous Turtle code:
+`lib:B10 ... lib:storedOn lib:S1`
+Ah! In the previous text block, I wrote:
+`lib:B10 a lib:Book ; lib:bookTopic lib:OrganicChemistry ; lib:storedOn lib:S1 .`
+But in my "Detailed Assignment" section above, I said:
+"S5 (Cap 1, General): B1 (Chemistry)." -> Wait, B1 is Chemistry.
+"S1 (Cap 2, General): B7 (InorgChem), B10 (OrgChem)." -> Wait, in the text I said S1 has B7 and B10.
+But in the Turtle code I submitted, I had:
+`lib:B1 ... lib:storedOn lib:S1`
+`lib:B7 ... lib:storedOn lib:S1`
+`lib:B10 ... lib:storedOn lib:S1`
+
+Let's check the previous Turtle code carefully:
+```turtle
+lib:B1 a lib:Book ;
+    lib:bookTopic lib:Chemistry ;
+    lib:storedOn lib:S1 .
+...
+lib:B7 a lib:Book ;
+    lib:bookTopic lib:InorganicChemistry ;
+    lib:storedOn lib:S1 .
+...
+lib:B10 a lib:Book ;
+    lib:bookTopic lib:OrganicChemistry ;
+    lib:storedOn lib:S1 .
+```
+I assigned B1, B7, and B10 to S1.
+S1 has capacity 2.
+3 books > 2 capacity.
+That is the error.
+
+I need to move one book from S1 to another shelf.
+S1 currently has: B1 (Chem), B7 (InorgChem), B10 (OrgChem).
+All are Chemistry family.
+I need to move one of them to a shelf that can accept Chemistry.
+Available shelves with capacity:
+S5 (Cap 1, General). Currently holds B10 in my *text plan* but in the *code* it was empty?
+Let's check the previous code for S5:
+The previous code did NOT assign any book to S5.
+`lib:S5 a lib:Shelf ; lib:capacity 1 ; lib:collection lib:General .`
+No `lib:storedOn` pointed to S5 in the previous code.
+
+So, S1 had 3 books (B1, B7, B10).
+S5 had 0 books.
+S6 had 2 books (B3, B4). Capacity 3.
+S3 had 3 books (B2, B5, B8). Capacity 3.
+S2 had 2 books (B6, B9). Capacity 2.
+S4 had 2 books (B11, B12). Capacity 2.
+
+I can move one Chemistry book from S1 to S5.
+S5 is General. Chemistry books are not rare, so they can go to General.
+S5 capacity is 1.
+I will move B1 (Chemistry) to S5.
+Then S1 will have B7 and B10. (2 books, Cap 2).
+S5 will have B1. (1 book, Cap 1).
+
+Let's verify topic compatibility for S5.
+S5: B1 (Chemistry). Single book. OK.
+S1: B7 (InorgChem), B10 (OrgChem). Both children of Chemistry. Compatible.
+
+New Assignment:
+S1: B7, B10 (2 books)
+S2: B6, B9 (2 books)
+S3: B2, B5, B8 (3 books)
+S4: B11, B12 (2 books)
+S5: B1 (1 book)
+S6: B3, B4 (2 books)
+
+Check Rare books:
+B5 on S3 (Special). OK.
+B8 on S3 (Special). OK.
+
+Check Capacities:
+S1: 2 <= 2.
+S2: 2 <= 2.
+S3: 3 <= 3.
+S4: 2 <= 2.
+S5: 1 <= 1.
+S6: 2 <= 3.
+
+Check Topics:
+S1: InorgChem, OrgChem. (Parent Chem). OK.
+S2: Mech, Optics. (Parent Phys). OK.
+S3: MolBio, MolBio, Genetics. (Parent Bio). OK.
+S4: Phys, Mech. (Parent Phys). OK.
+S5: Chem. OK.
+S6: Bio, Genetics. (Parent Bio). OK.
+
+This solution should work.
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+# Topics
+lib:Biology a lib:Topic .
+lib:MolecularBiology a lib:Topic ;
+    lib:parentTopic lib:Biology .
+lib:Genetics a lib:Topic ;
+    lib:parentTopic lib:Biology .
+lib:Chemistry a lib:Topic .
+lib:OrganicChemistry a lib:Topic ;
+    lib:parentTopic lib:Chemistry .
+lib:InorganicChemistry a lib:Topic ;
+    lib:parentTopic lib:Chemistry .
+lib:Physics a lib:Topic .
+lib:Mechanics a lib:Topic ;
+    lib:parentTopic lib:Physics .
+lib:Optics a lib:Topic ;
+    lib:parentTopic lib:Physics .
+
+# Shelves
+lib:S1 a lib:Shelf ;
+    lib:capacity 2 .
+
+lib:S2 a lib:Shelf ;
+    lib:capacity 2 ;
+    lib:collection lib:General .
+
+lib:S3 a lib:Shelf ;
+    lib:capacity 3 ;
+    lib:collection lib:Special .
+
+lib:S4 a lib:Shelf ;
+    lib:capacity 2 ;
+    lib:collection lib:General ;
+    lib:shelfSize lib:Oversized .
+
+lib:S5 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:collection lib:General .
+
+lib:S6 a lib:Shelf ;
+    lib:capacity 3 ;
+    lib:collection lib:Special .
+
+# Books
+lib:B1 a lib:Book ;
+    lib:bookTopic lib:Chemistry ;
+    lib:storedOn lib:S5 .
+
+lib:B2 a lib:Book ;
+    lib:bookTopic lib:MolecularBiology ;
+    lib:storedOn lib:S3 .
+
+lib:B3 a lib:Book ;
+    lib:bookTopic lib:Biology ;
+    lib:storedOn lib:S6 .
+
+lib:B4 a lib:Book ;
+    lib:bookTopic lib:Genetics ;
+    lib:storedOn lib:S6 .
+
+lib:B5 a lib:Book ;
+    lib:bookTopic lib:MolecularBiology ;
+    lib:isRare true ;
+    lib:storedOn lib:S3 .
+
+lib:B6 a lib:Book ;
+    lib:bookTopic lib:Mechanics ;
+    lib:storedOn lib:S2 .
+
+lib:B7 a lib:Book ;
+    lib:bookTopic lib:InorganicChemistry ;
+    lib:storedOn lib:S1 .
+
+lib:B8 a lib:Book ;
+    lib:bookTopic lib:Genetics ;
+    lib:isRare true ;
+    lib:storedOn lib:S3 .
+
+lib:B9 a lib:Book ;
+    lib:bookTopic lib:Optics ;
+    lib:storedOn lib:S2 .
+
+lib:B10 a lib:Book ;
+    lib:bookTopic lib:OrganicChemistry ;
+    lib:storedOn lib:S1 .
+
+lib:B11 a lib:Book ;
+    lib:bookTopic lib:Physics ;
+    lib:storedOn lib:S4 .
+
+lib:B12 a lib:Book ;
+    lib:bookTopic lib:Mechanics ;
+    lib:storedOn lib:S4 .
+```

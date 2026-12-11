@@ -1,0 +1,497 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9).
+
+What is wrong: The provided SHACL query for Rule 3 uses `FILTER NOT EXISTS { ?topic1 lib:parentTopic* ?commonParent . ?topic2 lib:parentTopic* ?commonParent . }`. This logic checks if two topics share *any* common ancestor in their transitive closure. However, the rule defines compatibility as: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent." 
+
+The SHACL query is actually **too strict** or **misaligned** with the specific definition of "top-level" in Rule 9 if interpreted literally as the *root* of the hierarchy. However, looking at the hierarchy provided:
+- Biology is the parent of MolecularBiology and Genetics.
+- Chemistry is the parent of OrganicChemistry and InorganicChemistry.
+- Physics is the parent of Mechanics and Optics.
+
+The "top-level" topics are Biology, Chemistry, and Physics.
+The SHACL query checks for a common ancestor.
+- MolecularBiology and Genetics share parent Biology. Compatible.
+- Physics and Mechanics: Physics is the parent of Mechanics. They share Physics as an ancestor (Mechancis -> Physics, Physics -> Physics). Compatible.
+- Biology and Physics: No common ancestor. Incompatible.
+
+The SHACL query seems functionally correct for the given hierarchy structure where "compatible" implies sharing a root or being in the same subtree. The previous "UNSOLVABLE" conclusion was based on capacity constraints. Let's re-verify the capacity logic.
+
+**Re-evaluation of Capacity and Assignment:**
+
+**Books:**
+1.  **B1**: Physics, Normal, Rare=false
+2.  **B2**: MolecularBiology, Normal (default), Rare=true
+3.  **B3**: Biology, Normal, Rare=false
+4.  **B4**: Chemistry, Normal (default), Rare=false, Series1
+5.  **B5**: Biology, Normal, Rare=false
+6.  **B6**: MolecularBiology, Normal, Rare=false
+7.  **B7**: MolecularBiology, **Large**, Rare=true
+8.  **B8**: Physics, **Large**, Rare=false
+9.  **B9**: Genetics, **Large**, Rare=false (default)
+10. **B10**: Mechanics, Normal, Rare=false
+11. **B11**: Chemistry, Normal (default), Rare=false, Series1
+
+**Shelves:**
+*   **S1**: Cap 3, Normal, Special
+*   **S2**: Cap 1, Normal, General
+*   **S3**: Cap 1, **Oversized**, Special
+*   **S4**: Cap 2, Normal, General
+*   **S5**: Cap 4, **Oversized**, Special
+
+**Constraints Recap:**
+1.  **Large Books (B7, B8, B9)** must be on **Oversized Shelves (S3, S5)**.
+2.  **Rare Books (B2, B7)** must be on **Special Shelves (S1, S3, S5)**.
+3.  **Series1 (B4, B11)** must be on the **same shelf**.
+4.  **Rule 7 (Series Exclusivity)**: If a shelf contains a series book, it can *only* contain series books.
+    *   This implies B4 and B11 must be on a shelf that contains *no other books*.
+    *   Why? Because all other books (B1, B2, B3, B5, B6, B7, B8, B9, B10) are *not* in Series1. If B4 is on a shelf with B1, that shelf holds a series book (B4) and a non-series book (B1). Rule 7 says: "A shelf that holds a book of a series may only hold books that belong to a series." B1 does not belong to a series. Violation.
+    *   Therefore, **B4 and B11 must occupy a shelf by themselves**.
+    *   Which shelf can hold exactly 2 books?
+        *   S1 (Cap 3)
+        *   S2 (Cap 1) - Too small.
+        *   S3 (Cap 1) - Too small.
+        *   S4 (Cap 2)
+        *   S5 (Cap 4)
+    *   So, B4 and B11 must be on **S1** or **S4** (or S5, but S5 is likely needed for Large books).
+    *   Note: B4 and B11 are Normal size. They can be on Normal or Oversized shelves.
+    *   B4 and B11 are not Rare. They can be on General or Special shelves.
+
+**Step-by-Step Assignment:**
+
+1.  **Place Large Books (B7, B8, B9):**
+    *   They must go to S3 or S5.
+    *   **B7** (MolBio, Large, Rare): Must be Oversized AND Special. Options: S3 or S5.
+    *   **B8** (Physics, Large, Rare=false): Must be Oversized. Options: S3 or S5.
+    *   **B9** (Genetics, Large, Rare=false): Must be Oversized. Options: S3 or S5.
+
+    Let's analyze S3 (Cap 1). It can hold only ONE book.
+    Let's analyze S5 (Cap 4). It can hold up to four.
+
+    *   **Scenario A: B8 is on S3.**
+        *   S3 holds B8. S3 is full.
+        *   Remaining Large books: B7, B9. They must go to S5.
+        *   S5 holds B7, B9.
+        *   Check Compatibility for S5: B7 (MolBio) and B9 (Genetics). Both are under Biology. Compatible.
+        *   Check Constraints for S5:
+            *   B7 is Rare -> S5 is Special. OK.
+            *   B7, B9 are Large -> S5 is Oversized. OK.
+        *   S5 currently has 2 books. Capacity 4. 2 slots remaining.
+        *   **B2** (MolBio, Rare=true) needs a Special shelf.
+            *   Available Special shelves: S1, S3 (Full), S5.
+            *   Can B2 go to S5?
+                *   Topic: MolBio. S5 has MolBio/Genetics (Bio group). Compatible.
+                *   Size: Normal. S5 is Oversized. OK.
+                *   Rare: Yes. S5 is Special. OK.
+            *   So, put **B2 on S5**.
+            *   S5 now holds: B7, B9, B2. (3 books). 1 slot remaining.
+            *   Check Compatibility: B2 (MolBio) fits with B7 (MolBio) and B9 (Genetics). All Bio. OK.
+
+    *   Now we have placed: B7, B8, B9, B2.
+    *   Remaining Books: B1 (Phys), B3 (Bio), B4 (Chem, Ser1), B5 (Bio), B6 (MolBio), B10 (Mech).
+    *   Remaining Shelves/Capacity:
+        *   S1: Cap 3 (Special, Normal)
+        *   S2: Cap 1 (General, Normal)
+        *   S4: Cap 2 (General, Normal)
+        *   S5: 1 slot left (Special, Oversized). Currently holds Bio books.
+
+    *   **Place Series1 (B4, B11):**
+        *   Must be on a shelf with ONLY series books.
+        *   They are Normal size, not Rare.
+        *   Options: S1, S4, S5 (remaining slot? No, S5 has non-series books B7, B9, B2. If we put B4 on S5, S5 holds a series book and non-series books. Violation of Rule 7).
+        *   So B4/B11 CANNOT be on S5.
+        *   B4/B11 must be on S1 or S4.
+        *   They need 2 slots.
+        *   S2 has Cap 1. Cannot fit.
+        *   So B4/B11 must be on **S1** or **S4**.
+
+    *   **Let's try putting B4/B11 on S4.**
+        *   S4 holds B4, B11. S4 is full (Cap 2).
+        *   S4 is General. B4/B11 are not Rare. OK.
+        *   S4 is Normal. B4/B11 are Normal. OK.
+        *   S4 holds only series books. OK.
+
+    *   **Remaining Books:** B1 (Phys), B3 (Bio), B5 (Bio), B6 (MolBio), B10 (Mech).
+    *   **Remaining Shelves/Capacity:**
+        *   S1: Cap 3 (Special, Normal).
+        *   S2: Cap 1 (General, Normal).
+        *   S5: 1 slot left (Special, Oversized). Holds Bio books.
+
+    *   **Analyze Remaining Books vs Shelves:**
+        *   **B1 (Physics)**:
+            *   Can go to S1 (Special, Normal) or S2 (General, Normal).
+            *   Cannot go to S5 (Bio topic incompatible with Physics).
+        *   **B10 (Mechanics)**:
+            *   Can go to S1 or S2.
+            *   Cannot go to S5 (Bio topic incompatible with Mechanics).
+        *   **B3 (Biology)**:
+            *   Can go to S1, S2, or S5.
+        *   **B5 (Biology)**:
+            *   Can go to S1, S2, or S5.
+        *   **B6 (MolecularBiology)**:
+            *   Can go to S1, S2, or S5.
+
+    *   **Constraint Check:**
+        *   S5 has 1 slot. It contains Bio books. It can take B3, B5, or B6.
+        *   S1 has 3 slots. It is Special. It can take any non-rare book (all remaining are non-rare).
+        *   S2 has 1 slot. It is General. It can take any non-rare book.
+        
+        *   We have 5 books left (B1, B3, B5, B6, B10) and 3+1+1 = 5 slots left.
+        *   We need to fit them such that topics on each shelf are compatible.
+        
+        *   **S5 (1 slot)**: Must take a Bio book (B3, B5, or B6). Let's pick **B3**.
+            *   S5 = {B7, B9, B2, B3}. All Bio. OK.
+        
+        *   **Remaining Books**: B1 (Phys), B5 (Bio), B6 (MolBio), B10 (Mech).
+        *   **Remaining Shelves**:
+            *   S1 (Cap 3, Special, Normal)
+            *   S2 (Cap 1, General, Normal)
+        
+        *   **B1 (Phys)** and **B10 (Mech)** are in the Physics group. They are compatible with each other.
+        *   **B5 (Bio)** and **B6 (MolBio)** are in the Biology group. They are compatible with each other.
+        *   Physics group and Biology group are NOT compatible.
+        
+        *   So we have two groups of books:
+            1.  Phys/Mech: B1, B10
+            2.  Bio: B5, B6
+            
+        *   We have two shelves: S1 (Cap 3) and S2 (Cap 1).
+        
+        *   Can we put B1 and B10 on S1?
+            *   S1 takes B1, B10. (2 books).
+            *   S1 has 1 slot left.
+            *   Remaining books: B5, B6 (Bio).
+            *   Remaining shelf: S2 (Cap 1).
+            *   S2 can take only 1 book.
+            *   We have 2 Bio books (B5, B6) left.
+            *   S1 cannot take Bio books (it has Phys books).
+            *   S2 can take 1 Bio book.
+            *   Where does the 2nd Bio book go? Nowhere.
+            *   **Failure.**
+
+        *   Can we put B1 on S1 and B10 on S2?
+            *   S2 takes B10. (Full).
+            *   S1 takes B1. (1 book used, 2 left).
+            *   Remaining books: B5, B6 (Bio).
+            *   S1 has B1 (Phys). Cannot take Bio books.
+            *   So B5 and B6 have nowhere to go.
+            *   **Failure.**
+
+        *   Can we put B1 and B10 on S2?
+            *   S2 Cap 1. Cannot fit both.
+            *   **Failure.**
+
+        *   Can we put Bio books on S1 and Phys books on S2?
+            *   S2 Cap 1. Can take B1.
+            *   S1 Cap 3. Can take B5, B6, and... B10?
+            *   If S1 takes B5, B6, B10:
+                *   B5 (Bio), B6 (Bio), B10 (Mech).
+                *   Bio and Mech are incompatible.
+                *   **Failure.**
+            *   If S1 takes B5, B6:
+                *   S1 has 1 slot left.
+                *   Remaining books: B1 (Phys), B10 (Mech).
+                *   S2 is empty? No, we assumed S2 takes B1?
+                *   Let's restart this specific sub-assignment.
+                
+                *   Remaining: B1, B10, B5, B6.
+                *   Shelves: S1 (3), S2 (1).
+                *   Group A (Phys): B1, B10.
+                *   Group B (Bio): B5, B6.
+                
+                *   Option 1: S1 takes Group A (B1, B10).
+                    *   S1 has 1 slot left.
+                    *   S2 takes 1 book from Group B (say B5).
+                    *   Remaining: B6.
+                    *   S1 cannot take B6 (topic conflict).
+                    *   S2 is full.
+                    *   **Fail.**
+                
+                *   Option 2: S1 takes Group B (B5, B6).
+                    *   S1 has 1 slot left.
+                    *   S2 takes 1 book from Group A (say B1).
+                    *   Remaining: B10.
+                    *   S1 cannot take B10 (topic conflict).
+                    *   S2 is full.
+                    *   **Fail.**
+                
+                *   Option 3: S1 takes 1 from A, 1 from B?
+                    *   No, A and B are incompatible. S1 cannot hold mixed topics.
+                    *   So S1 must be pure A or pure B (or empty, but we have books).
+                    *   Since S1 must be pure, it can hold at most 2 books of one type (since there are only 2 of each type).
+                    *   If S1 holds 2 A's, S2 holds 1 B. 1 B left. Fail.
+                    *   If S1 holds 2 B's, S2 holds 1 A. 1 A left. Fail.
+                    *   If S1 holds 1 A, S2 holds 1 A? S2 cap 1.
+                        *   S1: B1. (2 slots left).
+                        *   S2: B10. (Full).
+                        *   Remaining: B5, B6.
+                        *   S1 has B1 (Phys). Cannot take Bio.
+                        *   Fail.
+                    *   If S1 holds 1 B, S2 holds 1 B?
+                        *   S1: B5. (2 slots left).
+                        *   S2: B6. (Full).
+                        *   Remaining: B1, B10.
+                        *   S1 has B5 (Bio). Cannot take Phys.
+                        *   Fail.
+
+    *   **Conclusion for Scenario A (B4/B11 on S4):** Unsolved.
+
+    *   **Let's try putting B4/B11 on S1.**
+        *   S1 holds B4, B11. S1 is full? No, Cap 3. But Rule 7 says it can *only* hold series books.
+        *   So S1 is effectively "full" for non-series books.
+        *   S1 = {B4, B11}.
+        
+        *   **Remaining Books:** B1 (Phys), B3 (Bio), B5 (Bio), B6 (MolBio), B10 (Mech).
+        *   **Remaining Shelves/Capacity:**
+            *   S2: Cap 1 (General, Normal)
+            *   S4: Cap 2 (General, Normal)
+            *   S5: 1 slot left (Special, Oversized). Holds Bio books (B7, B9, B2).
+        
+        *   **Analysis:**
+            *   S5 (1 slot) must take a Bio book (B3, B5, or B6).
+            *   Let's pick **B3** for S5.
+            *   S5 = {B7, B9, B2, B3}. Full.
+            
+            *   **Remaining Books:** B1 (Phys), B5 (Bio), B6 (MolBio), B10 (Mech).
+            *   **Remaining Shelves:**
+                *   S2: Cap 1
+                *   S4: Cap 2
+            *   Total Capacity: 3.
+            *   Total Books: 4.
+            *   **Impossible.** 4 books cannot fit in 3 slots.
+
+    *   **Wait, did I miss a slot?**
+        *   Books: B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11. (11 books).
+        *   Shelves:
+            *   S1: 3
+            *   S2: 1
+            *   S3: 1
+            *   S4: 2
+            *   S5: 4
+            *   Total Capacity: 3+1+1+2+4 = 11.
+        *   So capacity is exactly 11. Every slot must be filled.
+        
+        *   In Scenario A (B4/B11 on S4):
+            *   S4 holds 2 books.
+            *   S3 holds 1 book (B8).
+            *   S5 holds 3 books (B7, B9, B2) + 1 slot left.
+            *   S1 holds 0 books? No, S1 is available.
+            *   S2 holds 0 books? No, S2 is available.
+            
+            Let's re-read the remaining state for Scenario A.
+            *   S4 = {B4, B11}. (2/2).
+            *   S3 = {B8}. (1/1).
+            *   S5 = {B7, B9, B2}. (3/4). 1 slot left.
+            *   S1 = Empty. (0/3).
+            *   S2 = Empty. (0/1).
+            
+            Remaining Books: B1, B3, B5, B6, B10. (5 books).
+            Remaining Slots: S5(1) + S1(3) + S2(1) = 5 slots.
+            
+            My previous analysis said:
+            "S5 has 1 slot... S1 has 3 slots... S2 has 1 slot."
+            "B1, B10 (Phys) cannot go to S5 (Bio)."
+            "B1, B10 must go to S1 or S2."
+            
+            Let's re-evaluate the distribution of B1, B10, B3, B5, B6 into S5(1), S1(3), S2(1).
+            
+            Groups:
+            *   Phys: B1, B10
+            *   Bio: B3, B5, B6
+            
+            S5 (Bio shelf) takes 1 Bio book. Let's say **B3**.
+            Remaining Books: B1, B10 (Phys), B5, B6 (Bio).
+            Remaining Shelves: S1 (3), S2 (1).
+            
+            We need to place B1, B10, B5, B6 into S1 and S2.
+            S2 has Cap 1.
+            S1 has Cap 3.
+            
+            If S2 takes a Phys book (B1):
+            *   S2 = {B1}.
+            *   Remaining: B10 (Phys), B5 (Bio), B6 (Bio).
+            *   S1 must take B10, B5, B6.
+            *   S1 would contain Phys and Bio. **Incompatible.**
+            
+            If S2 takes a Bio book (B5):
+            *   S2 = {B5}.
+            *   Remaining: B1 (Phys), B10 (Phys), B6 (Bio).
+            *   S1 must take B1, B10, B6.
+            *   S1 would contain Phys and Bio. **Incompatible.**
+            
+            If S1 takes the Phys books (B1, B10) and one Bio book?
+            *   S1 = {B1, B10, B5}. Incompatible.
+            
+            If S1 takes only Phys books?
+            *   S1 = {B1, B10}. (2 books).
+            *   Remaining: B5, B6.
+            *   S2 takes B5.
+            *   Remaining: B6.
+            *   S1 is full? No, S1 has Cap 3. S1 has 2 books. 1 slot left.
+            *   Can S1 take B6 (Bio)? No, S1 has Phys books.
+            *   S2 is full.
+            *   **Fail.**
+            
+            If S1 takes only Bio books?
+            *   S1 = {B5, B6}. (2 books).
+            *   Remaining: B1, B10.
+            *   S2 takes B1.
+            *   Remaining: B10.
+            *   S1 has 1 slot left. Can it take B10 (Phys)? No, S1 has Bio books.
+            *   **Fail.**
+
+    *   **Is there any other combination?**
+        *   What if B2 is NOT on S5?
+        *   Recall: B2 (Rare) must be on Special Shelf (S1, S3, S5).
+        *   S3 is Full (B8).
+        *   If B2 is on S1:
+            *   S1 holds B2.
+            *   B4/B11 (Series) cannot be on S1 (Rule 7: S1 holds non-series B2, so if it held series books, it would violate "only hold series books"). Wait.
+            *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   If S1 holds B2 (Non-Series) and B4 (Series), does it violate?
+                *   Shelf holds B4 (Series).
+                *   Therefore, it may *only* hold books that belong to a series.
+                *   B2 does not belong to a series.
+                *   Violation.
+            *   So, **B2 and B4/B11 cannot share a shelf.**
+            
+            *   So if B2 is on S1, B4/B11 must be on S4 (or S5? No, S5 has non-series).
+            *   So B4/B11 on S4.
+            *   S4 = {B4, B11}.
+            *   S1 = {B2}. (1/3).
+            *   S3 = {B8}.
+            *   S5 = {B7, B9}. (2/4).
+            
+            *   Remaining Books: B1 (Phys), B3 (Bio), B5 (Bio), B6 (MolBio), B10 (Mech).
+            *   Remaining Slots:
+                *   S1: 2 slots (Special, Normal). Holds B2 (Bio).
+                *   S2: 1 slot (General, Normal).
+                *   S5: 2 slots (Special, Oversized). Holds B7, B9 (Bio).
+            
+            *   S1 holds B2 (Bio). Can take Bio books. Cannot take Phys.
+            *   S5 holds B7, B9 (Bio). Can take Bio books. Cannot take Phys.
+            *   S2 is empty.
+            
+            *   Phys Books: B1, B10.
+            *   Bio Books: B3, B5, B6.
+            
+            *   Phys books CANNOT go to S1 or S5.
+            *   Phys books MUST go to S2.
+            *   S2 has Cap 1.
+            *   We have 2 Phys books (B1, B10).
+            *   **Impossible.**
+
+    *   **What if B8 is NOT on S3?**
+        *   We established B8 must be on S3 or S5.
+        *   If B8 is on S5:
+            *   S5 holds B8 (Phys).
+            *   B7 (Bio, Large, Rare) must be on S3 (only other Oversized/Special).
+            *   B9 (Bio, Large) must be on S3.
+            *   S3 Cap 1. Cannot hold B7 AND B9.
+            *   So B8 CANNOT be on S5.
+            
+    *   **Is there any error in "B4/B11 must be alone"?**
+        *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+        *   If a shelf holds B4 (Series1), it can only hold books that belong to a series.
+        *   Does B1 belong to a series? No.
+        *   So B4 cannot be with B1.
+        *   Correct.
+
+    *   **Is there any error in "B2 must be on Special"?**
+        *   Rule 6: Rare books must be on Special.
+        *   B2 is Rare.
+        *   Correct.
+
+    *   **Is there any error in "Large books must be on Oversized"?**
+        *   Rule 5.
+        *   Correct.
+
+    *   **Is there any error in Topic Compatibility?**
+        *   Physics and Mechanics are compatible.
+        *   Biology, MolBio, Genetics are compatible.
+        *   Chemistry and Chem are compatible.
+        *   Physics and Bio are NOT compatible.
+        *   Correct.
+
+    *   **Let's check S1 Capacity again.**
+        *   S1 Cap 3.
+        *   If B4/B11 are on S1, they take 2 slots.
+        *   Rule 7 prevents adding non-series books.
+        *   So S1 is effectively Cap 2 for this configuration.
+        
+    *   **Let's check S4 Capacity again.**
+        *   S4 Cap 2.
+        *   If B4/B11 are on S4, they take 2 slots.
+        *   S4 is full.
+
+    *   **Let's check if B2 can be on S3?**
+        *   S3 holds B8. Cap 1. Full. No.
+
+    *   **Let's check if B2 can be on S5?**
+        *   Yes, we tried that.
+        
+    *   **Let's check if B2 can be on S1?**
+        *   Yes, we tried that.
+
+    *   **Is it possible that B4/B11 are on S5?**
+        *   S5 holds B7, B9 (Large, Bio).
+        *   If B4/B11 go to S5, S5 holds Series books.
+        *   Rule 7: S5 may *only* hold series books.
+        *   But S5 holds B7, B9 (Non-Series).
+        *   Violation.
+        *   So B4/B11 CANNOT be on S5.
+
+    *   **Is it possible that B4/B11 are on S2?**
+        *   S2 Cap 1. B4/B11 need 2 slots.
+        *   No.
+
+    *   **Is it possible that B4/B11 are on S3?**
+        *   S3 Cap 1.
+        *   No.
+
+    *   **So B4/B11 MUST be on S1 or S4.**
+
+    *   **Recap of Failures:**
+        1.  B4/B11 on S4:
+            *   Left 5 books, 5 slots (S1:3, S2:1, S5:1).
+            *   S5 (Bio) took 1 Bio.
+            *   Left 4 books (2 Phys, 2 Bio), 4 slots (S1:3, S2:1).
+            *   Phys books couldn't fit in S1 (if S1 had Bio) or S2 (Cap 1).
+            *   Specifically: S1 and S2 must hold 2 Phys and 2 Bio.
+            *   S2 (Cap 1) holds 1 book.
+            *   S1 (Cap 3) holds 3 books.
+            *   If S2 holds Phys, S1 holds 1 Phys + 2 Bio. (Mix). Fail.
+            *   If S2 holds Bio, S1 holds 2 Phys + 1 Bio. (Mix). Fail.
+            
+        2.  B4/B11 on S1:
+            *   S1 (Series) is "full" for non-series.
+            *   Left 5 books, 5 slots (S2:1, S4:2, S5:2).
+            *   Wait, if B4/B11 are on S1, S1 is *not* available for other books.
+            *   So available slots: S2(1), S4(2), S5(2, since B2 is not there? No, B2 is Rare).
+            
+            Let's re-run B4/B11 on S1 scenario.
+            *   S1 = {B4, B11}. (Reserved for Series).
+            *   S3 = {B8}.
+            *   B7, B9 on S5.
+            *   B2 (Rare) must be on Special (S1, S3, S5).
+            *   S1 is reserved for Series. Can B2 go to S1?
+                *   If B2 goes to S1, S1 holds B4 (Series) and B2 (Non-Series). Violation.
+                *   So B2 CANNOT go to S1.
+            *   S3 is Full.
+            *   So **B2 MUST go to S5**.
+            *   S5 = {B7, B9, B2}. (3/4). 1 slot left.
+            
+            *   Remaining Books: B1, B3, B5, B6, B10.
+            *   Remaining Shelves:
+                *   S2 (1)
+                *   S4 (2)
+                *   S5 (1 slot left, Bio)
+            
+            *   S5 (Bio) takes 1 Bio book (e.g., B3).
+            *   Remaining Books: B1, B5, B6, B10.
+            *   Remaining Shelves: S2 (1), S4 (2). Total Cap 3.
+            *   4 Books > 3 Slots.
+            *   **Impossible.**
+
+    It appears to be **UNSOLVABLE**.
+
+UNSOLVABLE
