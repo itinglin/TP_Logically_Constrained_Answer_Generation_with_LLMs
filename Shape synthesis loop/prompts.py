@@ -357,3 +357,63 @@ def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", nee
         elif raw is not None:
             problems.append("The MAPPING section must be a JSON object.")
     return sections, problems
+
+
+# ------------------------------------------------------------------ method 7: a second encoding ([gate] dual_encoding)
+
+# One extra call per round that reaches the dual-encoding stage (dual_encoding.py). It sees ONLY the rules
+# text and the LLM's own ontology, never its SHACL, and writes the rules a second time as SPARQL violation
+# queries. Where the two encodings disagree on a world, at least one of them is wrong.
+PROMPT_DUAL = """You are a knowledge engineer. Below are the rules of a book-assignment problem and an OWL
+ontology for it. Write an independent check of the rules: SPARQL queries that find the
+violations in an answer (an RDF graph in the ontology's vocabulary that assigns books to shelves).
+
+## Rules
+{rules}
+
+## Ontology
+```turtle
+{ontology}
+```
+
+## What to write
+- For each of these rules: {rule_list}. Write one query per bullet point (clause) of the rule.
+  Write no queries for the other rules (a rule that only lists facts, such as a hierarchy, is
+  used by the queries of the rules that refer to it).
+- Also check the "Properties" part of the rules: for a property, whether it is required, has at
+  most one value, has the right kind of value (a resource of the right class, a literal of the
+  right datatype, a non-negative number) and only allowed values. Put these checks under the rule
+  that uses the property (e.g. the capacity checks under Rule 4, the size checks under Rule 5),
+  as extra clauses of that rule.
+- Each query is either
+    SELECT DISTINCT ?this WHERE {{ ... }}   one row per offending node (the book or shelf that
+                                             breaks the clause), or
+    ASK {{ ... }}                            true when the clause is broken.
+  A query that finds nothing means the clause holds.
+- Use only the ontology's terms, plus rdf:, rdfs:, xsd:. Declare every prefix in every query.
+- The data is the answer plus the ontology, with rdf:type inferred from rdfs:domain and
+  rdfs:range and nothing else: follow a hierarchy with a property path, do not rely on OWL reasoning.
+- A missing optional value has the default meaning the rules state.
+- The queries must work for any answer: do not refer to specific books, shelves or values that
+  the rules do not name.
+
+## Output format
+Reply with exactly this section and nothing else:
+### QUERIES
+#### Rule {first}, clause 1
+```sparql
+PREFIX : <...>
+SELECT DISTINCT ?this WHERE {{ ... }}
+```
+#### Rule {first}, clause 2
+```sparql
+...
+```
+(one block per clause of every rule listed above)"""
+
+
+def build_dual_prompt(rules_text, ontology_text, rule_numbers):
+    """(system, user) for the second encoding: rules text + the LLM's own ontology, never its SHACL."""
+    system = PROMPT_DUAL.format(rules=rules_text.strip(), ontology=ontology_text.strip(),
+                                rule_list=", ".join(f"Rule {n}" for n in rule_numbers), first=rule_numbers[0])
+    return system, "Write the SPARQL violation queries for these rules."

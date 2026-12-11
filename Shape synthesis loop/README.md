@@ -78,6 +78,8 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 | `[gate] level` | Verifier level 1, 2 or 3 (default 3), see below |
 | `[gate] audit_level3` | Level 1 only: score the final files once with the full test battery |
 | `[gate] seeds` | Random worlds per round (about 20-45 tests each) |
+| `[gate] own_mutations` | self gate and level 2: the accepted valid examples, changed in generic ways read off the LLM's own ontology, must be rejected (stage `own_mutations`) |
+| `[gate] dual_encoding`, `dual_worlds` | self gate and level 2 (method 7): a second encoding of the rules votes against the SHACL (stage `dual_encoding`, see below); `dual_worlds` random worlds per round (default 30) |
 
 ## One round of Loop 1
 
@@ -113,6 +115,22 @@ At level 2 our own tests never decide anything and never go back to the LLM. Aft
 files get one score with the full battery (level 3), stored in `status.json` (`level3_score`) and in
 section 3 of `summary.md`. Whether the LLM labelled its examples correctly is also logged
 (`example_labels_right` in `stats.jsonl`). At level 1 the same score is optional (`audit_level3 = true`).
+
+## Method 7: two encodings that vote (`[gate] dual_encoding = true`)
+
+After a reply passed every other check of verifier level 2 (or of the self gate), one extra LLM call
+(`prompts.PROMPT_DUAL`, same model) sees only the rules text and the LLM's own ontology, never its
+SHACL, and writes every rule clause again as a SPARQL violation query (`SELECT ?this` or `ASK`).
+Both encodings judge the same worlds, none of them from gold knowledge: the LLM's own valid and
+invalid examples, their own-ontology mutations, and `dual_worlds` random well-typed worlds of its
+ontology (`own_worlds.py`, fixed seed per round). Where the SHACL verdict for a rule (results whose
+description names "Rule N") and the queries' verdict differ, one of the two is wrong: per rule the
+smallest such world, reduced triple by triple, goes back with both verdicts, and call A decides
+against the rules text (the second encoding may be the wrong one). The second encoding is written
+anew in every round that reaches the stage and kept as `round{n}_dual.md`; `stats.jsonl` has
+`dual_disagreements` and `dual_rules_checked`. Rules whose queries are missing or fail are not
+judged, and a failed second call does not fail the stage. `configs/plan_H_dual.toml` is plan D plus
+`own_mutations` and `dual_encoding` (condition H).
 
 ## What the gate checks
 
@@ -169,6 +187,7 @@ Loop1_output/{model}/verifier_level{n}/{level}/   final ontology + SHACL (+ stat
 |---|---|
 | `shape_loop.py` | Loop 1: prompt, LLM call, gate, feedback, rounds, storage |
 | `self_gate.py` | the self-test gate (`gate = "self"`) and the syntax gate (`gate = "syntax"`): no gold knowledge |
+| `dual_encoding.py`, `own_worlds.py` | method 7: the second encoding and its vote; random worlds of the LLM's own ontology |
 | `evaluate_shapes.py` | scores a Loop 1 result with the gold gate, without feedback |
 | `prompts.py`, `feedback.py` | the prompt and reading the reply; the feedback text |
 | `run_gate.py` | the gate |

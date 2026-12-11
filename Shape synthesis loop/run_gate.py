@@ -691,11 +691,55 @@ def examples_check(report, finish, log, shacl_text, ontology_path, variant, rule
     return finish(None if ok else "examples")
 
 
+def level2_extras(report, log, shacl_text, ontology_path, variant, rules, inference, examples, own_mutations, dual):
+    """Level 2, after the own examples agree: own-ontology mutations and the dual encoding (method 7).
+
+    Both use only the LLM's own ontology, examples and (dual) a second LLM encoding of the rules text.
+    Returns the failed stage or None.
+    """
+    from rdflib import Graph
+    from self_gate import ontology_mutations, run_shapes
+    targets = example_rules(rules)
+
+    def graph(rule, kind):
+        return Graph().parse(data=examples[(int(rule[1:]), kind)], format="turtle")
+
+    if own_mutations:
+        validator = ShaclValidator(shacl_text, ontology_path, inference)
+        mutants = ontology_mutations(validator.ont, variant.ns, [graph(r, "valid") for r in targets])
+        report["mutations"] = []
+        for m in mutants:
+            copy = Graph()
+            for triple in m["graph"]:
+                copy.add(triple)
+            conforms, _ = run_shapes(validator, validator.shapes, copy)
+            verdict = "OK" if conforms is False else ("ERROR" if conforms is None else "MISSING")
+            report["mutations"].append({k: v for k, v in m.items() if k != "graph"} | {"verdict": verdict})
+        log(f"[5] own mutations: {sum(m['verdict'] == 'OK' for m in report['mutations'])}/{len(mutants)} rejected")
+        for m in report["mutations"]:
+            if m["verdict"] != "OK":
+                log(f"      {m['verdict']:<8} {m['description']}")
+        if any(m["verdict"] != "OK" for m in report["mutations"]):
+            return "own_mutations"
+    if dual:
+        from dual_encoding import dual_check, report_fields
+        examples_g = [(f"your {kind} example for Rule {r[1:]}", graph(r, kind)) for r in targets
+                      for kind in ("valid", "invalid")]
+        result = dual_check(ontology_path, shacl_text, [int(r[1:]) for r in targets], examples_g, inference,
+                            {**dual, "valid_graphs": [graph(r, "valid") for r in targets]}, log=log)
+        report["_dual"] = result
+        report.update(report_fields(result))
+        if result["disagreements"]:
+            return "dual_encoding"
+    return None
+
+
 # ------------------------------------------------------------------ the gate as a function
 
 def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, seeds=5, seed0=0,
          inference="light", jobs=1, meta_shacl=False, fact_rules=True, out_dir="gate_out",
-         keep_tests=True, log=print, require_query_prefixes=True, level=3, examples=None):
+         keep_tests=True, log=print, require_query_prefixes=True, level=3, examples=None,
+         own_mutations=False, dual=None):
     """Run the gate steps of the verifier level; stop at the first failing step.
 
     level 1  static: ontology, SHACL syntax and terms, SPARQL, and a shape for every rule
@@ -703,11 +747,17 @@ def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, s
              invalid example rejected (examples = {(rule_number, "valid"|"invalid"): turtle})
     level 3  the full generated test battery (steps 1-4)
 
+    Level 2 only, after the own examples agree (no gold knowledge in either):
+    own_mutations  generic changes of the accepted valid examples read off the LLM's own ontology
+                   (self_gate.ontology_mutations); the SHACL must reject each (stage "own_mutations")
+    dual           method 7: {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"}; a second
+                   encoding of the rules votes against the SHACL (dual_encoding.py, stage "dual_encoding")
+
     Returns a report dict:
       passed           True if every step passed and every rule is OK
       failed_stage     None, "ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "sparql_focus",
                        "meta_shacl", "coverage", "examples_format", "examples_syntax", "shacl_runtime",
-                       "examples" or "behaviour"
+                       "examples", "own_mutations", "dual_encoding" or "behaviour"
       ontology_problems, unknown_shacl_terms, shacl_syntax_error, meta_shacl_error
       static_missing_terms, verdicts, too_strict_examples, tests, agree
       _tests, _worlds  in-memory test objects for building feedback (not written to report.json)
@@ -826,7 +876,14 @@ def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, s
         log("    verifier level 1: no behaviour tests")
         return finish(None)
     if level == 2:
-        return examples_check(report, finish, log, shacl_text, str(ontology_path), variant, rules, inference, examples)
+        if not (own_mutations or dual):
+            return examples_check(report, finish, log, shacl_text, str(ontology_path), variant, rules, inference, examples)
+        failed = examples_check(report, lambda stage=None: finish(stage) if stage else None, log, shacl_text,
+                                str(ontology_path), variant, rules, inference, examples)
+        if failed is not None:
+            return failed
+        return finish(level2_extras(report, log, shacl_text, str(ontology_path), variant, rules, inference, examples,
+                                    own_mutations, dual))
 
     # 4. behaviour
     rdfs = inference != "none"

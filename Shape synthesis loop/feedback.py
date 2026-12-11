@@ -422,6 +422,12 @@ def build_feedback(report, variant, rules_text, max_rules=3):
         return "\n\n".join(parts) + "\n" + FOOTER
     if stage == "examples":
         return f"{HEADER}\n{examples_body(report, rules_text)}\n{FOOTER}"
+    if stage == "own_mutations":   # level 2 + [gate] own_mutations: same wording as the self gate
+        from self_gate import mutation_lines
+        return f"{HEADER}\n" + "\n".join(mutation_lines(report["mutations"])) + f"\n{FOOTER}"
+    if stage == "dual_encoding":   # level 2 + [gate] dual_encoding (method 7)
+        from dual_encoding import feedback_body
+        return f"{HEADER}\n{feedback_body(report['_dual'], rules_text)}\n{FOOTER}"
     if stage == "meta_shacl":
         return f"{HEADER}\nThe shapes are not well-formed SHACL:\n{report['meta_shacl_error']}\n{FOOTER}"
     return f"{HEADER}\n{behaviour_body(report, variant, rules_text, max_rules)}\n{FOOTER}"

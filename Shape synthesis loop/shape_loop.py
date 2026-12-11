@@ -98,7 +98,9 @@ def load_config(path):
     g.setdefault("meta_shacl", True)
     g.setdefault("keep_test_files", False)
     g.setdefault("seed_base", 1000)
-    g.setdefault("own_mutations", False)   # self gate: also test mutations read off the LLM's own ontology
+    g.setdefault("own_mutations", False)   # self gate / level 2: also test mutations read off the LLM's own ontology
+    g.setdefault("dual_encoding", False)   # method 7: a second encoding (SPARQL) votes against the SHACL
+    g.setdefault("dual_worlds", 30)        # random worlds of the LLM's own ontology per dual-encoding round
     for k in ("level", "audit_level3"):
         if k in cfg.get("run", {}):
             raise ValueError(f"{path}: '{k}' belongs under [gate], not [run]")
@@ -175,7 +177,7 @@ def append_log(log_file, record):
 # Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
 STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
                "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests", "own_mutations",
-               "behaviour")
+               "dual_encoding", "behaviour")
 
 
 def round_rank(report, round_no):
@@ -278,12 +280,21 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 print(msg)
                 gate_log.write(str(msg) + "\n")
 
+            dual, dual_stats = None, {}
+            if g.get("dual_encoding") and not syntax_mode:   # method 7: one extra call, only if the stage is reached
+                def dual_call(system_text, user_text):
+                    text, stats = call_llm(client, llm, [{"role": "system", "content": system_text},
+                                                         {"role": "user", "content": user_text}], llm["temperature"])
+                    dual_stats.update(stats)
+                    return text
+                dual = {"call": dual_call, "rules_text": rules_text, "worlds": g.get("dual_worlds", 30),
+                        "seed": g["seed_base"] + 100 * round_no}
             try:
                 if self_mode or syntax_mode:
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
                                                  meta_shacl=g["meta_shacl"], inference=g["inference"], log=log,
                                                  syntax_only=syntax_mode,
-                                                 own_mutations=bool(g.get("own_mutations")))
+                                                 own_mutations=bool(g.get("own_mutations")), dual=dual)
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
@@ -293,6 +304,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                   jobs=jobs, meta_shacl=g["meta_shacl"], fact_rules=run["fact_rules"],
                                   out_dir=str(gate_dir), keep_tests=g["keep_test_files"], log=log,
                                   level=g.get("level", 3), examples=sections.get("examples"),
+                                  own_mutations=bool(g.get("own_mutations")), dual=dual,
                                   require_query_prefixes=True if g.get("query_prefixes", "file") == "strict" else "file")
             except Exception as e:   # a bug in the gate: keep the experiment going with the next model/difficulty
                 import traceback
@@ -303,6 +315,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 return {"model": model, "difficulty": difficulty, "outcome": "gate_error", "rounds": round_no}
             finally:
                 gate_log.close()
+            if report.get("_dual") is not None:   # the second encoding of this round, kept for inspection
+                (out_dir / f"round{round_no}_dual.md").write_text(report["_dual"].get("reply") or "", encoding="utf-8")
+                record.update(dual_disagreements=report.get("dual_disagreements"),
+                              dual_rules_checked=report.get("dual_rules_checked"),
+                              dual_attribution_only=report.get("dual_attribution_only"),
+                              dual_error=report.get("dual_error"),
+                              dual_completion_tokens=dual_stats.get("completion_tokens"),
+                              dual_seconds=dual_stats.get("seconds"))
             if report["passed"]:
                 fb = None
             elif self_mode or syntax_mode:
@@ -366,6 +386,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
+              "dual_encoding": bool(g.get("dual_encoding")),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
     if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
@@ -469,7 +490,7 @@ def write_summary(exp_dir):
     experiment = json.loads((exp_dir / "experiment.json").read_text(encoding="utf-8"))
     out = [f"# Shape generation {experiment['experiment_id']}", ""]
     for k in ("note", "started", "finished", "gate", "naming", "fact_rules", "max_rounds", "temperature", "gate_seeds",
-              "verifier_level", "prompt_version", "own_mutations"):
+              "verifier_level", "prompt_version", "own_mutations", "dual_encoding"):
         if experiment.get(k) not in (None, ""):
             out.append(f"- **{k}**: {experiment[k]}")
     out.append("")
@@ -571,7 +592,8 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "repeats": run["repeats"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
         "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
-        "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"], "results": [],
+        "own_mutations": bool(cfg["gate"].get("own_mutations")),
+        "dual_encoding": bool(cfg["gate"].get("dual_encoding")), "gate_inference": cfg["gate"]["inference"], "results": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
