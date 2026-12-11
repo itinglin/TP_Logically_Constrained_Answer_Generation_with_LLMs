@@ -64,6 +64,7 @@ from feedback import build_feedback, format_feedback  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
+import self_gate  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "shape_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
@@ -98,11 +99,11 @@ def load_config(path):
         if k in cfg.get("run", {}):
             raise ValueError(f"{path}: '{k}' belongs under [gate], not [run]")
     g.setdefault("query_prefixes", "file")   # "strict": queries declare their prefixes; "file": @prefix lines count too
-    if g["query_prefixes"] not in ("strict", "file"):
+    if g.get("query_prefixes", "file") not in ("strict", "file"):
         raise ValueError(f"{path}: [gate] query_prefixes must be \"strict\" or \"file\"")
     g.setdefault("level", 3)
     g.setdefault("audit_level3", False)   # level 1 only: optional final score with the full battery
-    if g["level"] not in (1, 2, 3):
+    if g.get("level", 3) not in (1, 2, 3):
         raise ValueError(f"{path}: [gate] level must be 1, 2 or 3")
 
     if isinstance(llm["model"], str):
@@ -113,12 +114,15 @@ def load_config(path):
     for d in run["difficulties"]:
         if d not in inp["rules_files"] or not inp["rules_files"][d].is_file():
             raise ValueError(f"{path}: no rules file for {d}: {inp['rules_files'].get(d)}")
+    if run["repeats"] < 1:
+        raise ValueError(f"{path}: repeats must be at least 1")
     if run["max_rounds"] < 1:
         raise ValueError(f"{path}: max_rounds must be at least 1")
     if run["naming"] not in ("fixed", "free"):
         raise ValueError(f"{path}: naming must be 'fixed' or 'free'")
     if run["history"] not in ("last", "full"):
         raise ValueError(f"{path}: history must be 'last' or 'full'")
+    check_gate(run)
     return cfg
 
 
@@ -164,6 +168,21 @@ def append_log(log_file, record):
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
 
 
+# Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
+STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
+               "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests",
+               "behaviour")
+
+
+def round_rank(report, round_no):
+    """Sort key of a gate result: passed first, then the later failed stage, then more rules OK, then later round."""
+    stage = report["failed_stage"]
+    verdicts = report.get("verdicts") or {}
+    rules_ok = sum((v if isinstance(v, str) else v.get("verdict")) == "OK" for v in verdicts.values())
+    stage_rank = len(STAGE_ORDER) if stage is None else (STAGE_ORDER.index(stage) if stage in STAGE_ORDER else -1)
+    return (bool(report["passed"]), stage_rank, rules_ok, round_no)
+
+
 def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     """Generate -> gate -> feedback rounds for one model and one difficulty. Returns a summary dict."""
     run, g, llm = cfg["run"], cfg["gate"], cfg["llm"]
@@ -176,21 +195,25 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty),
-                                    output=self_gate.output_format(difficulty))
+                                    output=self_gate.output_format(difficulty), rule9_shape=True)
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
-        system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False)
+        system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
+                                    rule9_shape=True)
     else:
-        system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty)
+        system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3))
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
 
     base = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     messages = list(base)
     last_files, outcome, rounds_used, previous_sections, stuck = None, "not_verified", 0, None, False
+    # The published result is the BEST round, not the last one: a later round can be worse than an earlier one.
+    best_files, best_rank, round_files = None, None, None
     stuck_result = None   # gate result when the LLM got stuck; the raised temperature stays until it changes
 
     for round_no in range(1, run["max_rounds"] + 1):
         rounds_used = round_no
+        round_files = None
         # an earlier reply repeated the one before it: raise the temperature until the gate result changes
         temperature = run["unstick_temperature"] if (stuck and run["unstick_temperature"]) else llm["temperature"]
         print(f"\n=== {model} / {difficulty} - round {round_no}/{run['max_rounds']}: asking the LLM..."
@@ -209,7 +232,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         print(f"reply: {llm_stats['completion_tokens']} tokens in {llm_stats['seconds']}s "
               f"(finish: {llm_stats['finish_reason']})")
 
-        sections, problems = parse_reply(reply, run["naming"], concepts, need_mapping=not (self_mode or syntax_mode))
+        gold_mode = not (self_mode or syntax_mode)
+        sections, problems = parse_reply(reply, run["naming"], concepts, g.get("level", 3) if gold_mode else 3, difficulty,
+                                         need_mapping=gold_mode)
         tests = None
         if self_mode or syntax_mode:
             sections["mapping"] = None   # call B writes the mapping in Loop 2, not call A
@@ -231,11 +256,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
             onto_path.write_text(sections["ontology"], encoding="utf-8")
             shacl_path.write_text(sections["shacl"], encoding="utf-8")
-            (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
-            if g["level"] == 2:
+            if sections["mapping"] is not None:
+                (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
+            if gold_mode and g.get("level", 3) == 2:
                 (out_dir / f"round{round_no}_examples.md").write_text(sections["examples_text"], encoding="utf-8")
-            last_files = (onto_path, shacl_path, sections["mapping"])
-            variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"], str(onto_path))
+            tests_text = tests_markdown(tests) if self_mode else None
+            if tests_text:
+                (out_dir / f"round{round_no}_tests.md").write_text(tests_text, encoding="utf-8")
+            last_files = round_files = (onto_path, shacl_path, sections["mapping"], tests_text)
             gate_dir = out_dir / f"gate_round{round_no}"
             gate_dir.mkdir(parents=True, exist_ok=True)
             gate_log = open(gate_dir / "log.txt", "w", encoding="utf-8")
@@ -256,7 +284,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                     report = gate(onto_path, sections["shacl"], variant, difficulty=difficulty, concepts=concepts,
                                   seeds=g["seeds"], seed0=g["seed_base"] + 100 * round_no, inference=g["inference"],
                                   jobs=jobs, meta_shacl=g["meta_shacl"], fact_rules=run["fact_rules"],
-                                  out_dir=str(gate_dir), keep_tests=g["keep_test_files"], log=log)
+                                  out_dir=str(gate_dir), keep_tests=g["keep_test_files"], log=log,
+                                  level=g.get("level", 3), examples=sections.get("examples"),
+                                  require_query_prefixes=True if g.get("query_prefixes", "file") == "strict" else "file")
             except Exception as e:   # a bug in the gate: keep the experiment going with the next model/difficulty
                 import traceback
                 (gate_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
@@ -279,7 +309,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                           unknown_shacl_terms=report.get("unknown_shacl_terms"),
                           too_strict_base=bool(report.get("too_strict_examples")),
                           n_tests=len(report.get("tests") or []), agree=report.get("agree"),
-                          gate_seconds=report.get("seconds"), verifier_level=g["level"],
+                          gate_seconds=report.get("seconds"), verifier_level=g.get("level", 3),
                           example_labels_right=report.get("example_labels_right"))
 
         # stuck: an identical reply starts it; it ends when the gate result (stage + rules not OK) changes
@@ -294,6 +324,11 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             fb = ("Your files are exactly the same as in your previous reply, so the problem below is still "
                   "there. Change them.\n\n" + fb)
         passed = bool(report and report["passed"])
+        if report is not None and round_files is not None:
+            rank = round_rank(report, round_no)
+            record["rank"] = list(rank)
+            if best_rank is None or rank >= best_rank:
+                best_files, best_rank = round_files, rank
         final = passed or round_no == run["max_rounds"]
         if passed:
             outcome = "verified"
@@ -312,21 +347,27 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
 
     final_dir = out_dir / "final"
     final_dir.mkdir(exist_ok=True)
+    last_files = best_files or last_files   # publish the best round (the last one if no round was gated)
     if last_files:
-        onto_path, shacl_path, mapping = last_files
+        onto_path, shacl_path, mapping, tests_text = last_files
         (final_dir / "Ontology.ttl").write_text(onto_path.read_text(encoding="utf-8"), encoding="utf-8")
         (final_dir / "SHACL.ttl").write_text(shacl_path.read_text(encoding="utf-8"), encoding="utf-8")
-        (final_dir / "mapping.json").write_text(json.dumps(mapping, indent=2), encoding="utf-8")
+        if mapping is not None:
+            (final_dir / "mapping.json").write_text(json.dumps(mapping, indent=2), encoding="utf-8")
+        if tests_text:
+            (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
-              "verifier_level": g["level"], "rounds": rounds_used, "naming": run["naming"],
-              "fact_rules": run["fact_rules"],
-              "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None}
+              "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
+              "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
+              "published": "best round" if best_files else "last round"}
+    if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
+        status["verifier_level"] = g.get("level", 3)
     # level 2: always scored afterwards by our battery; level 1: only with audit_level3 = true.
     # The score is never sent to the LLM and does not change the outcome.
-    if last_files and (g["level"] == 2 or (g["level"] == 1 and g["audit_level3"])):
+    if last_files and not (self_mode or syntax_mode) and (g.get("level", 3) == 2 or (g.get("level", 3) == 1 and g.get("audit_level3", False))):
         status["level3_score"] = audit(cfg, final_dir, concepts, difficulty, jobs)
         append_log(log_file, {**run_info, "model": model, "difficulty": difficulty, "type": "audit",
-                              "verifier_level": g["level"], "verified": status["verified"], **status["level3_score"]})
+                              "verifier_level": g.get("level", 3), "verified": status["verified"], **status["level3_score"]})
     (final_dir / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
     print(f"\n>>> {model} / {difficulty}: {outcome} after {rounds_used} round(s) -> {final_dir}")
     published = None
@@ -335,6 +376,13 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                                                 "repeat": run_info.get("repeat", 1)})
     return {"model": model, "difficulty": difficulty, "outcome": outcome, "rounds": rounds_used,
             "verified": outcome == "verified", "published_dir": str(published) if published else None}
+
+
+def tests_markdown(tests):
+    """The self-tests of one reply as Markdown (kept with the result for later inspection)."""
+    blocks = [f"#### Rule {t['rule']} {'valid' if t['valid'] else 'invalid'}\n```turtle\n{t['turtle']}\n```"
+              for t in tests or []]
+    return "\n\n".join(blocks) + "\n" if blocks else None
 
 
 def audit(cfg, final_dir, concepts, difficulty, jobs):
@@ -359,7 +407,7 @@ def audit(cfg, final_dir, concepts, difficulty, jobs):
                           concepts=concepts, seeds=g["seeds"], seed0=g["seed_base"], inference=g["inference"],
                           jobs=jobs, meta_shacl=g["meta_shacl"], fact_rules=run["fact_rules"],
                           out_dir=str(audit_dir), keep_tests=False, log=log, level=3,
-                          require_query_prefixes=True if g["query_prefixes"] == "strict" else "file")
+                          require_query_prefixes=True if g.get("query_prefixes", "file") == "strict" else "file")
         except Exception as e:
             return {"audit_passed": None, "audit_error": f"{type(e).__name__}: {e}"}
     verdicts = {r: v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
@@ -387,6 +435,7 @@ def publish(cfg, model, difficulty, final_dir, status):
         target = cfg["output"]["loop1_dir"] / safe(model)
         if status["naming"] == "free":   # own names + mapping: kept apart from the fixed-name results
             target = target / "free-mapping"
+        target = target / f"verifier_level{status.get('verifier_level', 3)}"   # one folder per verifier level
         target = target / difficulty
     old_status = target / "status.json"
     if status.get("gate") not in ("self", "syntax") and old_status.is_file() and not status["verified"]:
@@ -394,7 +443,8 @@ def publish(cfg, model, difficulty, final_dir, status):
             print(f"    {target} keeps its verified files (this run did not pass the gate)")
             return None
     target.mkdir(parents=True, exist_ok=True)
-    names = ["Ontology.ttl", "SHACL.ttl"] + (["mapping.json"] if status["naming"] == "free" else [])
+    names = ["Ontology.ttl", "SHACL.ttl"] + [n for n in ("mapping.json", "Tests.md") if (final_dir / n).is_file()
+                                             and (n != "mapping.json" or status["naming"] == "free")]
     for name in names:
         (target / name).write_text((final_dir / name).read_text(encoding="utf-8"), encoding="utf-8")
     (target / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
@@ -410,7 +460,7 @@ def write_summary(exp_dir):
         if (exp_dir / "stats.jsonl").is_file() else []
     experiment = json.loads((exp_dir / "experiment.json").read_text(encoding="utf-8"))
     out = [f"# Shape generation {experiment['experiment_id']}", ""]
-    for k in ("note", "started", "finished", "naming", "fact_rules", "max_rounds", "temperature", "gate_seeds",
+    for k in ("note", "started", "finished", "gate", "naming", "fact_rules", "max_rounds", "temperature", "gate_seeds",
               "verifier_level"):
         if experiment.get(k) not in (None, ""):
             out.append(f"- **{k}**: {experiment[k]}")
@@ -419,26 +469,28 @@ def write_summary(exp_dir):
     audits = [r for r in rows if r.get("type") == "audit"]
     rows = [r for r in rows if r.get("type") != "audit"]
     for r in rows:
-        runs.setdefault((r["model"], r["difficulty"]), []).append(r)
-    models = list(dict.fromkeys(m for m, _ in runs))
-    diffs = [d for d in DIFFICULTIES if any(dd == d for _, dd in runs)]
+        runs.setdefault((r["model"], r["difficulty"], r.get("repeat", 1)), []).append(r)
+    models = list(dict.fromkeys(m for m, _, _ in runs))
+    diffs = [d for d in DIFFICULTIES if any(dd == d for _, dd, _ in runs)]
+    repeats = sorted({n for _, _, n in runs})
 
     out += ["## 1. Outcome (rounds used)", "", "| model | " + " | ".join(diffs) + " |", "|---|" + "---|" * len(diffs)]
     for m in models:
-        cells = []
-        for d in diffs:
-            rs = runs.get((m, d))
-            cells.append(f"{rs[-1].get('outcome') or 'incomplete'} (r{rs[-1]['round']})" if rs else "-")
-        out.append(f"| {m} | " + " | ".join(cells) + " |")
+        for n in repeats:
+            cells = []
+            for d in diffs:
+                rs = runs.get((m, d, n))
+                cells.append(f"{rs[-1].get('outcome') or 'incomplete'} (r{rs[-1]['round']})" if rs else "-")
+            out.append(f"| {m}{f' run {n}' if len(repeats) > 1 else ''} | " + " | ".join(cells) + " |")
 
     out += ["", "## 2. Per round: where the gate stopped and which rules were not OK", "",
-            "| model | difficulty | round | stage | rules not OK | tests agree | tokens | LLM s | gate s |",
-            "|---|---|---|---|---|---|---|---|---|"]
-    for (m, d), rs in runs.items():
+            "| model | difficulty | run | round | stage | rules not OK | tests agree | tokens | LLM s | gate s |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
+    for (m, d, n), rs in runs.items():
         for r in rs:
             stage = "PASS" if r.get("passed") else (r.get("failed_stage") or r.get("error", "-"))
             agree = f"{r['agree'][0]}/{r['agree'][1]}" if r.get("agree") else "-"
-            out.append(f"| {m} | {d} | {r['round']} | {stage} | {', '.join(r.get('rules_not_ok') or []) or '-'} | "
+            out.append(f"| {m} | {d} | {n} | {r['round']} | {stage} | {', '.join(r.get('rules_not_ok') or []) or '-'} | "
                        f"{agree} | {r.get('completion_tokens', '-')} | {r.get('seconds', '-')} | {r.get('gate_seconds', '-')} |")
     if audits:
         out += ["", "## 3. Score with the full test battery (level 3, never sent to the LLM)", "",
@@ -510,20 +562,25 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "difficulties": run["difficulties"], "max_rounds": run["max_rounds"], "naming": run["naming"], "gate": run["gate"],
         "repeats": run["repeats"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
-        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"]["level"], "gate_inference": cfg["gate"]["inference"], "results": [],
+        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "gate_inference": cfg["gate"]["inference"], "results": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
-    run_info = {"experiment_id": experiment_id, "naming": run["naming"], "temperature": llm["temperature"],
+    run_info = {"experiment_id": experiment_id, "naming": run["naming"], "gate": run["gate"],
+                "repeats": run["repeats"], "temperature": llm["temperature"],
                 "max_rounds": run["max_rounds"], "fact_rules": run["fact_rules"]}
 
     try:
         for model in llm["model"]:
             for difficulty in run["difficulties"]:
-                result = run_shape_loop(cfg, client, model, difficulty, exp_dir / safe(model) / difficulty,
-                                        exp_dir / "stats.jsonl", run_info)
-                experiment["results"].append(result)
-                exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
+                for repeat in range(1, run["repeats"] + 1):
+                    out_dir = exp_dir / safe(model) / difficulty
+                    if run["repeats"] > 1:
+                        out_dir = out_dir / f"run{repeat}"
+                    result = run_shape_loop(cfg, client, model, difficulty, out_dir, exp_dir / "stats.jsonl",
+                                            {**run_info, "repeat": repeat})
+                    experiment["results"].append({**result, "repeat": repeat})
+                    exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
     finally:
         experiment["finished"] = datetime.now().isoformat(timespec="seconds")
         exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
