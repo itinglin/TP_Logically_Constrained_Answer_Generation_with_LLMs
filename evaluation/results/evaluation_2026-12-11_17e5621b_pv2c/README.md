@@ -27,6 +27,8 @@ Each arm contains 120 problem-runs over the same 20 underlying Hard problems. Wo
 
 ## Method and evidence
 
+The Call C model, temperature, exact system prompt and request structure are documented in [CALL_C_METHOD.md](../../CALL_C_METHOD.md) and near the start of the integrated report.
+
 The adapter reuses the unchanged existing anonymous_book_facts matcher. Explicit class/property/value correspondences translate profile evidence; the matcher checks attributes and counts and accepts permutations of indistinguishable books. Trusted problem facts supply the final Gold graph. It does not invent books, repair attributes, fill placements or modify shelf capacities.
 
 Free profile translation has a [separate scoped review](../../reviews/anonymous_profiles_2026-12-11.json), bound to mapping/ontology hashes. It is an assistant evidence review, not independent team confirmation or full ontology equivalence. Saved raw mapping responses and their earlier reviews are unchanged.

@@ -14,6 +14,32 @@ The new A/C datasets add 960 problem-runs; the earlier C/C+R and stress datasets
 
 Gold scores use RDFLib/SPARQL placement conversion plus original trusted problem facts. UNSOLVABLE decisions use the exact solver. H is the harmonic mean of solvable accuracy As and unsolvable accuracy Au. Missing either subgroup makes H unavailable. Pending evaluation is excluded only from explicitly labelled checked-denominator scores; H_complete is unavailable if any case is pending.
 
+## Call C: model, prompts and settings
+
+Call C is the independent ontology mapper, separate from the answering variant C. The settings below come from the selected cached artifacts, not just the current config. Loop 1/2 models are the experiment models listed in the result tables.
+
+| Mapping model ID | Temperature | Request max_tokens | Timeout (s) | API endpoint |
+|---|---:|---:|---:|---|
+| qwen3.5-122b | 0.0 | 16384 | 180 | https://maki.uni-mannheim.de/v1 |
+
+Prompt protocol: `call_c_v2`.
+Recorded system-prompt SHA256: `7d6fbb13a868c57a82aaf865709a3b92ae3df2b7e085bf4185d6d8ded1fa575f`.
+
+The full system prompt is [call_c_v2.txt](../../../prompts/call_c_v2.txt). It requires full-URI class/property/individual correspondences, same/inverse direction, and mapped/uncertain/unmapped decisions. Uncertain/unmapped entries have null targets; matching local names alone are insufficient evidence. No prompt tuning was performed during this results analysis.
+
+The user message is JSON containing source and reference inventories (named classes, properties, individuals and their available labels/descriptions/types/domain/range/hierarchy), plus the source SHACL text. Expected mappings and Gold answer labels are not included. Each messages.json below contains the exact system and user messages used for that bundle.
+
+| Source ontology model | Exact archived request |
+|---|---|
+| qwen3.8-27b-thinking | [messages.json](../mapping_cache/1c8bd4d2b62aca887e04f1902e6e5f44d3c1cd88d4c269e9ed2d650c49eff65b/messages.json) |
+| maki-chat | [messages.json](../mapping_cache/1fc63a85c24fbf4c06d70f53d9dd12f682d65e9dd6726c244f616e6fb82e35a7/messages.json) |
+| qwen3.8-27b | [messages.json](../mapping_cache/a8d938dd45ae3a1e08fb220b13cdf72ea46554c7ad03c4b836f07f7f0259b35a/messages.json) |
+| qwen3.8-27b-short | [messages.json](../mapping_cache/8fe98cca5b0a0414c0c21ae4e42bd739259d906ee8391a68e4d1d94f48b46f3b/messages.json) |
+
+Call C makes one request per new exact input/config cache entry, with no automatic repair calls or SDK retries. This saved-results evaluation reused cached mappings and made zero new Call C requests. qwen3.5-122b is the recorded MAKI model ID and a provisional project choice, not a claim that model selection established it as universally best.
+
+See [the complete Call C method](../../../CALL_C_METHOD.md) and [configuration](../../../configs/mapping.toml). Strict full-mapping audit and later task-scoped scoring checks are separate from prompt generation.
+
 ## Q1: self-test success and independent SHACL behaviour
 
 These are the 7 initial bundles actually used by the selected experiments, not every Loop 1 attempt in the repository. 4 passed their self gate. Existing held-out reports are available for 3 bundles; detailed counts are in loop1_bundles.csv. These saved reports were reused, not rerun or replaced. Free-bundle independent coverage is unavailable here.
@@ -201,3 +227,5 @@ python -m evaluation.analyze_saved_evaluation \
 ```
 
 Do not add --generate-missing or --run-loop2-model for this offline replay.
+
+Methods documentation note: Call C request details were added after scoring. Numerical CSVs and the original analysis manifest were not recomputed; its hashes identify the original analysis-time code/protocol.

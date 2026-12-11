@@ -5,6 +5,7 @@ import csv
 import hashlib
 import importlib
 import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -436,6 +437,58 @@ def saved_shape_tests(source, episodes):
     return bundle_rows, test_rows, repairs
 
 
+def call_c_method_lines(records, output, connected):
+    """Describe the actual cached requests, independently of current defaults."""
+    root = Path(__file__).resolve().parent
+    def link(path):
+        return os.path.relpath(path.resolve(), output.resolve()).replace(os.sep, "/")
+    lines = ["## Call C: model, prompts and settings", "",
+             "Call C is the independent ontology mapper, separate from the answering variant C. "
+             "The settings below come from the selected cached artifacts, not just the current config. "
+             "Loop 1/2 models are the experiment models listed in the result tables.", ""]
+    if not records:
+        return lines + ["No Call C artifact was used; reference-vocabulary cases use identity mapping.", ""]
+    configurations = sorted({(str(r.get("llm", {}).get("model", "not recorded")),
+                              str(r.get("llm", {}).get("temperature", "not recorded")),
+                              str(r.get("llm", {}).get("max_tokens", "not recorded")),
+                              str(r.get("llm", {}).get("timeout", "not recorded")),
+                              str(r.get("llm", {}).get("base_url", "not recorded"))) for r in records})
+    lines += ["| Mapping model ID | Temperature | Request max_tokens | Timeout (s) | API endpoint |",
+              "|---|---:|---:|---:|---|"]
+    lines += ["| " + " | ".join(row) + " |" for row in configurations]
+    protocols = sorted({r.get("protocol", "not recorded") for r in records})
+    hashes = sorted({r.get("hashes", {}).get("prompt", "not recorded") for r in records})
+    lines += ["", "Prompt protocol: " + ", ".join(f"`{p}`" for p in protocols) + ".",
+              "Recorded system-prompt SHA256: " + ", ".join(f"`{p}`" for p in hashes) + ".", "",
+              f"The full system prompt is [call_c_v2.txt]({link(root / 'prompts/call_c_v2.txt')}). "
+              "It requires full-URI class/property/individual correspondences, same/inverse direction, "
+              "and mapped/uncertain/unmapped decisions. Uncertain/unmapped entries have null targets; "
+              "matching local names alone are insufficient evidence. No prompt tuning was performed "
+              "during this results analysis.", "",
+              "The user message is JSON containing source and reference inventories (named classes, "
+              "properties, individuals and their available labels/descriptions/types/domain/range/hierarchy), "
+              "plus the source SHACL text. Expected mappings and Gold answer labels are not included. "
+              "Each messages.json below contains the exact system and user messages used for that bundle.", "",
+              "| Source ontology model | Exact archived request |", "|---|---|"]
+    for r in records:
+        parts = r.get("bundle", "unknown").split("/")
+        label = parts[2] if len(parts) > 2 else parts[-1]
+        directory = r.get("legacy_cache_directory", r["key"])
+        candidates = [connected.parent / "mapping_cache" / directory / "messages.json",
+                      connected / "mapping_cache" / directory / "messages.json"]
+        path = next((p for p in candidates if p.exists()), None)
+        request = f"[messages.json]({link(path)})" if path else f"`{directory}/messages.json` in the selected mapping cache"
+        lines.append(f"| {label} | {request} |")
+    lines += ["", "Call C makes one request per new exact input/config cache entry, with no automatic "
+              "repair calls or SDK retries. This saved-results evaluation reused cached mappings and "
+              "made zero new Call C requests. qwen3.5-122b is the recorded MAKI model ID and a provisional "
+              "project choice, not a claim that model selection established it as universally best.", "",
+              f"See [the complete Call C method]({link(root / 'CALL_C_METHOD.md')}) and "
+              f"[configuration]({link(root / 'configs/mapping.toml')}). "
+              "Strict full-mapping audit and later task-scoped scoring checks are separate from prompt generation.", ""]
+    return lines
+
+
 def write_report(output, connected, finals, pairs, bundles, repairs, manifest):
     def fmt(value):
         return "N/A" if value is None else f"{100 * value:.1f}%"
@@ -462,6 +515,7 @@ def write_report(output, connected, finals, pairs, bundles, repairs, manifest):
               "and unsolvable accuracy Au. Missing either subgroup makes H unavailable. "
               "Pending evaluation is excluded only from explicitly labelled checked-denominator scores; "
               "H_complete is unavailable if any case is pending.", "",
+              *call_c_method_lines(mappings, output, connected),
               "## Q1: self-test success and independent SHACL behaviour", "",
               f"These are the {len(bundles)} initial bundles actually used by the selected experiments, not every "
               f"Loop 1 attempt in the repository. {sum(b['self_verified'] for b in bundles)} passed their self gate. Existing held-out reports "

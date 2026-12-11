@@ -1,5 +1,8 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+For the Call C model, temperature, complete prompt and exact request structure,
+see [the Call C method](CALL_C_METHOD.md).
+
 For lightweight, task-scoped checks used by saved-result scoring (separate from
 this strict mapping benchmark), see [mapping compatibility](SCORING_COMPATIBILITY.md).
 

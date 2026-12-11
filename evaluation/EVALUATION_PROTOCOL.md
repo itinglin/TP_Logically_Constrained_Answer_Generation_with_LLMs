@@ -142,6 +142,16 @@ within each naming setting; different starting shape quality remains a confound.
 Read actual Loop 1/2 temperatures, round limits and model IDs from saved configs
 and logs. The slide's example settings do not override recorded settings.
 
+For Call C, the versioned system prompt is [call_c_v2.txt](prompts/call_c_v2.txt).
+Its recorded SHA256 is `7d6fbb13a868c57a82aaf865709a3b92ae3df2b7e085bf4185d6d8ded1fa575f`.
+The user prompt is JSON with the source/reference term inventories and source
+SHACL; it contains no expected mappings or Gold answer labels. Each request asks
+for full-URI class/property/individual mappings, same/inverse direction and
+explicit uncertain/unmapped decisions rather than guessed targets.
+See [the complete Call C method](CALL_C_METHOD.md) for all settings, full system
+prompt and exact message construction. Published reports link to each archived
+messages.json. This analysis reused cached requests and made no new Call C calls.
+
 ### From saved artifacts to comparable scores
 
 | Step | Input and operation | Output |
