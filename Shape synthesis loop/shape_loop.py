@@ -73,6 +73,12 @@ GATES = ("gold", "self", "syntax")
 
 # ---------------------------------------------------------------- config
 
+# One round cap for every Loop 1 run (all models, namings, gates, reruns), so results stay comparable.
+# Set here, not per experiment: configs, the command line and run_pipeline.py cannot change it.
+LOOP1_MAX_ROUNDS = 15
+SHACL_SOURCES = ("llm", "owl")   # who writes the SHACL: the LLM, or owl2shacl.py from the ontology (+ SPARQL)
+
+
 def load_config(path):
     """Read the TOML config. Paths in it are relative to bookshelf_gate/."""
     with open(path, "rb") as f:
@@ -84,6 +90,11 @@ def load_config(path):
     cfg["output"]["loop1_self_dir"] = BASE_DIR / cfg["output"].get("loop1_self_dir", "Loop1_output_self")
     cfg["output"]["loop1_syntax_dir"] = BASE_DIR / cfg["output"].get("loop1_syntax_dir", "Loop1_output_syntax")
     run.setdefault("gate", "gold")
+    if run.get("max_rounds", LOOP1_MAX_ROUNDS) != LOOP1_MAX_ROUNDS:
+        raise ValueError(f"{path}: Loop 1 uses one round cap for every experiment (LOOP1_MAX_ROUNDS = "
+                         f"{LOOP1_MAX_ROUNDS} in shape_loop.py); remove max_rounds from the config")
+    run["max_rounds"] = LOOP1_MAX_ROUNDS
+    run.setdefault("shacl_from", "llm")
     run.setdefault("repeats", 1)
     run.setdefault("naming", "fixed")
     run.setdefault("fact_rules", True)
@@ -106,8 +117,8 @@ def load_config(path):
             raise ValueError(f"{path}: no rules file for {d}: {inp['rules_files'].get(d)}")
     if run["repeats"] < 1:
         raise ValueError(f"{path}: repeats must be at least 1")
-    if run["max_rounds"] < 1:
-        raise ValueError(f"{path}: max_rounds must be at least 1")
+    if run["shacl_from"] not in SHACL_SOURCES:
+        raise ValueError(f"{path}: shacl_from must be 'llm' or 'owl'")
     if run["naming"] not in ("fixed", "free"):
         raise ValueError(f"{path}: naming must be 'fixed' or 'free'")
     if run["history"] not in ("last", "full"):
@@ -120,6 +131,8 @@ def check_gate(run):
     """The self and syntax gates write rule shapes only: given facts are trusted data in Loop 2."""
     if run["gate"] not in GATES:
         raise ValueError(f"gate must be one of {', '.join(repr(g) for g in GATES)}")
+    if run.get("shacl_from", "llm") == "owl" and run["gate"] == "gold":
+        raise ValueError("shacl_from = 'owl' needs gate = 'self' or 'syntax'")
     if run["gate"] in ("self", "syntax") and run["fact_rules"]:
         print(f"gate = {run['gate']}: fact_rules is set to false (Loop 2 adds the given facts as trusted data)")
         run["fact_rules"] = False
@@ -159,7 +172,7 @@ def append_log(log_file, record):
 
 
 # Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
-STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
+STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_sparql_only", "owl2shacl", "shacl_terms", "sparql_syntax", "meta_shacl",
                "shacl_runtime", "rule_coverage", "self_tests", "behaviour")
 
 
@@ -181,12 +194,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     concepts = json.loads((BASE_DIR / f"concepts_{difficulty.lower()}.json").read_text(encoding="utf-8"))
     self_mode = run["gate"] == "self"
     syntax_mode = run["gate"] == "syntax"
+    shacl_from = run.get("shacl_from", "llm")
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty),
-                                    output=self_gate.output_format(difficulty))
+                                    output=self_gate.output_format(difficulty), shacl_from=shacl_from)
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
-        system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False)
+        system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
+                                    shacl_from=shacl_from)
     else:
         system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty)
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
@@ -241,12 +256,16 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
             onto_path.write_text(sections["ontology"], encoding="utf-8")
             shacl_path.write_text(sections["shacl"], encoding="utf-8")
+            sparql_path = None
+            if shacl_from == "owl":   # the reply's SHACL section is the hand-written SPARQL part
+                sparql_path = out_dir / f"round{round_no}_shacl_sparql.ttl"
+                sparql_path.write_text(sections["shacl"], encoding="utf-8")
             if sections["mapping"] is not None:
                 (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
             tests_text = tests_markdown(tests) if self_mode else None
             if tests_text:
                 (out_dir / f"round{round_no}_tests.md").write_text(tests_text, encoding="utf-8")
-            last_files = round_files = (onto_path, shacl_path, sections["mapping"], tests_text)
+            last_files = round_files = (onto_path, shacl_path, sections["mapping"], tests_text, sparql_path)
             gate_dir = out_dir / f"gate_round{round_no}"
             gate_dir.mkdir(parents=True, exist_ok=True)
             gate_log = open(gate_dir / "log.txt", "w", encoding="utf-8")
@@ -259,8 +278,10 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 if self_mode or syntax_mode:
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
                                                  meta_shacl=g["meta_shacl"], inference=g["inference"], log=log,
-                                                 syntax_only=syntax_mode)
+                                                 syntax_only=syntax_mode, shacl_from=shacl_from)
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+                    if shacl_from == "owl":   # SHACL of this round = owl2shacl output + the SPARQL part
+                        shacl_path.write_text(report["shacl"], encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
                                                    str(onto_path))
@@ -321,15 +342,18 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     final_dir.mkdir(exist_ok=True)
     last_files = best_files or last_files   # publish the best round (the last one if no round was gated)
     if last_files:
-        onto_path, shacl_path, mapping, tests_text = last_files
+        onto_path, shacl_path, mapping, tests_text, sparql_path = last_files
         (final_dir / "Ontology.ttl").write_text(onto_path.read_text(encoding="utf-8"), encoding="utf-8")
         (final_dir / "SHACL.ttl").write_text(shacl_path.read_text(encoding="utf-8"), encoding="utf-8")
         if mapping is not None:
             (final_dir / "mapping.json").write_text(json.dumps(mapping, indent=2), encoding="utf-8")
         if tests_text:
             (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
+        if sparql_path is not None:
+            (final_dir / "SHACL_sparql.ttl").write_text(sparql_path.read_text(encoding="utf-8"), encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
-              "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
+              "rounds": rounds_used, "max_rounds": run["max_rounds"], "naming": run["naming"],
+              "fact_rules": run["fact_rules"], "gate": run["gate"], "shacl_from": shacl_from,
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
     (final_dir / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
@@ -374,7 +398,8 @@ def publish(cfg, model, difficulty, final_dir, status):
             print(f"    {target} keeps its verified files (this run did not pass the gate)")
             return None
     target.mkdir(parents=True, exist_ok=True)
-    names = ["Ontology.ttl", "SHACL.ttl"] + [n for n in ("mapping.json", "Tests.md") if (final_dir / n).is_file()]
+    names = ["Ontology.ttl", "SHACL.ttl"] + [n for n in ("mapping.json", "Tests.md", "SHACL_sparql.ttl")
+                                             if (final_dir / n).is_file()]
     for name in names:
         (target / name).write_text((final_dir / name).read_text(encoding="utf-8"), encoding="utf-8")
     (target / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
@@ -431,7 +456,8 @@ def main():
     ap.add_argument("config", nargs="?", default=str(DEFAULT_CONFIG))
     ap.add_argument("--models", nargs="+", help="override [llm] model")
     ap.add_argument("--difficulties", nargs="+", choices=DIFFICULTIES, help="override [run] difficulties")
-    ap.add_argument("--max-rounds", type=int, help="override [run] max_rounds")
+    ap.add_argument("--shacl-from", choices=SHACL_SOURCES,
+                    help="override [run] shacl_from: 'owl' = OWL axioms -> owl2shacl + SPARQL constraints")
     ap.add_argument("--naming", choices=["fixed", "free"], help="override [run] naming")
     ap.add_argument("--gate", choices=list(GATES),
                     help="override [run] gate: gold judge, self-tests, or syntax only (check 1)")
@@ -446,13 +472,13 @@ def main():
         llm["model"] = a.models
     if a.difficulties:
         run["difficulties"] = a.difficulties
-    if a.max_rounds:
-        run["max_rounds"] = a.max_rounds
+    if a.shacl_from:
+        run["shacl_from"] = a.shacl_from
     if a.naming:
         run["naming"] = a.naming
     if a.gate:
         run["gate"] = a.gate
-        check_gate(run)
+    check_gate(run)
     if a.repeats:
         run["repeats"] = a.repeats
     run_experiment(cfg, a.tag, a.note, config_name=Path(a.config).name)
@@ -479,6 +505,7 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "experiment_id": experiment_id, "note": note, "started": started.isoformat(timespec="seconds"),
         "finished": None, "config": config_name, "models": llm["model"],
         "difficulties": run["difficulties"], "max_rounds": run["max_rounds"], "naming": run["naming"], "gate": run["gate"],
+        "shacl_from": run.get("shacl_from", "llm"),
         "repeats": run["repeats"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
         "gate_seeds": cfg["gate"]["seeds"], "gate_inference": cfg["gate"]["inference"], "results": [],

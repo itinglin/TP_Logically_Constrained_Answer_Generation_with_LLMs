@@ -205,6 +205,8 @@ class RevisionChecker:
             raise ValueError(f"{bundle.ontology.parent}: C+R needs a Loop 1 result of the self-test gate "
                              f"with {TESTS_FILE}")
         self.self_gate, self.prompts = load_shape_modules()
+        # "owl": the Loop 1 run wrote OWL axioms (-> owl2shacl) plus SPARQL constraints (SHACL_sparql.ttl)
+        self.shacl_from = bundle.status.get("shacl_from", "llm")
         self.difficulty = bundle.status["difficulty"]
         self.naming = bundle.status["naming"]
         self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty)
@@ -272,8 +274,9 @@ class RevisionChecker:
         number = len(self.revisions) + 1
         directory = self.work_dir / f"rev{number}"
         directory.mkdir(parents=True, exist_ok=True)
+        own_shacl = self.bundle.ontology.parent / "SHACL_sparql.ttl"   # owl: the author's own part only
         current = {"ontology": self.bundle.ontology.read_text(encoding="utf-8"),
-                   "shacl": self.bundle.shacl.read_text(encoding="utf-8")}
+                   "shacl": (own_shacl if self.shacl_from == "owl" else self.bundle.shacl).read_text(encoding="utf-8")}
         answer_state = None if before is None else {"loop_conforms": bool(before["conforms"]), "gold_conforms": gold}
         entry = {"reply": self.reply_no, "revision": number, "critique": request["critique"][:3000],
                  "quotes": quoted_sources(request["critique"], self.sources), "decision": None,
@@ -283,7 +286,8 @@ class RevisionChecker:
 
         system, user = self.prompts.build_prompt(
             self.loop1_rules, self.concepts, self.naming, False, self.difficulty, with_mapping=False,
-            extra=self.self_gate.instructions(self.difficulty), output=self.self_gate.output_format(self.difficulty))
+            extra=self.self_gate.instructions(self.difficulty), output=self.self_gate.output_format(self.difficulty),
+            shacl_from=self.shacl_from)
         if before is None:
             answer_text = "There is no answer graph to check yet."
             context = ""
@@ -326,7 +330,11 @@ class RevisionChecker:
                 (directory / TESTS_FILE).write_text(tests_markdown(tests), encoding="utf-8")
                 report = self.self_gate.self_gate(directory / "Ontology.ttl", sections["shacl"], tests,
                                                   self.difficulty, meta_shacl=self.meta_shacl,
-                                                  inference=self.inference, log=lambda *_: None)
+                                                  inference=self.inference, log=lambda *_: None,
+                                                  shacl_from=self.shacl_from)
+                if self.shacl_from == "owl":   # SHACL.ttl = owl2shacl output + the SPARQL part
+                    (directory / "SHACL_sparql.ttl").write_text(sections["shacl"] + "\n", encoding="utf-8")
+                    (directory / "SHACL.ttl").write_text(report["shacl"] + "\n", encoding="utf-8")
                 (directory / f"gate_round{gate_round}.json").write_text(
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]

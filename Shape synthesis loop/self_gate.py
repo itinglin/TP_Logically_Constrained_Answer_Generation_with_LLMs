@@ -14,6 +14,11 @@ in a real deployment. This gate only uses what the LLM wrote itself:
 
 With syntax_only=True (gate = "syntax", check 1) only steps 1 and 2 run.
 
+With shacl_from="owl" (owl2shacl.py) the ontology is the single source of truth: before step 2
+the OWL axioms of the ontology are converted to SHACL, the SHACL section of the reply may only
+hold SPARQL constraints (what OWL cannot express), and steps 2-4 run on both parts merged.
+The merged SHACL is returned as report["shacl"].
+
 Nothing here reads concepts_*.json, checker.py, mutations.py or the gold SHACL. The
 gold-judge gate is still useful afterwards as an evaluation of the result
 (evaluate_shapes.py), but it never sends feedback in this mode.
@@ -23,6 +28,8 @@ arXiv 2207.10397).
 """
 import re
 from pathlib import Path
+
+import owl2shacl
 
 from rdflib import BNode, Graph, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH
@@ -133,16 +140,18 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False):
+              syntax_only=False, shacl_from="llm"):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
     syntax_only=True is check 1, the syntax gate (gate = "syntax"): only steps 1 and 2 run (ontology and
     SHACL syntax, terms, SPARQL, meta-SHACL); there is no rule coverage and there are no self-tests, so
     tests may be None.
+
+    shacl_from="owl": shacl_text is the hand-written SPARQL part only; the rest comes from the ontology.
     """
     report = {"passed": False, "failed_stage": None, "verdicts": {}, "details": [], "problems": [],
-              "gate": "syntax" if syntax_only else "self"}
+              "gate": "syntax" if syntax_only else "self", "shacl_from": shacl_from, "shacl": shacl_text}
 
     def finish(stage=None, problems=()):
         report["failed_stage"] = stage
@@ -169,6 +178,24 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     if no_signature:
         return finish("ontology", ["These properties need rdfs:domain and rdfs:range: "
                                    + ", ".join(":" + n for n in no_signature) + "."])
+
+    # 1b. owl2shacl: OWL axioms -> SHACL, merged with the hand-written SPARQL constraints
+    if shacl_from == "owl":
+        try:
+            hand = Graph().parse(data=shacl_text, format="turtle")
+        except Exception as e:
+            info = explain(shacl_text, e)
+            return finish("shacl_syntax", [f"The SHACL is not valid Turtle (line {info['line']}): {info['reason']}. "
+                                           + (info["hint"] or "")])
+        not_sparql = owl2shacl.not_sparql_only(hand)
+        if not_sparql:
+            return finish("shacl_sparql_only", [
+                "The SHACL section may only hold SPARQL constraints (sh:sparql) with their targets. Write what "
+                "these express as OWL axioms in the ontology instead: " + ", ".join(not_sparql) + "."])
+        converted, problems = owl2shacl.convert(ontology)
+        if problems:
+            return finish("owl2shacl", problems)
+        shacl_text = report["shacl"] = owl2shacl.merge(converted, hand)
 
     # 2. SHACL
     try:
@@ -198,8 +225,9 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     described = {int(n) for o in shapes.objects(None, SH.description) for n in _RULE_REF.findall(str(o))}
     uncovered = [n for n in RULE_NUMBERS[difficulty] if n not in described]
     if uncovered:
-        return finish("rule_coverage", ["No shape has sh:description \"Rule N\" for: "
-                                        + ", ".join(f"Rule {n}" for n in uncovered) + "."])
+        where = ("No OWL restriction with rdfs:comment \"Rule N\" and no SPARQL constraint with "
+                 "sh:description \"Rule N\" for: ") if shacl_from == "owl" else "No shape has sh:description \"Rule N\" for: "
+        return finish("rule_coverage", [where + ", ".join(f"Rule {n}" for n in uncovered) + "."])
 
     # 4. self-tests
     validator = ShaclValidator(shacl_text, str(ontology_path), inference)

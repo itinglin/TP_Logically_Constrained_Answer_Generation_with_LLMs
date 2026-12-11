@@ -41,7 +41,7 @@ LOOP1_GATES = ("syntax", "self", "gold")
 
 KEYS = {
     "pipeline": {"run", "tag", "note", "log_dir"},
-    "loop1": {"config", "models", "difficulties", "gate", "naming", "max_rounds", "repeats"},
+    "loop1": {"config", "models", "difficulties", "gate", "naming", "shacl_from", "repeats"},
     "loop2": {"model", "difficulty", "cases", "variants", "max_rounds", "temperature", "max_tokens", "check",
               "prompt_ontology", "show_shacl", "revision", "allow_unverified", "defer_gold", "loop_mapping",
               "mapping", "output_dir", "loop1_run"},
@@ -90,6 +90,8 @@ def load(path):
             raise ConfigError(f"[loop1] config not found: {loop1['config']}")
         if loop1.get("gate", None) is not None and loop1["gate"] not in LOOP1_GATES:
             raise ConfigError(f"[loop1] gate must be one of {', '.join(LOOP1_GATES)}")
+        if loop1.get("shacl_from", None) is not None and loop1["shacl_from"] not in ("llm", "owl"):
+            raise ConfigError("[loop1] shacl_from must be \"llm\" or \"owl\"")
         if loop1.get("naming", None) is not None and loop1["naming"] not in ("fixed", "free"):
             raise ConfigError("[loop1] naming must be \"fixed\" or \"free\"")
 
@@ -178,7 +180,7 @@ def loop1_config(loop1):
     llm, run = cfg["llm"], cfg["run"]
     if loop1.get("models"):
         llm["model"] = [loop1["models"]] if isinstance(loop1["models"], str) else list(loop1["models"])
-    for key in ("difficulties", "gate", "naming", "max_rounds", "repeats"):
+    for key in ("difficulties", "gate", "naming", "shacl_from", "repeats"):   # no max_rounds: LOOP1_MAX_ROUNDS
         if loop1.get(key) is not None:
             run[key] = loop1[key]
     shape_loop.check_gate(run)

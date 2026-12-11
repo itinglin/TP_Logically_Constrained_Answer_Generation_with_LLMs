@@ -46,6 +46,7 @@ Newest first. Details and hand-off notes are in [HANDOFF_loop2_self_gate.md](HAN
 
 | Date | Change |
 |---|---|
+| 2026-12-10 | **Loop 1: SHACL from the ontology** (`shacl_from = "owl"`, now in `self_gate_hard_4models.toml`). Rules OWL can express are OWL axioms in the ontology (rule number in `rdfs:comment`); new [owl2shacl.py](Shape%20synthesis%20loop/owl2shacl.py) converts them to SHACL. The `### SHACL` section holds only SPARQL constraints for the rest (joins, counting, comparisons, negation). The self gate checks both parts merged: `SHACL.ttl` (merged, used by Loop 2) and `SHACL_sparql.ttl` (hand-written part). C+R revisions follow the same split. **One Loop 1 round cap**: `LOOP1_MAX_ROUNDS = 15` in `shape_loop.py` for every model, naming and rerun; configs, command line and `run_pipeline.py` cannot change it. |
 | 2026-12-09 | **One TOML for Loop 1, Loop 2 or both** ([run_pipeline.py](run_pipeline.py), example [configs/pipeline.toml](configs/pipeline.toml)). **Check 1, the syntax gate** (`gate = "syntax"`): Loop 1 accepts the shapes once the ontology and the SHACL are well-formed, with no self-tests (output in `Loop1_output_syntax/`). **Loop 2 check options** when Loop 2 runs on its own: the independent Python judge (new `python_check_loop`, variant P), the gold SHACL, or the SHACL of a saved Loop 1 run. With the Python or gold check the prompt shows the gold ontology by default (`--prompt-ontology gold`), so no Loop 1 run is needed. |
 | 2026-12-08 | **Loop 1 self-gate runs, Loop 2 C / C+R, stress test** (merge of `loop2-self-gate-cr`). Loop 1 runs with the self-test gate for 4 models (Hard, fixed and free naming). New decision point [loop1_decision.py](loop1_decision.py). Loop 2 runs variants C and C+R on these shapes with [run_loop2_self.sh](run_loop2_self.sh). Free naming runs in the model's own vocabulary (`--loop-mapping none`). All gold scoring is deferred (`--defer-gold`) and done afterwards with [rescore_loop2.py](rescore_loop2.py). The **stress test** gives Loop 2 shapes that *failed* their own tests. New summaries: [summarize_loop2_self.py](summarize_loop2_self.py), output in `analysis_self/`, `analysis_self_free/` and `analysis_stress_free/`. |
 | 2026-12-08 | **C+R v2 prompts** in `loop_pipeline/answer_loop/revision.py`. The author (call A') sees the answer graph and every violation. It must add an answer that its SHACL wrongly rejects to `Tests.md`, and it must name the rule sentence when it keeps the files (KEEP). Call B may request a revision only with evidence. The runs listed below still used the v1 prompts. |
@@ -62,6 +63,7 @@ Problem_instance_generator/     instance generator, exact solver, problem-set va
 Problem Sets/                   new  6 wordings (PV1, PV2a/b/c, PV3a/b) of the same 20 Hard instances = 120 prompts
 Shape synthesis loop/           Loop 1 (call A): the LLM writes ontology + SHACL (+ Tests.md)
   shape_loop.py                 the loop; --gate gold|self, --naming fixed|free
+  owl2shacl.py                  new  OWL axioms of the ontology -> SHACL (shacl_from = "owl")
   self_gate.py                  new  self-test gate: syntax, terms, SPARQL, meta-SHACL, one shape per rule, own examples;
                                      syntax_only = check 1 (syntax gate)
   evaluate_shapes.py            new  gold evaluation of a Loop 1 result, offline, no feedback
@@ -161,8 +163,13 @@ answers have been written.
 
 ```bash
 python "Shape synthesis loop/shape_loop.py" "Shape synthesis loop/configs/self_gate_hard_4models.toml" \
-    --gate self --naming free --max-rounds 15 --tag selffree_v2
+    --gate self --naming free --tag selffree_v2
 ```
+
+With `shacl_from = "owl"` (set in this config) the ontology is the single source of truth: rules OWL
+can express are OWL axioms, converted to SHACL by `owl2shacl.py`, and `### SHACL` holds only SPARQL
+constraints for the rest (see `Shape synthesis loop/README.md`). Every Loop 1 run has the same round cap,
+`LOOP1_MAX_ROUNDS = 15`.
 
 The prompt asks for `### ONTOLOGY`, `### SHACL` and `### TESTS` (one valid and one invalid example per
 rule). The self gate checks, in order: Turtle syntax, terms, SPARQL, meta-SHACL, one shape per rule

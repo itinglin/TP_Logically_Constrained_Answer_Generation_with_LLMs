@@ -27,7 +27,7 @@ Run Loop 1 with the self-test gate (from the repo root):
 
 ```bash
 python "Shape synthesis loop/shape_loop.py" "Shape synthesis loop/configs/self_gate_hard_4models.toml" \
-    --gate self --naming free --max-rounds 15 --tag selffree_v2
+    --gate self --naming free --tag selffree_v2
 python loop1_decision.py --naming free                      # which runs may go to Loop 2
 python "Shape synthesis loop/evaluate_shapes.py" --bundle <run folder> --mapping <mapping.json>   # gold check, offline only
 ```

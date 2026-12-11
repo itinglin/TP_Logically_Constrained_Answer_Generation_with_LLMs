@@ -47,8 +47,24 @@ fact{hierarchy_clause}.{defaults_clause}
 """
 
 
+OWL_ONTOLOGY = """- Express every rule that OWL can express as an OWL axiom on the class it is about:
+  rdfs:subClassOf an owl:Restriction with owl:onProperty and one of owl:cardinality,
+  owl:minCardinality, owl:maxCardinality, owl:qualifiedCardinality (with owl:onClass),
+  owl:someValuesFrom, owl:allValuesFrom or owl:hasValue, using named classes or XSD datatypes.
+  Put the rule number in the rdfs:comment of the restriction, e.g. rdfs:comment "Rule 2".
+  These axioms are converted to SHACL automatically (owl2shacl): the ontology is the single
+  source of truth."""
+
+OWL_SHACL = """- Write in SHACL only what OWL cannot express, as SPARQL constraints (sh:sparql): two
+  paths that meet at one node (a join), counting, comparing values, or "no other ..."
+  (a join plus negation). Each node shape has a target, sh:sparql and sh:description "Rule N".
+- Do not repeat what an OWL axiom already says. No sh:property, sh:path, sh:minCount,
+  sh:maxCount, sh:class, sh:datatype or sh:hasValue here: write those as OWL axioms.
+- Every rule except Rule 8 needs an OWL axiom or a SPARQL constraint with its rule number."""
+
+
 def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard",
-                 with_mapping=True, extra="", output=None):
+                 with_mapping=True, extra="", output=None, shacl_from="llm"):
     """(system_prompt, user_message) for LLM call A.
 
     with_mapping  free naming only: False leaves the MAPPING section out (the mapping is
@@ -56,7 +72,12 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
                   see loop_pipeline/answer_loop/mapping_call.py)
     extra         text added before the output format (e.g. the self-test instructions)
     output        replaces the output format section
+    shacl_from    "llm": every rule is a SHACL shape written by the LLM (no OWL axioms);
+                  "owl": rules OWL can express are OWL axioms, converted by owl2shacl.py, and
+                  the SHACL section holds only SPARQL constraints for the rest
     """
+    if shacl_from not in ("llm", "owl"):
+        raise ValueError(f"shacl_from must be 'llm' or 'owl', not {shacl_from!r}")
     if naming == "fixed":
         vocabulary = f"""- Use the namespace @prefix : <{GOLD_NS}> .
 - Use exactly these names, and no other classes, properties or individuals:
@@ -85,6 +106,13 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
                              "value of a fact that is not given (a size of Normal, rare false, collection General).") if medium else "",
         )
 
+    vocab_head = "Define the vocabulary:" if shacl_from == "owl" else "Only define vocabulary:"
+    ontology_rules = (OWL_ONTOLOGY if shacl_from == "owl"
+                      else "- No owl:Restriction and no cardinalities: every rule belongs in SHACL.")
+    shacl_rules = (OWL_SHACL if shacl_from == "owl" else
+                   "- Write one or more shapes for every rule except Rule 8, and put the rule number in\n"
+                   "  sh:description, e.g. sh:description \"Rule 3\".\n"
+                   "- SPARQL constraints (sh:sparql) are allowed.")
     defaults = ("- A missing optional value has a meaning (a book without a size is Normal, a shelf\n"
                 "  without a collection is not Special). Answers that leave such values out are valid.\n") if medium else ""
     system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
@@ -95,10 +123,10 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
 {rules_text.strip()}
 
 ## Requirements for the ontology
-- Only define vocabulary: classes, object properties, datatype properties, and the
+- {vocab_head} classes, object properties, datatype properties, and the
   named individuals for the allowed values the rules list (sizes, collections). Give
   each term rdfs:label and rdfs:comment, and each property rdfs:domain and rdfs:range.
-- No owl:Restriction and no cardinalities: every rule belongs in SHACL.
+{ontology_rules}
 - Declare every prefix you use, including rdf:, rdfs: and xsd:.
 - Do not declare books, shelves, topics or series: they belong to the answers.
 {vocabulary}
@@ -106,9 +134,8 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
 ## Requirements for the SHACL
 - Use only terms that your ontology defines, plus sh:, xsd:, rdf: and rdfs:.
 - Declare every prefix you use, including rdf:, rdfs: and xsd:.
-- Write one or more shapes for every rule except Rule 8, and put the rule number in
-  sh:description, e.g. sh:description "Rule 3".
-- SPARQL constraints (sh:sparql) are allowed. Declare every prefix a query uses.
+{shacl_rules}
+- Declare every prefix a SPARQL query uses.
 - Turtle syntax: end every top-level statement (each shape) with " ." . Inside a
   statement, ";" means "same subject, next property", so a "[ ... ]" block that is the
   last part of a shape is closed with "] ." , not "] ;" .

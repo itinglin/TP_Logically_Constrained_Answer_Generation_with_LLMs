@@ -63,18 +63,32 @@ python shape_loop.py configs/shape_loop.toml --difficulties Medium Hard --tag mh
 python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 ```
 
-`--models`, `--difficulties`, `--max-rounds` and `--naming` override the config.
+`--models`, `--difficulties`, `--naming`, `--gate` and `--shacl-from` override the config. The round cap
+cannot be changed per experiment: every Loop 1 run uses `LOOP1_MAX_ROUNDS = 15` (`shape_loop.py`), so all
+models, namings and reruns get the same budget.
 
 | Config key | Meaning |
 |---|---|
 | `[llm] base_url`, `model`, `temperature` | MAKI endpoint, one model or a list, temperature (0.2 recommended) |
-| `[run] difficulties`, `max_rounds` | Levels to run; LLM attempts per model and level |
+| `[run] difficulties` | Levels to run (LLM attempts per model and level: `LOOP1_MAX_ROUNDS` = 15) |
+| `[run] shacl_from` | `"llm"` (default): the LLM writes every shape; `"owl"`: SHACL from the ontology, see below |
 | `[run] gate` | `"gold"` (default): gold-judge gate; `"self"`: self-test gate; `"syntax"`: syntax only, see above |
 | `[run] repeats` | independent runs per model and difficulty (self gate: each kept in its own folder) |
 | `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping (from call A with the gold gate; with the self gate call B writes it in Loop 2) |
 | `[run] fact_rules` | `false` (recommended): only rule shapes; the `problem:` shapes are added in Loop 2 |
 | `[run] unstick_temperature` | Temperature for one round after the LLM repeats its previous reply |
 | `[gate] seeds` | Random worlds per round (about 20-45 tests each) |
+
+## SHACL from the ontology (`shacl_from = "owl"`, self or syntax gate)
+
+The ontology is the single source of truth. Every rule OWL can express is an OWL axiom on the class it is
+about (`rdfs:subClassOf` an `owl:Restriction`: cardinality, qualified cardinality, `someValuesFrom`,
+`allValuesFrom`, `hasValue`), with the rule number in the restriction's `rdfs:comment` (`"Rule 2"`).
+`owl2shacl.py` converts these axioms to SHACL without an LLM. What OWL cannot express (two paths that meet
+at one node: a join, counting, comparisons, "no other ...": a join plus negation) the LLM writes by hand
+as `sh:SPARQLConstraint` in the `### SHACL` section, which may hold nothing else. The self gate then runs on
+both parts merged. Published files: `SHACL.ttl` (merged, used by Loop 2) and `SHACL_sparql.ttl` (the
+hand-written part). C+R revisions follow the same split.
 
 ## One round of Loop 1
 
