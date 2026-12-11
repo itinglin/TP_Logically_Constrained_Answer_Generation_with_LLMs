@@ -107,6 +107,7 @@ def load_config(path):
     g.setdefault("meta_shacl", True)
     g.setdefault("keep_test_files", False)
     g.setdefault("seed_base", 1000)
+    g.setdefault("clause_examples", False)   # level 2: one invalid example per bullet + "value left out" examples
     g.setdefault("own_mutations", False)   # self gate / level 2: also test mutations read off the LLM's own ontology
     g.setdefault("dual_encoding", False)   # method 7: a second encoding (SPARQL) votes against the SHACL
     g.setdefault("dual_worlds", 30)        # random worlds of the LLM's own ontology per dual-encoding round
@@ -231,7 +232,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                     generation=generation)
     else:
         system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3),
-                                    prompt_version=run.get("prompt_version", "v1"), generation=generation)
+                                    prompt_version=run.get("prompt_version", "v1"), generation=generation,
+                                    clause_examples=bool(g.get("clause_examples")) and g.get("level", 3) == 2)
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
 
@@ -266,6 +268,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         gold_mode = not (self_mode or syntax_mode)
         sections, problems = parse_reply(reply, run["naming"], concepts, g.get("level", 3) if gold_mode else 3, difficulty,
                                          need_mapping=gold_mode, generation=generation)
+        if gold_mode and g.get("level", 3) == 2 and g.get("clause_examples") and not problems:
+            from prompts import clause_example_problems, RULE_NUMBERS as EXAMPLE_RULES
+            problems = clause_example_problems(sections.get("examples") or {}, rules_text, EXAMPLE_RULES[difficulty])
         spec_info = sections.get("spec_info")
         if spec_info is not None:   # methods 5 / 6: keep the raw SPEC; the compiled SHACL is sections["shacl"]
             record["generation"] = generation
@@ -430,6 +435,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
+              "clause_examples": bool(g.get("clause_examples")),
               "generation": run.get("generation", "full"),
               "dual_encoding": bool(g.get("dual_encoding")),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,

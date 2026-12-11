@@ -21,7 +21,8 @@ STRUCTURAL = re.compile(r"(literal|as_string|missing_capacity|two_|invalid_|not_
 CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",
               "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2",
               "E": "level 2, OWL axioms + owl2shacl", "F": "level 2, JSON spec + compiler",
-              "G": "level 2, spec + templates", "H": "level 2, v2 + own mutations + dual encoding"}
+              "G": "level 2, spec + templates", "H": "level 2, v2 + own mutations + dual encoding",
+              "I": "D + clause examples", "J": "E (owl2shacl) + clause examples"}
 
 
 def runs(tag):

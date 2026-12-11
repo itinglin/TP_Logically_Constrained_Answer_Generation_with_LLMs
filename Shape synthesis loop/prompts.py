@@ -60,6 +60,71 @@ topic{series} and give every book its topic and shelf and every shelf its capaci
 Your SHACL must accept every valid example and reject every invalid one.
 """
 
+# [gate] clause_examples = true (verifier level 2): more examples per rule, so that defaults and second
+# clauses get tested too. Generic: the clause count and the default sentences come from the rules text.
+CLAUSE_EXAMPLES = """
+Write MORE examples for rules with several bullet points or a default:
+- one INVALID example per bullet point of the rule that it breaks, under its own heading,
+  e.g. "#### Rule 7 invalid (clause 2)"; make each a small edit of the rule's valid example;
+- for every rule that says what a missing value means (e.g. "A book without ... is ..."), one
+  VALID example that leaves that value out and still follows the rule, e.g.
+  "#### Rule 5 valid (value left out)", and one INVALID example that leaves it out and breaks the
+  rule because of the default, e.g. "#### Rule 5 invalid (value left out)".
+Your SHACL must accept every valid example and reject every invalid one.
+"""
+
+
+_OBLIGATION = re.compile(r"\bmust\b|\bcannot\b|\bmay only\b|\bnot exceed\b", re.IGNORECASE)
+
+
+def rule_clauses(rules_text):
+    """{rule number: [bullet lines]} read from the rules text (### N. title, then "- " bullets)."""
+    out, current = {}, None
+    for line in (rules_text or "").splitlines():
+        m = re.match(r"^#{2,4}\s*(\d+)\.", line.strip())
+        if m:
+            current = int(m.group(1))
+            out[current] = []
+        elif line.strip().startswith("#"):
+            current = None
+        elif current is not None and line.strip().startswith("- "):
+            out[current].append(line.strip()[2:])
+    return out
+
+
+def clause_example_problems(examples, rules_text, rule_numbers):
+    """Format problems when the clause examples are missing (one invalid per bullet, a valid and an invalid
+    "value left out" example for a rule with a default sentence)."""
+    extra = getattr(examples, "extra", [])
+    problems = []
+    for n, bullets in rule_clauses(rules_text).items():
+        if n not in rule_numbers or not bullets:
+            continue
+        # a bullet that can be broken on its own states an obligation; "may" bullets and definitions cannot
+        required = sum(1 for b in bullets if _OBLIGATION.search(b))
+        invalid = 1 + sum(1 for r, kind, label, _ in extra if r == n and kind == "invalid"
+                          and not re.search(r"left out|missing|default", label, re.I))
+        if invalid < required:
+            problems.append(f"Rule {n} has {required} bullet points that can be broken but only {invalid} invalid "
+                            f"example(s): write one invalid example per such bullet point "
+                            f"(#### Rule {n} invalid (clause k)).")
+        if any(re.search(r"\bwithout\b", b, re.IGNORECASE) for b in bullets):
+            left_out = {kind for r, kind, label, _ in extra if r == n and re.search(r"left out|missing|default", label, re.I)}
+            for kind in ("valid", "invalid"):
+                if kind not in left_out:
+                    problems.append(f"Rule {n} says what a missing value means: write {'a valid' if kind == 'valid' else 'an invalid'} example that leaves the "
+                                    f"value out (#### Rule {n} {kind} (value left out)).")
+    return problems
+
+
+class Examples(dict):
+    """{(rule, "valid"|"invalid"): turtle} for the first example of each kind; .extra = further examples
+    [(rule, kind, heading label, turtle)] (clause and "value left out" examples)."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.extra = []
+
+
 EXAMPLES_OUTPUT = """### EXAMPLES
 #### Rule 1 valid
 ```turtle
@@ -366,7 +431,7 @@ PLAN_OUTPUT = """### PLAN
 
 def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard", verifier_level=3,
                  with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1",
-                 generation="full"):
+                 generation="full", clause_examples=False):
     """(system_prompt, user_message) for LLM call A.
 
     verifier_level 2 also asks for a valid and an invalid example answer per rule.
@@ -428,6 +493,8 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
         output = output.replace("Reply with exactly these two sections", "Reply with exactly these three sections") \
                        .replace("Reply with exactly these three sections and nothing else:\n### ONTOLOGY",
                                 "Reply with exactly these sections and nothing else:\n### ONTOLOGY")
+        if clause_examples:
+            examples += CLAUSE_EXAMPLES
         output = output + "\n" + EXAMPLES_OUTPUT
     v2 = ""
     if prompt_version == "v2":
@@ -534,7 +601,7 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _SECTION = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL|MAPPING|EXAMPLES)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
 _SECTION_SPEC = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL|MAPPING|EXAMPLES|SPEC|RULES|TESTS|PLAN)\b[^\n]*$",
                            re.IGNORECASE | re.MULTILINE)
-_EXAMPLE = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:(]?\s*(invalid|valid)\b[^\n]*\n+\s*```[A-Za-z]*[^\S\n]*\n(.*?)```",
+_EXAMPLE = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:(]?\s*(invalid|valid)\b([^\n]*)\n+\s*```[A-Za-z]*[^\S\n]*\n(.*?)```",
                       re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
 
@@ -543,7 +610,14 @@ def parse_examples(text):
     text = _THINK.sub("", text or "")
     m = re.search(r"^#{1,3}\s*EXAMPLES\b[^\n]*$", text, re.IGNORECASE | re.MULTILINE)
     body = text[m.end():] if m else text
-    return {(int(n), kind.lower()): block.strip() for n, kind, block in _EXAMPLE.findall(body)}
+    out = Examples()
+    for n, kind, label, block in _EXAMPLE.findall(body):
+        key = (int(n), kind.lower())
+        if key not in out:
+            out[key] = block.strip()
+        else:
+            out.extra.append((int(n), kind.lower(), label.strip(" -:()"), block.strip()))
+    return out
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
 
 

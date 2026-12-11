@@ -674,8 +674,33 @@ def examples_check(report, finish, log, shacl_text, ontology_path, variant, rule
         labels[r] = {"valid_example_really_valid": not found, "valid_example_breaks": sorted(found),
                      "invalid_example_breaks_rule": r in broken, "invalid_example_breaks": sorted(broken)}
 
+    # clause and "value left out" examples ([gate] clause_examples): the same rule, more cases. A failing
+    # one takes the place of the rule's base example in the verdict and in the feedback.
+    shown = dict(examples)
+    extra_checked = []
+    for n, kind, label, text in getattr(examples, "extra", []):
+        r = f"R{n}"
+        if r not in verdicts:
+            continue
+        conforms, sigs, msgs = validator(text)
+        if conforms is None:
+            continue   # not valid Turtle or pySHACL failed: the base examples already decide
+        good = conforms if kind == "valid" else not conforms
+        extra_checked.append({"rule": r, "kind": kind, "label": label, "ok": good})
+        if good:
+            continue
+        v = verdicts[r]
+        flag = "valid_accepted" if kind == "valid" else "invalid_rejected"
+        if v[flag]:
+            v[flag] = False
+            shown[(n, kind)] = text
+            results[r][kind] = {"conforms": conforms, "messages": msgs}
+            v["failed_example"] = f"{kind} ({label})" if label else kind
+        v["verdict"] = ("OK" if v["valid_accepted"] and v["invalid_rejected"] else
+                        "TOO STRICT" if v["invalid_rejected"] else "MISSING" if v["valid_accepted"] else "MISSING + STRICT")
+    report["extra_examples"] = extra_checked
     report["verdicts"], report["example_results"], report["example_labels"] = verdicts, results, labels
-    report["_examples"] = examples
+    report["_examples"] = shown
     report["_rule_shapes"] = {r: rule_shape_texts(shacl_text, int(r[1:])) for r, v in verdicts.items()
                               if v["verdict"] != "OK"}
     log(f"[4] own examples: {len(targets)} rules x (valid + invalid)")

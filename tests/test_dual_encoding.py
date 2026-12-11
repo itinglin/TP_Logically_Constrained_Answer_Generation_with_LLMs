@@ -210,7 +210,7 @@ def level2(shacl, tmp_path, **kw):
     variant = Variant.from_mapping(NS, {k: k for k in ("Book", "Shelf", "Topic", "bookTopic", "storedOn", "capacity")},
                                    str(EASY_ONTOLOGY))
     return gate(EASY_ONTOLOGY, shacl, variant, difficulty="Easy", fact_rules=False, out_dir=str(tmp_path / "g"),
-                log=lambda *_: None, level=2, examples=EXAMPLES, meta_shacl=True, **kw)
+                log=lambda *_: None, level=2, examples=kw.pop("examples", EXAMPLES), meta_shacl=True, **kw)
 
 
 def test_own_mutations_at_level_2(tmp_path):

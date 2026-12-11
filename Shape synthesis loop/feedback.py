@@ -270,6 +270,12 @@ def _no_prefixes(ttl):
     return "\n".join(l for l in ttl.splitlines() if not l.lstrip().lower().startswith(("@prefix", "prefix "))).strip("\n")
 
 
+def _which(verdict, kind):
+    """ " (clause 2)" when the failing example of that kind is one of the extra clause / left-out examples."""
+    label = verdict.get("failed_example") or ""
+    return f" ({label.split('(', 1)[1]}" if label.startswith(kind + " (") else ""
+
+
 def examples_body(report, rules_text, max_rules=3):
     """Level 2: which of the LLM's own examples its SHACL got wrong.
 
@@ -287,12 +293,12 @@ def examples_body(report, rules_text, max_rules=3):
         out.append(f"\n{n}. {RULE_LABEL[rule]}:\n{rule_quote(rule, rules_text)}")
         shapes = (report.get("_rule_shapes") or {}).get(rule) or []
         if not v["invalid_rejected"]:
-            out.append(f"   Your SHACL ACCEPTS your own invalid example for {RULE_LABEL[rule]}: no shape reported a "
-                       "violation.")
+            out.append(f"   Your SHACL ACCEPTS your own invalid example{_which(v, 'invalid')} for {RULE_LABEL[rule]}: "
+                       "no shape reported a violation.")
             out.append("   Your invalid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "invalid")])))
         if not v["valid_accepted"]:
             msgs = results[rule]["valid"]["messages"][:4]
-            out.append(f"   Your SHACL REJECTS your own valid example for {RULE_LABEL[rule]}.")
+            out.append(f"   Your SHACL REJECTS your own valid example{_which(v, 'valid')} for {RULE_LABEL[rule]}.")
             out.append("   Your valid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "valid")])))
             if msgs:
                 out.append("   Your SHACL reported:\n" + "\n".join(f"   - {m}" for m in msgs))
