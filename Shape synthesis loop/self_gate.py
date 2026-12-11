@@ -53,9 +53,15 @@ values for a property that allows one, or a value that is not in the allowed lis
 """
 
 
-def instructions(difficulty, version="v1"):
+def rule_numbers(difficulty, rules=None):
+    """The rules that need a shape and self-tests: RULE_NUMBERS[difficulty], or an explicit list (e.g. a
+    verifier-level-2 bundle has no Rule 9 shape: Rule 3's shapes use the hierarchy)."""
+    return list(rules) if rules is not None else RULE_NUMBERS[difficulty]
+
+
+def instructions(difficulty, version="v1", rules=None):
     """Text added to the call A prompt in self-test mode (version "v2": per-clause and property examples)."""
-    rules = ", ".join(str(n) for n in RULE_NUMBERS[difficulty])
+    rules = ", ".join(str(n) for n in rule_numbers(difficulty, rules))
     return (INSTRUCTIONS_V1.format(rules=rules) + (INSTRUCTIONS_V2 if version == "v2" else ""))
 
 
@@ -71,9 +77,10 @@ self-contained Turtle that declares every prefix it uses.
 """
 
 
-def output_format(difficulty):
+def output_format(difficulty, rules=None):
     """Output section for self-test mode: ontology, SHACL and the self-tests, no mapping."""
-    first = RULE_NUMBERS[difficulty][0]
+    numbers = rule_numbers(difficulty, rules)
+    first = numbers[0]
     return f"""Reply with exactly these three sections and nothing else:
 ### ONTOLOGY
 ```turtle
@@ -92,12 +99,12 @@ def output_format(difficulty):
 ```turtle
 ...
 ```
-(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in RULE_NUMBERS[difficulty])})"""
+(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in numbers)})"""
 
 
 # ------------------------------------------------------------------ reading the reply
 
-def parse_tests(text, difficulty):
+def parse_tests(text, difficulty, rules=None):
     """-> (tests, problems). tests: [{"rule": 3, "valid": True, "turtle": "..."}]."""
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
     heads = list(_TEST_HEAD.finditer(text))
@@ -109,7 +116,7 @@ def parse_tests(text, difficulty):
             tests.append({"rule": int(head.group(1)), "valid": head.group(2).lower() == "valid",
                           "turtle": fence.group(1).strip()})
     problems = []
-    for rule in RULE_NUMBERS[difficulty]:
+    for rule in rule_numbers(difficulty, rules):
         for valid in (True, False):
             if not any(t["rule"] == rule and t["valid"] is valid for t in tests):
                 problems.append(f"The TESTS section has no {'valid' if valid else 'invalid'} example for Rule {rule} "
@@ -181,7 +188,7 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False, own_mutations=False, dual=None):
+              syntax_only=False, own_mutations=False, rules=None, dual=None):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
@@ -255,7 +262,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
 
     # 3. every rule has a shape
     described = {int(n) for o in shapes.objects(None, SH.description) for n in _RULE_REF.findall(str(o))}
-    uncovered = [n for n in RULE_NUMBERS[difficulty] if n not in described]
+    uncovered = [n for n in rule_numbers(difficulty, rules) if n not in described]
     if uncovered:
         return finish("rule_coverage", ["No shape has sh:description \"Rule N\" for: "
                                         + ", ".join(f"Rule {n}" for n in uncovered) + "."])
@@ -263,7 +270,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     # 4. self-tests
     validator = ShaclValidator(shacl_text, str(ontology_path), inference)
     prefixes = "\n".join(_PREFIX_LINE.findall(ontology_text))
-    for rule in RULE_NUMBERS[difficulty]:
+    for rule in rule_numbers(difficulty, rules):
         report["verdicts"][f"R{rule}"] = "OK"
     for test in tests:
         key = f"R{test['rule']}"
@@ -313,7 +320,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         parsed = [(t, Graph().parse(data=prefixes + "\n" + t["turtle"], format="turtle")) for t in tests
                   if f"R{t['rule']}" in report["verdicts"]]
         examples = [(f"your {'valid' if t['valid'] else 'invalid'} example for Rule {t['rule']}", g) for t, g in parsed]
-        result = dual_check(ontology_path, shacl_text, RULE_NUMBERS[difficulty], examples, inference,
+        result = dual_check(ontology_path, shacl_text, rule_numbers(difficulty, rules), examples, inference,
                             {**dual, "valid_graphs": [g for t, g in parsed if t["valid"]]}, log=log)
         report["_dual"], report["_rules_text"] = result, dual.get("rules_text", "")
         report.update(report_fields(result))

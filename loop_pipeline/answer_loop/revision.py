@@ -227,7 +227,11 @@ class RevisionChecker:
         self.self_gate, self.prompts = load_shape_modules()
         self.difficulty = bundle.status["difficulty"]
         self.naming = bundle.status["naming"]
-        self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty)
+        # a verifier-level-2 bundle has no Rule 9 shape or examples (Rule 3's shapes use the hierarchy)
+        level2 = bundle.status.get("verifier_level") == 2 or tests_file.name.endswith("_examples.md")
+        self.rules = ([n for n in self.self_gate.RULE_NUMBERS[self.difficulty] if n != 9] if level2 else None)
+        self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty,
+                                                          rules=self.rules)
         if problems:
             raise ValueError(f"{tests_file}: " + " ".join(problems))
         self.loop1_rules = (SHAPES_DIR / "rules" / f"rules_{self.difficulty.lower()}.txt").read_text(encoding="utf-8")
@@ -303,7 +307,9 @@ class RevisionChecker:
 
         system, user = self.prompts.build_prompt(
             self.loop1_rules, self.concepts, self.naming, False, self.difficulty, with_mapping=False,
-            extra=self.self_gate.instructions(self.difficulty), output=self.self_gate.output_format(self.difficulty))
+            extra=self.self_gate.instructions(self.difficulty, rules=self.rules),
+            output=self.self_gate.output_format(self.difficulty, rules=self.rules),
+            rule9_shape=self.rules is None)
         if before is None:
             answer_text = "There is no answer graph to check yet."
             context = ""
@@ -336,7 +342,7 @@ class RevisionChecker:
             sections, problems = self.prompts.parse_reply(reply, self.naming, self.concepts, need_mapping=False)
             tests = None
             if not problems:
-                tests, problems = self.self_gate.parse_tests(reply, self.difficulty)
+                tests, problems = self.self_gate.parse_tests(reply, self.difficulty, rules=self.rules)
             if problems:
                 feedback = "Your reply could not be read:\n" + "\n".join(f"- {p}" for p in problems)
                 entry["failed_stages"].append("format")
@@ -346,7 +352,8 @@ class RevisionChecker:
                 (directory / TESTS_FILE).write_text(tests_markdown(tests), encoding="utf-8")
                 report = self.self_gate.self_gate(directory / "Ontology.ttl", sections["shacl"], tests,
                                                   self.difficulty, meta_shacl=self.meta_shacl,
-                                                  inference=self.inference, log=lambda *_: None)
+                                                  inference=self.inference, log=lambda *_: None,
+                                                  rules=self.rules)
                 (directory / f"gate_round{gate_round}.json").write_text(
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]

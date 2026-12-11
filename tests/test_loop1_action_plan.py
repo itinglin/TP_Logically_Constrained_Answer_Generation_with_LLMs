@@ -136,3 +136,11 @@ def test_self_gate_finds_sh_paths_the_ontology_does_not_declare():
     ontology = Graph().parse(data=ONTOLOGY.replace(":storedOn a owl:ObjectProperty ;", ":storedOn"), format="turtle")
     shapes = Graph().parse(data=STRICT, format="turtle")
     assert self_gate.undeclared_paths(shapes, ontology, "http://example.org/bookshelf#") == ["storedOn"]
+
+
+def test_level2_examples_without_rule_9_parse_with_an_explicit_rule_list():
+    text = "\n".join(f"#### Rule {n} {k}\n```turtle\n:B a :Book .\n```" for n in range(1, 8) for k in ("valid", "invalid"))
+    assert self_gate.parse_tests(text, "Hard")[1]                       # Rule 9 is missing
+    tests, problems = self_gate.parse_tests(text, "Hard", rules=[1, 2, 3, 4, 5, 6, 7])
+    assert not problems and len(tests) == 14
+    assert "Rule 9" not in self_gate.output_format("Hard", rules=[1, 2, 3, 4, 5, 6, 7])
