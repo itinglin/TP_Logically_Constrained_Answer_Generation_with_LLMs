@@ -1,5 +1,9 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+For the proposed evaluation method, Q1-Q5 metrics and final deliverables, see
+[the evaluation protocol draft](EVALUATION_PROTOCOL.md). It is a team-review
+proposal, not a new analysis of the latest experiments.
+
 For Call C v2, the review of real mappings and RDFLib/SPARQL placement conversion,
 start with [the evaluation pipeline guide](PIPELINE.md). The original benchmark
 and its results below are preserved.
