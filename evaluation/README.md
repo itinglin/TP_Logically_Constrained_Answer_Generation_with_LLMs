@@ -1,5 +1,8 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+For lightweight, task-scoped checks used by saved-result scoring (separate from
+this strict mapping benchmark), see [mapping compatibility](SCORING_COMPATIBILITY.md).
+
 For the proposed evaluation method, Q1-Q5 metrics and final deliverables, see
 [the evaluation protocol draft](EVALUATION_PROTOCOL.md). It is a team-review
 proposal, not a new analysis of the latest experiments.

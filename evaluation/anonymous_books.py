@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from rdflib import Graph, RDF, URIRef
+from evaluation.text_provenance import hash_matches
 
 EX = "http://example.org/bookshelf#"
 REVIEW = Path(__file__).parent / "reviews/anonymous_profiles_2026-12-11.json"
@@ -15,12 +16,12 @@ def reviewed_profile(mapping, ontology, reference):
     """The earlier placement review does not authorize extra profile mappings."""
     signature = {
         "mapping_sha256": hashlib.sha256((json.dumps(mapping, sort_keys=True)).encode()).hexdigest(),
-        "source_ontology_sha256": hashlib.sha256(ontology.read_bytes()).hexdigest(),
-        "reference_ontology_sha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
     }
     reviews = json.loads(REVIEW.read_text()) if REVIEW.exists() else []
     return next((r for r in reviews if r["scope"] == "anonymous_book_profiles_only"
-                 and all(r[k] == v for k, v in signature.items())), None)
+                 and all(r[k] == v for k, v in signature.items())
+                 and hash_matches(r["source_ontology_sha256"], ontology)
+                 and hash_matches(r["reference_ontology_sha256"], reference)), None)
 
 
 def construct_profile(graph, mapping, namespace, facts, *, fixed=False):

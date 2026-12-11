@@ -18,10 +18,12 @@ from types import SimpleNamespace
 
 from rdflib import Graph, URIRef
 
-from evaluation.call_c import PROMPT, PROTOCOL, inventory, run as call_c, validate_response, write_json
+from evaluation.call_c import PROMPT, PROTOCOL, inventory, run as call_c, parse_response, write_json
 from evaluation.mapping_generator import ROOT, load_llm_config
 from evaluation.rdf_placements import STORED_ON, construct_placements
 from evaluation.anonymous_books import construct_profile, reviewed_profile
+from evaluation.scoring_mapping import scoring_projection
+from evaluation.text_provenance import hash_matches, inputs_match, text_hash
 from evaluation.rule_violation_analysis import GoldAdapter, encode_rules, rule_ids, write_csv
 
 DEFAULT_ROOTS = ("loop_pipeline/results_self", "loop_pipeline/results_self_free", "loop_pipeline/results_stress_free")
@@ -120,21 +122,31 @@ class MappingRegistry:
         self.records, self.resolved, self.new_calls = {}, {}, 0
         cache.mkdir(parents=True, exist_ok=True)
 
-    def resolve(self, bundle):
-        if bundle in self.resolved:
-            return self.resolved[bundle]
+    def resolve(self, bundle, scope="placements"):
+        resolved_key = (bundle, scope)
+        if resolved_key in self.resolved:
+            return self.resolved[resolved_key]
         source, shacl = bundle / "Ontology.ttl", bundle / "SHACL.ttl"
-        hashes = {k: digest(p.read_bytes()) for k, p in (("source", source), ("shacl", shacl),
-                                                        ("reference", self.reference), ("prompt", PROMPT))}
+        paths = {"source": source, "shacl": shacl, "reference": self.reference, "prompt": PROMPT}
+        hashes = {k: text_hash(path) for k, path in paths.items()}
         signature = {"protocol": PROTOCOL, "hashes": hashes, "llm": self.llm}
         key = digest(json.dumps(signature, sort_keys=True).encode())
         target = self.cache / key
-        record = {"key": key, "bundle": bundle.relative_to(self.source).as_posix(), **signature,
-                  "status": "mapping_missing", "placement_reviewed": False}
+        record = self.records.get(key, {"key": key, "bundle": bundle.relative_to(self.source).as_posix(), **signature,
+                  "status": "mapping_missing", "placement_reviewed": False, "scoring_scopes": {},
+                  "hash_policy": "LF_CRLF_equivalent_only"})
+        if not (target / "assessment.json").exists():
+            # Legacy CRLF keys are reusable only with identical input text and settings.
+            for assessment_path in sorted(self.cache.glob("*/assessment.json")):
+                saved = json.loads(assessment_path.read_text())
+                if saved.get("protocol", PROTOCOL) == PROTOCOL and saved.get("llm") == self.llm and inputs_match(saved, paths):
+                    target = assessment_path.parent
+                    record["legacy_cache_directory"] = target.name
+                    break
         if not (target / "assessment.json").exists():
             for name in ("thinking", "maki"):
                 saved = json.loads((PILOTS / name / "assessment.json").read_text())
-                if all(saved["inputs"][k]["sha256"] == v for k, v in hashes.items()) and saved["llm"] == self.llm:
+                if saved["llm"] == self.llm and inputs_match(saved, paths):
                     target.mkdir(exist_ok=True)
                     for filename in ("mapping.json", "assessment.json", "messages.json", "llm_response.txt", "stats.json"):
                         shutil.copyfile(PILOTS / name / filename, target / filename)
@@ -147,45 +159,76 @@ class MappingRegistry:
                 try:
                     call_c(source, self.reference, target, shacl_path=shacl, llm=self.llm)
                 except Exception:
-                    pass  # The Call C assessment retains the failure; never retry implicitly.
+                    pass  # Raw response/assessment survive; no implicit repair request.
                 if (target / "assessment.json").exists():
                     sent = json.loads((target / "assessment.json").read_text())
                     self.new_calls += sent.get("attempted_calls", 0)
         result = None
         if (target / "assessment.json").exists():
             assessment = json.loads((target / "assessment.json").read_text())
-            record["status"] = "mapping_generation_failed"
-            record["llm_mapping_valid"] = assessment.get("mapping_valid", False)
+            record.update(status="mapping_generation_failed", llm_mapping_valid=assessment.get("mapping_valid", False))
             if assessment.get("error"):
                 record["llm_error"] = assessment["error"]
-            override = (target / "reviewed_mapping.json").exists()
-            if ((assessment.get("mapping_valid") or override) and assessment.get("llm") == self.llm
-                    and all(assessment["inputs"][k]["sha256"] == v for k, v in hashes.items())):
+            if assessment.get("llm") != self.llm or not inputs_match(assessment, paths):
+                record.update(status="mapping_input_mismatch", error="Input text or LLM settings differ from the cache")
+            else:
                 try:
-                    raw = (target / ("reviewed_mapping.json" if override else "mapping.json")).read_bytes()
-                    mapping, _ = validate_response(raw.decode(), inventory(source), self.reference_inventory)
-                    placement = [e for e in mapping["property_mappings"] if e["status"] == "mapped" and e["target_uri"] == str(STORED_ON)]
-                    if len(placement) != 1:
-                        raise ValueError("Exactly one resolved placement correspondence is required")
-                    record.update(status="mapping_valid", mapping_sha256=digest(raw),
-                                  mapping_origin="reviewed_override" if override else "llm_validated")
+                    stats_path = target / "stats.json"
+                    stats = (json.loads(stats_path.read_text()) or {}) if stats_path.exists() else {}
+                    if stats.get("finish_reason") not in (None, "stop"):
+                        raise ValueError("Incomplete completion cannot be used for scoring")
+                    override = (target / "reviewed_mapping.json").exists()
+                    selected = target / ("reviewed_mapping.json" if override else "mapping.json")
+                    raw_response = target / "llm_response.txt"
+                    record["has_reviewed_override"] = override
+                    if scope == "profiles" and override and raw_response.exists():
+                        reviewed = parse_response(selected.read_text())[0]
+                        try:
+                            candidate, _, _ = scoring_projection(raw_response.read_text(), inventory(source), self.reference_inventory, scope)
+                            def placement_claim(entries):
+                                return [{k: e.get(k) for k in ("source_uri", "target_uri", "status", "direction")}
+                                        for e in entries if e.get("target_uri") == str(STORED_ON)]
+                            if (placement_claim(reviewed["property_mappings"]) == placement_claim(candidate["property_mappings"])
+                                    and reviewed_profile(reviewed, source, self.reference) is None):
+                                # A placement-only override must not erase raw profile evidence.
+                                selected, override = raw_response, False
+                                record["placement_override_not_applied_to_profiles"] = True
+                        except (ValueError, KeyError, TypeError):
+                            pass
+                    if not override and not assessment.get("mapping_valid") and raw_response.exists():
+                        selected = raw_response
+                    if not selected.exists():
+                        selected = raw_response
+                    raw = selected.read_bytes()
+                    mapping, audit, full_mapping = scoring_projection(raw.decode(), inventory(source), self.reference_inventory, scope)
+                    if not override and selected.name == "mapping.json" and (target / "llm_response.txt").exists():
+                        if full_mapping != parse_response((target / "llm_response.txt").read_text())[0]:
+                            raise ValueError("mapping.json differs semantically from the raw LLM response")
+                    placement = next(e for e in mapping["property_mappings"] if e["target_uri"] == str(STORED_ON))
+                    record.update(status="mapping_valid" if audit["full_mapping_valid"] else "mapping_usable_with_diagnostics", mapping_sha256=digest(raw),
+                                  mapping_origin="reviewed_override" if override else "llm_validated" if audit["full_mapping_valid"] else "automatic_scoring_projection")
+                    audit["mapping_origin"] = record["mapping_origin"]
+                    audit["selected_input_file"] = selected.name
+                    record["scoring_scopes"][scope] = audit
                     review_path = target / "placement_review.json"
                     if review_path.exists():
                         review = json.loads(review_path.read_text())
                         record["placement_reviewed"] = (review.get("scope") == "placement_conversion_only"
-                            and review.get("decision") == "supported_for_scope" and review.get("mapping_sha256") == digest(raw)
-                            and review.get("source_ontology_sha256") == hashes["source"]
-                            and review.get("source_shacl_sha256") == hashes["shacl"]
-                            and review.get("reference_ontology_sha256") == hashes["reference"]
-                            and review.get("placement_correspondence") == {k: placement[0][k] for k in ("source_uri", "target_uri", "direction")})
+                            and review.get("decision") == "supported_for_scope" and hash_matches(review.get("mapping_sha256"), selected)
+                            and hash_matches(review.get("source_ontology_sha256"), source)
+                            and hash_matches(review.get("source_shacl_sha256"), shacl)
+                            and hash_matches(review.get("reference_ontology_sha256"), self.reference)
+                            and review.get("placement_correspondence") == {k: placement[k] for k in ("source_uri", "target_uri", "direction")})
                     if override and not record["placement_reviewed"]:
                         raise ValueError("Reviewed override requires a matching scoped review")
-                    result = {"mapping": mapping, "record": record, "path": target}
-                except (ValueError, KeyError) as exc:
+                    result = {"mapping": mapping, "full_mapping": full_mapping, "record": record, "path": target}
+                except (ValueError, KeyError, TypeError, OSError) as exc:
                     record.update(status="mapping_invalid", error=str(exc))
+                    record["scoring_scopes"][scope] = {"scoring_usable": False, "error": str(exc)}
         self.records[key] = record
-        self.resolved[bundle] = (result, record)
+        self.resolved[resolved_key] = (result, record)
         return result, record
+
 
 
 class Evaluator:
@@ -232,7 +275,8 @@ class Evaluator:
                                               "direction": "same", "status": "mapped"}]}
             result["mapping_reviewed"] = True
         elif meta.get("mapping_source") == "own":
-            entry, record = self.registry.resolve(bundle)
+            entry, record = (self.registry.resolve(bundle, scope="profiles") if meta["variant"] == "pv2c"
+                             else self.registry.resolve(bundle))
             result.update(mapping_key=record["key"], mapping_reviewed=record["placement_reviewed"])
             if entry is None:
                 result.update(validation_status=record["status"], task_correct=None if case.expected_solvable else False)
@@ -245,11 +289,9 @@ class Evaluator:
         if meta["variant"] == "pv2c":
             review = None
             if meta["naming"] != "fixed":
-                review = reviewed_profile(mapping, bundle / "Ontology.ttl", self.registry.reference)
-                if review is None:
-                    result.update(validation_status="anonymous_profile_mapping_pending", task_correct=None)
-                    return result
+                review = reviewed_profile(entry.get("full_mapping", mapping), bundle / "Ontology.ttl", self.registry.reference)
                 record["anonymous_profile_review"] = review
+                result["profile_mapping_reviewed"] = review is not None
             try:
                 profile = construct_profile(graph, mapping, namespace, facts, fixed=meta["naming"] == "fixed")
             except ValueError as exc:
@@ -260,7 +302,7 @@ class Evaluator:
             folder.mkdir(parents=True, exist_ok=True)
             profile.serialize(destination=folder / "identity_profile.ttl", format="turtle")
             write_json(folder / "identity_alignment.json", {
-                "method": "existing_anonymous_book_facts", "profile_review": review,
+                    "method": "existing_anonymous_book_facts", "profile_review": review,
                 "matched_books": facts["books"], "issues": issues,
                 "note": "Attributes identify anonymous books; trusted values still come from the problem."})
             result["artifact_path"] = folder.relative_to(self.artifacts.parent).as_posix()
@@ -352,7 +394,7 @@ def evaluate(source, result_roots, output, registry):
                            "answer_bundle": item["answer_bundle"].relative_to(source).as_posix() if item["answer_bundle"] else "",
                            "validation_bundle": item["validation_bundle"].relative_to(source).as_posix(),
                            **{k: scored.get(k) for k in ("validation_status", "gold_conforms", "task_correct", "rule8_error", "violated_rule_ids",
-                              "checked_rule_ids", "mapping_key", "mapping_reviewed", "placement_count", "graded_block", "artifact_path")}}
+                              "checked_rule_ids", "mapping_key", "mapping_reviewed", "profile_mapping_reviewed", "placement_count", "graded_block", "artifact_path")}}
                     rows.append(row)
                     details.write(json.dumps({**row, "details": scored.get("details"), "error": scored.get("error")}) + "\n")
                     if label == "final":

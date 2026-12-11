@@ -1,5 +1,9 @@
 # Bonus: connected mapping and Gold evaluation
 
+For task-scoped mapping checks, new-bundle PV2c support, safe partial Eden export
+and Windows LF/CRLF compatibility, see [mapping compatibility](SCORING_COMPATIBILITY.md).
+The historical measurements below are preserved.
+
 This module is optional. It does not replace the main `run_pipeline.py` entry
 point, change the default TOML or turn on extra API calls. The published results
 remain pinned to the earlier self-gate/stress snapshot; the newer syntax-gate/P
