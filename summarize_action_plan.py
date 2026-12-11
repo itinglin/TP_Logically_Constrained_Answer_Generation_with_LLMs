@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "Shape synthesis loop" / "results"
-SYNTAX_STAGES = {"format", "ontology_syntax", "shacl_syntax", "sparql_syntax", "meta_shacl", "examples_syntax"}
+SYNTAX_STAGES = {"format", "spec_format", "ontology_syntax", "shacl_syntax", "sparql_syntax", "meta_shacl", "examples_syntax"}
 # Gold failure kinds that are about the "Properties" part (type, cardinality, allowed values), not rule logic
 STRUCTURAL = re.compile(r"(literal|as_string|missing_capacity|two_|invalid_|not_boolean|negative_capacity)")
 CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",

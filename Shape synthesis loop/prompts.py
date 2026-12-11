@@ -125,6 +125,156 @@ ex:LoanLimitShape a sh:NodeShape ;
 ```
 """
 
+# Methods 5 and 6 ([run] generation = "spec" / "spec_templates"): the LLM writes a JSON SPEC (and rule
+# queries or template calls) instead of SHACL; compile_spec.py writes the SHACL. These blocks replace the
+# "Requirements for the SHACL" section and PROMPT_V2. Generic: nothing comes from the gold SHACL.
+SPEC_PROPERTIES = """
+## Requirements for the SPEC (you do not write SHACL)
+A compiler turns your SPEC into the SHACL shapes. Write no SHACL yourself.
+
+### Part 1: one SPEC entry per property (section ### SPEC, one JSON object)
+For EVERY property the rules mention, add an entry under "properties", keyed by the
+property's name in your ontology:
+  "subject"       the class whose instances have the property (its rdfs:domain)
+  "value"         the class of its values (object property), or its xsd datatype such as
+                  "xsd:integer" (datatype property); it must be the property's rdfs:range
+  "min"           1 if every subject must have the property, 0 if it is optional
+  "max"           1 if a subject has at most one value, null if it may have several
+  "oneOf"         the allowed values, if the rules list them: individuals of your ontology
+                  (each declared with rdf:type <value class>) or literals such as true / false
+  "minInclusive"  / "maxInclusive": bounds of a number, e.g. 0 for "non-negative"
+  "default"       the value a missing property means, if the rules give one (one of "oneOf")
+  "rule"          the rule the property belongs to, e.g. "4" (or "4.1" for clause 1 of Rule 4)
+Answer four questions for every property: required? at most one value? which kind of value?
+only listed values? The compiler writes sh:minCount, sh:maxCount, sh:class with
+sh:nodeKind sh:IRI (class values), sh:datatype with the bounds (literal values) and sh:in, each
+with sh:description "Rule N". Put each property under the rule that uses it.
+Names: write a term of your ontology as name, :name or prefix:name; JSON true / false / numbers
+are literals.
+"""
+
+SPEC_QUERY_RULES = """
+### Part 2: one SPARQL query per rule clause (section ### RULES)
+Split each numbered rule into its clauses (bullet points). Every rule except Rule 8{rule9}
+needs at least one property entry or clause with its number. Write a query for every clause
+that the property entries do not fully check, as a block:
+  #### Rule 7, clause 2
+  focus: <the class of the nodes the clause checks>
+  message: <one sentence describing the violation>
+  ```sparql
+  SELECT $this WHERE {{ ... }}
+  ```
+- $this is the node being checked (an instance of the focus class). Return one row per
+  violation; a query that never uses $this reports nothing.
+- The compiler adds the PREFIX lines of your ontology's prefixes and rdf:, rdfs:, xsd:, owl:.
+- A subquery is evaluated on its own and does not see the variables outside it: to count per
+  node, return the node from the subquery and GROUP BY it.
+- A missing optional value has the default meaning the rule states: handle it with OPTIONAL
+  and COALESCE, or with FILTER NOT EXISTS, never by requiring the value.
+- Validation runs with pySHACL and no OWL reasoning (only rdf:type from rdfs:domain and
+  rdfs:range): follow a hierarchy with a property path (p*).
+- Queries must work for any problem: do not refer to specific instances, only to the listed values.
+
+## Worked example (another domain; do not copy its names)
+Rules: "Every member has at most one non-negative integer loanLimit. A member may borrow at most
+as many books as their loan limit; a member without a loan limit has a limit of 3."
+SPEC:
+```json
+{{"properties": {{"loanLimit": {{"subject": "Member", "value": "xsd:integer", "min": 0, "max": 1,
+                              "minInclusive": 0, "rule": "2"}}}}}}
+```
+RULES:
+#### Rule 2, clause 1
+focus: Member
+message: The member borrows more books than the loan limit.
+```sparql
+SELECT $this WHERE {{
+    {{ SELECT $this (COUNT(?b) AS ?n) WHERE {{ ?b :borrowedBy $this }} GROUP BY $this }}
+    OPTIONAL {{ $this :loanLimit ?given }}
+    BIND (COALESCE(?given, 3) AS ?limit)
+    FILTER (?n > ?limit)
+}}
+```
+"""
+
+SPEC_TEMPLATE_RULES = """
+### Part 2: one template call per rule clause (in the SPEC, "rules": [...])
+Split each numbered rule into its clauses (bullet points). Every rule except Rule 8{rule9}
+needs at least one property entry or clause with its number. For every clause that the
+property entries do not fully check, add an entry to "rules":
+  {{"id": "7.2", "focus": "<class of the nodes checked>", "template": "<name>",
+   "params": {{...}}, "message": "<one sentence describing the violation>"}}
+The id "7.2" means Rule 7, clause 2. The focus nodes are the instances of the focus class.
+Template library (generic graph patterns; the compiler writes the SPARQL):
+{catalogue}
+Paths: a property name, ^p (inverse: from the value back to the subject), p/q (sequence), p* (zero
+or more steps). Values: individuals of your ontology, or literals (true, false, numbers). A
+missing *_default takes the SPEC "default" of that property.
+Use "custom" only when no template fits. Its query goes in the ### RULES section as a block:
+  #### Rule 7, clause 2
+  focus: <class>
+  message: <one sentence>
+  ```sparql
+  SELECT $this WHERE {{ ... }}
+  ```
+In a query $this is the node being checked (return one row per violation); the compiler adds the
+PREFIX lines of your ontology; follow a hierarchy with a property path (p*), there is no OWL reasoning.
+
+## Worked example (another domain; do not copy its names)
+Rules: "Every member has at most one non-negative integer loanLimit. A member may borrow at most
+as many books as their loan limit; a member without a loan limit has a limit of 3."
+```json
+{{"properties": {{"loanLimit": {{"subject": "Member", "value": "xsd:integer", "min": 0, "max": 1,
+                              "minInclusive": 0, "rule": "2"}}}},
+ "rules": [{{"id": "2.1", "focus": "Member", "template": "count_at_most",
+            "params": {{"path": "borrowedBy", "limit": "loanLimit", "default": 3}},
+            "message": "The member borrows more books than the loan limit."}}]}}
+```
+"""
+
+SPEC_OUTPUT = """### SPEC
+```json
+{"properties": {"<property>": {"subject": "...", "value": "...", "min": 0, "max": 1, "rule": "1"}}}
+```
+### RULES
+#### Rule 1, clause 1
+focus: ...
+message: ...
+```sparql
+SELECT $this WHERE { ... }
+```
+(one block per clause that needs a query)"""
+
+SPEC_TEMPLATES_OUTPUT = """### SPEC
+```json
+{"properties": {"<property>": {"subject": "...", "value": "...", "min": 0, "max": 1, "rule": "1"}},
+ "rules": [{"id": "1.1", "focus": "...", "template": "...", "params": {}, "message": "..."}]}
+```
+### RULES
+(only for "custom" rules: one '#### Rule <n>, clause <m>' block each; leave it empty if there are none)"""
+
+GENERATIONS = ("full", "spec", "spec_templates")
+
+
+def spec_prompt(generation, rule9=""):
+    """The SPEC block that replaces the SHACL requirements (and PROMPT_V2) for methods 5 and 6."""
+    if generation == "spec":
+        return SPEC_PROPERTIES + SPEC_QUERY_RULES.format(rule9=rule9)
+    from compile_spec import template_catalogue
+    return SPEC_PROPERTIES + SPEC_TEMPLATE_RULES.format(rule9=rule9, catalogue=template_catalogue())
+
+
+PROMPT_SPEC = spec_prompt("spec")
+PROMPT_SPEC_TEMPLATES = spec_prompt("spec_templates")
+
+
+def spec_output(output, generation):
+    """Replace the ### SHACL block of an output format with the SPEC sections."""
+    block = SPEC_OUTPUT if generation == "spec" else SPEC_TEMPLATES_OUTPUT
+    output = re.sub(r"### SHACL\n```turtle\n\.\.\.\n```", lambda _: block, output)
+    return re.sub(r"exactly these (two|three) sections", "exactly these sections", output)
+
+
 PLAN_OUTPUT = """### PLAN
 | rule / clause | focus class | constraint | default |
 |---|---|---|---|
@@ -133,7 +283,8 @@ PLAN_OUTPUT = """### PLAN
 
 
 def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard", verifier_level=3,
-                 with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1"):
+                 with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1",
+                 generation="full"):
     """(system_prompt, user_message) for LLM call A.
 
     verifier_level 2 also asks for a valid and an invalid example answer per rule.
@@ -145,7 +296,11 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
     prompt_version "v2" adds PROMPT_V2 (checklist, clauses, plan, worked example) and a ### PLAN section
     rule9_shape   True: Rule 9 needs a shape of its own (the self gate of self_gate.py checks a
                   "Rule 9" shape and Rule 9 self-tests); False: Rule 3's shapes use the hierarchy
+    generation    "full" (default): the LLM writes the SHACL; "spec" / "spec_templates" (methods 5 / 6):
+                  it writes a SPEC (+ rule queries or template calls) that compile_spec.py compiles
     """
+    if generation not in GENERATIONS:
+        raise ValueError(f"generation must be one of {GENERATIONS}, not {generation!r}")
     if naming == "fixed":
         vocabulary = f"""- Use the namespace @prefix : <{GOLD_NS}> .
 - Use exactly these names, and no other classes, properties or individuals:
@@ -203,22 +358,7 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
         raise ValueError(f"prompt_version must be 'v1' or 'v2', not {prompt_version!r}")
     rule9 = "" if rule9_shape else (" and Rule 9 (it only lists the topic hierarchy; the shapes for Rule 3 use it, so Rule 9 needs\n"
              "  no shape of its own)") if difficulty == "Hard" else ""
-    system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
-rules below as an OWL ontology, and write SHACL shapes that check whether an answer
-(an RDF graph that assigns books to shelves) follows the rules.
-
-## Rules
-{rules_text.strip()}
-
-## Requirements for the ontology
-- Only define vocabulary: classes, object properties, datatype properties, and the
-  named individuals for the allowed values the rules list (sizes, collections). Give
-  each term rdfs:label and rdfs:comment, and each property rdfs:domain and rdfs:range.
-- No owl:Restriction and no cardinalities: every rule belongs in SHACL.
-- Declare every prefix you use, including rdf:, rdfs: and xsd:.
-- Do not declare books, shelves, topics or series: they belong to the answers.
-{vocabulary}
-
+    shacl_requirements = f"""
 ## Requirements for the SHACL
 - Use only terms that your ontology defines, plus sh:, xsd:, rdf: and rdfs:.
 - Declare every prefix you use, including rdf:, rdfs: and xsd:.
@@ -237,10 +377,36 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
   (p*) instead of relying on a transitive property.
 {defaults}- The shapes must work for any problem with these rules. Do not refer to specific
   books, shelves or values.
-{v2}{facts}{examples}{extra}
+{v2}"""
+    task = "write SHACL shapes that check"
+    if generation != "full":   # methods 5 / 6: a SPEC instead of SHACL (the PLAN section of v2 stays)
+        shacl_requirements = (f"\n## Requirements for the checks\n{defaults}" if defaults else "") + spec_prompt(generation, rule9)
+        task = "write a SPEC, from which SHACL shapes are compiled, that checks"
+        output = spec_output(output, generation)
+    system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
+rules below as an OWL ontology, and {task} whether an answer
+(an RDF graph that assigns books to shelves) follows the rules.
+
+## Rules
+{rules_text.strip()}
+
+## Requirements for the ontology
+- Only define vocabulary: classes, object properties, datatype properties, and the
+  named individuals for the allowed values the rules list (sizes, collections). Give
+  each term rdfs:label and rdfs:comment, and each property rdfs:domain and rdfs:range.
+- No owl:Restriction and no cardinalities: every rule belongs in SHACL.
+- Declare every prefix you use, including rdf:, rdfs: and xsd:.
+- Do not declare books, shelves, topics or series: they belong to the answers.
+{vocabulary}
+{shacl_requirements}{facts}{examples}{extra}
 ## Output format
 {output}"""
-    user = "Write the ontology and the SHACL shapes for these rules." + (
+    if generation != "full":
+        system = system.replace("every rule belongs in SHACL.", "every rule belongs in the SPEC.") \
+                       .replace("Your SHACL must accept every valid example",
+                                "The SHACL compiled from your SPEC must accept every valid example")
+    user = ("Write the ontology and the SHACL shapes for these rules." if generation == "full" else
+            "Write the ontology and the SPEC for these rules.") + (
         " Also give the mapping." if naming == "free" and with_mapping else "") + (
         " Also write the example answers." if verifier_level == 2 else "")
     return system, user
@@ -278,6 +444,8 @@ use each of your terms at most once.
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _SECTION = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL|MAPPING|EXAMPLES)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_SECTION_SPEC = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL|MAPPING|EXAMPLES|SPEC|RULES|TESTS|PLAN)\b[^\n]*$",
+                           re.IGNORECASE | re.MULTILINE)
 _EXAMPLE = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:(]?\s*(invalid|valid)\b[^\n]*\n+\s*```[A-Za-z]*[^\S\n]*\n(.*?)```",
                       re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
@@ -291,17 +459,20 @@ def parse_examples(text):
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
 
 
-def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", need_mapping=True):
+def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", need_mapping=True, generation="full"):
     """-> (sections, problems).
 
     need_mapping=False: free naming without a MAPPING section; sections["mapping"] is None.
+    generation "spec" / "spec_templates": the reply has ### SPEC (+ ### RULES) instead of ### SHACL;
+        sections["shacl"] is the SHACL compiled by compile_spec.py and sections["spec_info"] holds the
+        raw SPEC, the rule records, the statistics and the failed stage ("spec_format" / "spec_check").
 
     sections: {"ontology": str, "shacl": str, "mapping": {"namespace": str, "terms": {...}}}
     problems: list of strings describing what is wrong with the format (empty = OK)
     """
     text = _THINK.sub("", text or "")
     problems, sections = [], {}
-    heads = list(_SECTION.finditer(text))
+    heads = list((_SECTION if generation == "full" else _SECTION_SPEC).finditer(text))
     for i, h in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
         body = text[h.end():end]
@@ -309,7 +480,7 @@ def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", nee
         sections[h.group(1).lower()] = (fence.group(1) if fence else body).strip()
     if not heads:  # fallback: fenced blocks in order
         blocks = _FENCE.findall(text)
-        for name, block in zip(["ontology", "shacl", "mapping"], blocks):
+        for name, block in zip(["ontology", "shacl" if generation == "full" else "spec", "mapping"], blocks):
             sections[name] = block.strip()
         if not blocks:
             problems.append("The reply has no ### ONTOLOGY / ### SHACL sections and no ``` code blocks.")
@@ -324,10 +495,22 @@ def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", nee
                             + ", ".join(missing) + ".")
     if naming == "free" and not need_mapping:
         sections["mapping"] = None
-    needed = ["ontology", "shacl"] + (["mapping"] if naming == "free" and need_mapping else [])
+    needed = ["ontology", "shacl" if generation == "full" else "spec"] + (["mapping"] if naming == "free" and need_mapping else [])
     for name in needed:
         if not sections.get(name):
             problems.append(f"Section ### {name.upper()} is missing or empty.")
+    if generation != "full":   # methods 5 / 6: compile the SPEC; its problems are fed back like format problems
+        import compile_spec
+        sections["shacl"] = None
+        if sections.get("spec"):
+            info, spec_problems = compile_spec.process_reply(text, sections["spec"], sections.get("ontology") or "",
+                                                             generation)
+            if problems and not spec_problems:
+                info["stage"] = "format"
+            sections["shacl"], sections["spec_info"] = info["shacl"], info
+            problems += spec_problems
+        else:
+            sections["spec_info"] = {"stage": "spec_format", "spec": None, "rules": [], "stats": None}
 
     keys = concept_keys(concepts)
     if naming == "fixed":

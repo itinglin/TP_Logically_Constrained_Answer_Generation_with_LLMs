@@ -60,6 +60,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+import compile_spec  # noqa: E402
 from feedback import build_feedback, format_feedback  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
@@ -69,6 +70,9 @@ import self_gate  # noqa: E402
 DEFAULT_CONFIG = BASE_DIR / "configs" / "shape_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 GATES = ("gold", "self", "syntax")
+# [run] generation: who writes the SHACL. "full": the LLM; "spec" (method 5) / "spec_templates" (method 6):
+# the LLM writes a SPEC (+ rule queries / template calls) and compile_spec.py writes the SHACL
+GENERATIONS = ("full", "spec", "spec_templates")
 
 
 # ---------------------------------------------------------------- config
@@ -90,6 +94,7 @@ def load_config(path):
     run.setdefault("history", "last")
     run.setdefault("unstick_temperature", 0.8)
     run.setdefault("prompt_version", "v2")   # "v2": checklist, clauses, plan, worked example (prompts.PROMPT_V2)
+    run.setdefault("generation", "full")
     if run["prompt_version"] not in ("v1", "v2"):
         raise ValueError(f"{path}: [run] prompt_version must be \"v1\" or \"v2\"")
     g.setdefault("seeds", 2)
@@ -137,6 +142,17 @@ def check_gate(run):
     if run["gate"] in ("self", "syntax") and run["fact_rules"]:
         print(f"gate = {run['gate']}: fact_rules is set to false (Loop 2 adds the given facts as trusted data)")
         run["fact_rules"] = False
+    check_generation(run)
+
+
+def check_generation(run):
+    """[run] generation: "full" (default), "spec" or "spec_templates" (methods 5 / 6, compile_spec.py)."""
+    generation = run.setdefault("generation", "full")
+    if generation not in GENERATIONS:
+        raise ValueError(f"[run] generation must be one of {', '.join(repr(g) for g in GENERATIONS)}, not {generation!r}")
+    if generation in compile_spec.GENERATIONS and run.get("fact_rules"):
+        raise ValueError(f"[run] generation = {generation!r} needs fact_rules = false: the SPEC has no entries for "
+                         "the given-fact (problem:) shapes; Loop 2 adds the given facts as trusted data")
 
 
 def safe(name):
@@ -196,17 +212,20 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     concepts = json.loads((BASE_DIR / f"concepts_{difficulty.lower()}.json").read_text(encoding="utf-8"))
     self_mode = run["gate"] == "self"
     syntax_mode = run["gate"] == "syntax"
+    generation = run.get("generation", "full")   # "spec" / "spec_templates": the SHACL is compiled from a SPEC
+    spec_stats = {}                              # round -> SPEC statistics (rules, templates, escape hatch)
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1")),
                                     output=self_gate.output_format(difficulty), rule9_shape=True,
-                                    prompt_version=run.get("prompt_version", "v1"))
+                                    prompt_version=run.get("prompt_version", "v1"), generation=generation)
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
-                                    rule9_shape=True, prompt_version=run.get("prompt_version", "v1"))
+                                    rule9_shape=True, prompt_version=run.get("prompt_version", "v1"),
+                                    generation=generation)
     else:
         system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3),
-                                    prompt_version=run.get("prompt_version", "v1"))
+                                    prompt_version=run.get("prompt_version", "v1"), generation=generation)
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
 
@@ -240,7 +259,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
 
         gold_mode = not (self_mode or syntax_mode)
         sections, problems = parse_reply(reply, run["naming"], concepts, g.get("level", 3) if gold_mode else 3, difficulty,
-                                         need_mapping=gold_mode)
+                                         need_mapping=gold_mode, generation=generation)
+        spec_info = sections.get("spec_info")
+        if spec_info is not None:   # methods 5 / 6: keep the raw SPEC; the compiled SHACL is sections["shacl"]
+            record["generation"] = generation
+            record["spec_stats"] = spec_stats[round_no] = spec_info.get("stats")
+            if spec_info.get("spec") is not None:
+                (out_dir / f"round{round_no}_spec.json").write_text(json.dumps(
+                    {"spec": spec_info["spec"], "rule_blocks": spec_info.get("blocks") or {}}, indent=2), encoding="utf-8")
         tests = None
         if self_mode or syntax_mode:
             sections["mapping"] = None   # call B writes the mapping in Loop 2, not call A
@@ -255,8 +281,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             previous_sections = (sections["ontology"], sections["shacl"])
         if problems:
             print("reply could not be read: " + "; ".join(problems))
-            fb = format_feedback(problems)
-            record.update(format_ok=False, format_problems=problems, failed_stage="format", passed=False)
+            stage = (spec_info or {}).get("stage") or "format"
+            fb = compile_spec.format_problems(problems, stage) if stage.startswith("spec") else format_feedback(problems)
+            record.update(format_ok=False, format_problems=problems, failed_stage=stage, passed=False)
         else:
             onto_path = out_dir / f"round{round_no}_ontology.ttl"
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
@@ -309,6 +336,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 fb = report["feedback"]
             else:
                 fb = build_feedback(report, variant, rules_text)
+            if fb and spec_info is not None:   # point at the SPEC entries / rule ids, not the compiled SHACL
+                fb += "\n\n" + compile_spec.feedback_note(spec_info, report)
             verdicts = {r: v if isinstance(v, str) else v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
             record.update(format_ok=True, failed_stage=report["failed_stage"], passed=report["passed"],
                           verdicts=verdicts, rules_not_ok=[r for r, v in verdicts.items() if v != "OK"],
@@ -363,11 +392,17 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             (final_dir / "mapping.json").write_text(json.dumps(mapping, indent=2), encoding="utf-8")
         if tests_text:
             (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
+        spec_file = onto_path.parent / onto_path.name.replace("_ontology.ttl", "_spec.json")
+        if generation != "full" and spec_file.is_file():   # the SPEC the published SHACL was compiled from
+            (final_dir / "Spec.json").write_text(spec_file.read_text(encoding="utf-8"), encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
+    if generation != "full":   # methods 5 / 6: the SHACL is compiled; how often the escape hatch was used
+        status["generation"] = generation
+        status["spec_stats"] = spec_stats.get(status["from_round"]) if last_files else None
     if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
         status["verifier_level"] = g.get("level", 3)
     # level 2: always scored afterwards by our battery; level 1: only with audit_level3 = true.
@@ -426,8 +461,9 @@ def audit(cfg, final_dir, concepts, difficulty, jobs):
 def publish(cfg, model, difficulty, final_dir, status):
     """Copy the final ontology + SHACL to Loop1_output/ (the input of Loop 2).
 
-    naming = "free" adds a free-mapping/ level; every verifier level has its own folder:
-    Loop1_output/{model}/[free-mapping/]verifier_level<n>/{difficulty}/
+    naming = "free" adds a free-mapping/ level, generation = "spec" / "spec_templates" a spec/ or
+    spec_templates/ level; every verifier level has its own folder:
+    Loop1_output/{model}/[free-mapping/][{generation}/]verifier_level<n>/{difficulty}/
 
     Loop1_output keeps the latest result per model and difficulty, except that a verified
     result is never replaced by one that did not pass the gate. Self- and syntax-gate results are
@@ -443,6 +479,8 @@ def publish(cfg, model, difficulty, final_dir, status):
         target = cfg["output"]["loop1_dir"] / safe(model)
         if status["naming"] == "free":   # own names + mapping: kept apart from the fixed-name results
             target = target / "free-mapping"
+        if status.get("generation", "full") != "full":   # methods 5 / 6: kept apart from LLM-written SHACL
+            target = target / status["generation"]
         target = target / f"verifier_level{status.get('verifier_level', 3)}"   # one folder per verifier level
         target = target / difficulty
     old_status = target / "status.json"
@@ -451,7 +489,7 @@ def publish(cfg, model, difficulty, final_dir, status):
             print(f"    {target} keeps its verified files (this run did not pass the gate)")
             return None
     target.mkdir(parents=True, exist_ok=True)
-    names = ["Ontology.ttl", "SHACL.ttl"] + [n for n in ("mapping.json", "Tests.md") if (final_dir / n).is_file()
+    names = ["Ontology.ttl", "SHACL.ttl"] + [n for n in ("mapping.json", "Tests.md", "Spec.json") if (final_dir / n).is_file()
                                              and (n != "mapping.json" or status["naming"] == "free")]
     for name in names:
         (target / name).write_text((final_dir / name).read_text(encoding="utf-8"), encoding="utf-8")
@@ -469,7 +507,7 @@ def write_summary(exp_dir):
     experiment = json.loads((exp_dir / "experiment.json").read_text(encoding="utf-8"))
     out = [f"# Shape generation {experiment['experiment_id']}", ""]
     for k in ("note", "started", "finished", "gate", "naming", "fact_rules", "max_rounds", "temperature", "gate_seeds",
-              "verifier_level", "prompt_version", "own_mutations"):
+              "verifier_level", "prompt_version", "own_mutations", "generation"):
         if experiment.get(k) not in (None, ""):
             out.append(f"- **{k}**: {experiment[k]}")
     out.append("")
@@ -571,7 +609,8 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "repeats": run["repeats"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
         "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
-        "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"], "results": [],
+        "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"],
+        "generation": run.get("generation", "full"), "results": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
