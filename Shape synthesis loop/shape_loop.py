@@ -72,7 +72,8 @@ DIFFICULTIES = ("Easy", "Medium", "Hard")
 GATES = ("gold", "self", "syntax")
 # [run] generation: who writes the SHACL. "full": the LLM; "spec" (method 5) / "spec_templates" (method 6):
 # the LLM writes a SPEC (+ rule queries / template calls) and compile_spec.py writes the SHACL
-GENERATIONS = ("full", "spec", "spec_templates")
+# "owl2shacl" (method 4): structural shapes derived from OWL axioms (owl2shacl_gen.py)
+GENERATIONS = ("full", "spec", "spec_templates", "owl2shacl")
 
 
 # ---------------------------------------------------------------- config
@@ -97,6 +98,9 @@ def load_config(path):
     run.setdefault("generation", "full")
     if run["prompt_version"] not in ("v1", "v2"):
         raise ValueError(f"{path}: [run] prompt_version must be \"v1\" or \"v2\"")
+    run.setdefault("generation", "full")
+    if run["generation"] not in GENERATIONS:
+        raise ValueError(f"{path}: [run] generation must be one of {', '.join(repr(x) for x in GENERATIONS)}")
     g.setdefault("seeds", 2)
     g.setdefault("inference", "light")
     g.setdefault("jobs", 0)
@@ -288,6 +292,11 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             onto_path = out_dir / f"round{round_no}_ontology.ttl"
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
             onto_path.write_text(sections["ontology"], encoding="utf-8")
+            if run.get("generation", "full") == "owl2shacl":   # method 4: + shapes derived from the OWL axioms
+                import owl2shacl_gen
+                sections["shacl"] = owl2shacl_gen.derive_and_merge(
+                    sections["ontology"], sections["shacl"], out_dir / f"round{round_no}_llm_shacl.ttl",
+                    out_dir / f"round{round_no}_derived_shacl.ttl")
             shacl_path.write_text(sections["shacl"], encoding="utf-8")
             if sections["mapping"] is not None:
                 (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
@@ -338,6 +347,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 fb = build_feedback(report, variant, rules_text)
             if fb and spec_info is not None:   # point at the SPEC entries / rule ids, not the compiled SHACL
                 fb += "\n\n" + compile_spec.feedback_note(spec_info, report)
+            if fb and run.get("generation", "full") == "owl2shacl":
+                import owl2shacl_gen
+                fb = owl2shacl_gen.feedback_note(fb)
             verdicts = {r: v if isinstance(v, str) else v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
             record.update(format_ok=True, failed_stage=report["failed_stage"], passed=report["passed"],
                           verdicts=verdicts, rules_not_ok=[r for r, v in verdicts.items() if v != "OK"],
@@ -393,14 +405,15 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         if tests_text:
             (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
         spec_file = onto_path.parent / onto_path.name.replace("_ontology.ttl", "_spec.json")
-        if generation != "full" and spec_file.is_file():   # the SPEC the published SHACL was compiled from
+        if generation in compile_spec.GENERATIONS and spec_file.is_file():   # the SPEC the published SHACL was compiled from
             (final_dir / "Spec.json").write_text(spec_file.read_text(encoding="utf-8"), encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
+              "generation": run.get("generation", "full"),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
-    if generation != "full":   # methods 5 / 6: the SHACL is compiled; how often the escape hatch was used
+    if generation in compile_spec.GENERATIONS:   # methods 5 / 6: the SHACL is compiled; how often the escape hatch was used
         status["generation"] = generation
         status["spec_stats"] = spec_stats.get(status["from_round"]) if last_files else None
     if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
