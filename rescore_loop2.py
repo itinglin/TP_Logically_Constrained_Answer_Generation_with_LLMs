@@ -12,6 +12,8 @@ loop, e.g. by call C or by the evaluation team; fixed naming needs no mapping. T
 
 Usage (from the repo root):
     python rescore_loop2.py --results loop_pipeline/results_self/qwen3.8-27b-short          # fixed naming
+    python rescore_loop2.py --results loop_pipeline/results_level2                          # bundle runs
+                                    # (result.json "shape_dir": the Loop 1 folder is read from there)
     python rescore_loop2.py --results loop_pipeline/results_self_free/qwen3.8-27b-thinking \\
         --mapping "Shape synthesis loop/Loop1_output_self/qwen3.8-27b-thinking/free/Hard/<run>/mapping.json"
     --force   also rescore results that already have a gold score
@@ -28,16 +30,32 @@ from loop_pipeline.answer_loop.checking import AnswerChecker
 from loop_pipeline.answer_loop.problems import PIPELINE, ProblemCase
 from loop_pipeline.answer_loop.revision import contains_answer, revision_summary
 from loop_pipeline.answer_loop.runner import LOOP1, LOOP1_SELF, loop_vs_gold
-from loop_pipeline.answer_loop.vocabulary import ShapeBundle, Vocabulary, load_mapping, ontology_namespace
+from loop_pipeline.answer_loop.vocabulary import TRUSTED_SHACL, ShapeBundle, Vocabulary, load_mapping, ontology_namespace
 from loop_pipeline.loop_checker import claims_unsolvable
 
 
+def shape_dir_of(result):
+    """The Loop 1 folder recorded in result.json ("shape_dir"), also after the repository was moved, or None."""
+    if not result.get("shape_dir"):
+        return None
+    recorded = Path(result["shape_dir"])
+    candidates = [recorded]
+    if "Shape synthesis loop" in recorded.parts:   # re-anchor the path at this checkout
+        candidates.append(LOOP1.parent.joinpath(*recorded.parts[recorded.parts.index("Shape synthesis loop") + 1:]))
+    return next((c for c in candidates if (c / "status.json").is_file()), None)
+
+
 def bundle_of(result):
-    if result.get("shape_gate") == "self":
+    shape_dir = shape_dir_of(result)
+    if shape_dir is not None:   # the folder the run used (--bundle, LOOP1_BUNDLE, or any newer run)
+        bundle = ShapeBundle.load(shape_dir, result["difficulty"], require_verified=False,
+                                  use_trusted=result.get("shacl_file") == TRUSTED_SHACL)
+    elif result.get("shape_gate") == "self":
         directory = LOOP1_SELF / result["shape_model"] / result["naming"] / result["difficulty"] / result["shape_run"]
+        bundle = ShapeBundle.load(directory, result["difficulty"], require_verified=False)
     else:
         directory = LOOP1 / result["shape_model"] / result["difficulty"]
-    bundle = ShapeBundle.load(directory, result["difficulty"], require_verified=False)
+        bundle = ShapeBundle.load(directory, result["difficulty"], require_verified=False)
     if result.get("mapping_source") != "own":
         return bundle   # fixed naming (or old call_b runs, scored on the mapping in each answer)
     return replace(bundle, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(bundle.ontology), {}))

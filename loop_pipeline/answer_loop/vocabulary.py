@@ -86,6 +86,30 @@ def ontology_namespace(path):
     return Namespace(max(counts, key=counts.get)) if counts else EX
 
 
+TRUSTED_SHACL = "SHACL_trusted.ttl"
+LOOP1_RESULTS = Path(__file__).resolve().parents[2] / "Shape synthesis loop" / "results"
+
+
+def loop1_source_dir(directory, status):
+    """The Loop 1 round folder a bundle comes from (round files, gate_round<n>/report.json), or None.
+
+    results/<experiment>/<model>/<level>[/run<n>]/final  -> its parent folder
+    a published copy (Loop1_output/...)                  -> found via status experiment_id / repeat
+    """
+    directory = Path(directory)
+    if directory.name == "final" and directory.parent.is_dir():
+        return directory.parent
+    experiment = status.get("experiment_id")
+    if not experiment or not status.get("model") or not status.get("difficulty"):
+        return None
+    base = (LOOP1_RESULTS / experiment / re.sub(r"[^A-Za-z0-9._-]+", "_", status["model"])
+            / status["difficulty"])
+    for candidate in (base / f"run{status.get('repeat', 1)}", base):
+        if (candidate / "final").is_dir():
+            return candidate
+    return None
+
+
 @dataclass(frozen=True)
 class ShapeBundle:
     """A verified Loop 1 result and where its mapping comes from.
@@ -108,8 +132,12 @@ class ShapeBundle:
         return self.ontology.parent.name
 
     @classmethod
-    def load(cls, directory, difficulty, mapping=None, require_verified=True):
+    def load(cls, directory, difficulty, mapping=None, require_verified=True, use_trusted=False):
         """Load a verified Loop 1 result (require_verified=False: also one that did not pass its gate).
+
+        use_trusted  use SHACL_trusted.ttl (written by loop1_decision.py for a "partial" run: the shapes
+                     of the rules that failed their own examples removed) instead of SHACL.ttl, when the
+                     folder has one; bundle.shacl.name says which file was used.
 
         mapping  path of a mapping.json (call C). Without it, a free-naming result uses the
                  mapping.json in its own folder if there is one (old call A runs), otherwise
@@ -121,6 +149,8 @@ class ShapeBundle:
                 or status.get("difficulty") != difficulty):
             raise ValueError(f"{directory}: expected a verified Loop 1 result for {difficulty}")
         ontology, shacl = directory / "Ontology.ttl", directory / "SHACL.ttl"
+        if use_trusted and (directory / TRUSTED_SHACL).is_file():
+            shacl = directory / TRUSTED_SHACL
         for file in (ontology, shacl):
             if not file.is_file():
                 raise FileNotFoundError(file)

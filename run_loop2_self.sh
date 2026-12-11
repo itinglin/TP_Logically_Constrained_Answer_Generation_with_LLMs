@@ -16,6 +16,18 @@
 #                                                   # "C CR A" with --with-a)
 #   WORDINGS="pv1 pv2a" bash run_loop2_self.sh MODEL
 #   PYTHON=python3 bash run_loop2_self.sh MODEL     # another Python executable
+#   CASES="hard_001 hard_002" bash run_loop2_self.sh MODEL   # only these problems (default: all 20)
+#   MAX_ROUNDS=3 bash run_loop2_self.sh MODEL       # Loop 2 rounds per problem (default 5)
+#
+# Any Loop 1 bundle folder (e.g. the gold-gate path at verifier level 2, plan D):
+#   LOOP1_BUNDLE="Shape synthesis loop/results/<experiment>/<model>/Hard/run1/final" bash run_loop2_self.sh MODEL
+#       decision: loop1_decision.py --bundle (status.json "verified", else the own gate report; never
+#       level3_score); naming from the bundle's status.json; C+R uses the bundle's own examples
+#       (round<n>_examples.md next to final/); results -> RESULTS_ROOT/MODEL
+#       (default loop_pipeline/results_level2/MODEL), logs -> LOG_DIR (default logs/level2_MODEL)
+#   USE_TRUSTED=1 ...                               # a "partial" run answers with SHACL_trusted.ttl (the shapes
+#                                                   # of its failed rules removed); recorded in result.json
+#                                                   # (shacl_file, trusted_shacl, trusted_rules)
 # The models can run in parallel, one terminal each.
 #
 # Naming
@@ -53,14 +65,21 @@ set -o pipefail
 MODEL="$1"; shift
 [ -z "$MODEL" ] && { echo "usage: bash run_loop2_self.sh MODEL [--with-a]"; exit 1; }
 VARIANTS="${VARIANTS:-C CR}"; [ "$1" = "--with-a" ] && VARIANTS="$VARIANTS A"
+# The key may live in ~/.maki_env (one line: export MAKI_API_KEY=...), never in the repo.
+if [ -z "$MAKI_API_KEY" ] && [ -f "$HOME/.maki_env" ]; then . "$HOME/.maki_env"; export MAKI_API_KEY; fi
 [ -z "$MAKI_API_KEY" ] && { echo "MAKI_API_KEY is not set"; exit 1; }
+PY="${PYTHON:-python}"
+if [ -n "$LOOP1_BUNDLE" ]; then   # a bundle folder given directly: its naming comes from its status.json
+  [ -f "$LOOP1_BUNDLE/status.json" ] || { echo "no status.json in LOOP1_BUNDLE=$LOOP1_BUNDLE"; exit 1; }
+  NAMING="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["naming"])' "$LOOP1_BUNDLE/status.json")"
+fi
 NAMING="${NAMING:-fixed}"
 case "$NAMING" in fixed) SUFFIX="" ;; free) SUFFIX="_free" ;; *) echo "NAMING must be fixed or free"; exit 1 ;; esac
-PY="${PYTHON:-python}"
 WORDINGS="${WORDINGS:-pv1}"
 ROOT="$(pwd)"
 SHAPES="$ROOT/Shape synthesis loop"
-LOGS="logs/self${SUFFIX}_$MODEL"
+LOGS="${LOG_DIR:-logs/self${SUFFIX}_$MODEL}"
+[ -n "$LOOP1_BUNDLE" ] && LOGS="${LOG_DIR:-logs/level2_$MODEL}"
 mkdir -p "$LOGS"
 log() { echo "=== $(date '+%F %T')  $MODEL ($NAMING naming)  $*" | tee -a "$LOGS/steps.log"; }
 
@@ -99,38 +118,57 @@ fi
 SHAPE_MODEL="$MODEL"
 OUT="loop_pipeline/results_self${SUFFIX}/$MODEL"
 EXTRA=()
-read -r DECISION RUN <<< "$("$PY" loop1_decision.py --naming "$NAMING" --model "$MODEL" \
-    --min-rules-ok "${MIN_RULES_OK:-8}" --line 2>/dev/null | tail -1)"
-log "DECISION: $DECISION ($RUN)"
-if [ "$DECISION" = "partial" ]; then
-  EXTRA=(--allow-unverified)
-elif [ "$DECISION" != "verified" ]; then
-  RUN=""
-  log "DECISION: $MODEL has no Loop 1 run that may go to Loop 2 -> no Loop 2 with its own shapes"
-  if [ -z "$FALLBACK_FROM" ]; then
-    log "Loop 2 skipped (report a Loop 1 failure; set FALLBACK_FROM=<model> to answer with its shapes)"
-    exit 2
+[ -n "$USE_TRUSTED" ] && [ "$USE_TRUSTED" != "0" ] && EXTRA+=(--use-trusted)
+if [ -n "$LOOP1_BUNDLE" ]; then
+  BUNDLE="$(cd "$LOOP1_BUNDLE" && pwd)"
+  OUT="${RESULTS_ROOT:-loop_pipeline/results_level2}/$MODEL"
+  read -r DECISION RUN <<< "$("$PY" loop1_decision.py --bundle "$BUNDLE" \
+      --min-rules-ok "${MIN_RULES_OK:-8}" --line 2>>"$LOGS/decision.err" | tail -1)"
+  log "DECISION (bundle): $DECISION ($BUNDLE)"
+  case "$DECISION" in
+    verified) ;;
+    partial)  EXTRA+=(--allow-unverified) ;;
+    *)        log "Loop 2 skipped: the bundle may not go to Loop 2 (see $BUNDLE/decision.json)"; exit 2 ;;
+  esac
+  SHAPE_MODEL="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"])' "$BUNDLE/status.json")"
+  SELECT=(--bundle "$BUNDLE")
+else
+  read -r DECISION RUN <<< "$("$PY" loop1_decision.py --naming "$NAMING" --model "$MODEL" \
+      --min-rules-ok "${MIN_RULES_OK:-8}" --line 2>/dev/null | tail -1)"
+  log "DECISION: $DECISION ($RUN)"
+  if [ "$DECISION" = "partial" ]; then
+    EXTRA+=(--allow-unverified)
+  elif [ "$DECISION" != "verified" ]; then
+    RUN=""
+    log "DECISION: $MODEL has no Loop 1 run that may go to Loop 2 -> no Loop 2 with its own shapes"
+    if [ -z "$FALLBACK_FROM" ]; then
+      log "Loop 2 skipped (report a Loop 1 failure; set FALLBACK_FROM=<model> to answer with its shapes)"
+      exit 2
+    fi
+    SHAPE_MODEL="$FALLBACK_FROM"
+    OUT="loop_pipeline/results_self_fallback${SUFFIX}/$MODEL"
+    RUN=$(latest_verified "$SHAPE_MODEL")
+    if [ -z "$RUN" ]; then
+      log "fallback $SHAPE_MODEL has no verified Loop 1 run either: Loop 2 skipped"
+      exit 2
+    fi
+    log "DECISION: fallback, $MODEL answers with the shapes of $SHAPE_MODEL"
   fi
-  SHAPE_MODEL="$FALLBACK_FROM"
-  OUT="loop_pipeline/results_self_fallback${SUFFIX}/$MODEL"
-  RUN=$(latest_verified "$SHAPE_MODEL")
-  if [ -z "$RUN" ]; then
-    log "fallback $SHAPE_MODEL has no verified Loop 1 run either: Loop 2 skipped"
-    exit 2
-  fi
-  log "DECISION: fallback, $MODEL answers with the shapes of $SHAPE_MODEL"
+  BUNDLE="$SHAPES/Loop1_output_self/$SHAPE_MODEL/$NAMING/Hard/$RUN"
+  SELECT=(--shape-model "$SHAPE_MODEL" --shape-run "$RUN")
 fi
-BUNDLE="$SHAPES/Loop1_output_self/$SHAPE_MODEL/$NAMING/Hard/$RUN"
 mkdir -p "$OUT"
-log "Loop 1 run used: $SHAPE_MODEL / $RUN"
+log "Loop 1 run used: $SHAPE_MODEL / $BUNDLE"
 
 # Loop 2 never sees standard names (free naming) and computes no gold score while it runs.
 [ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping none)
 EXTRA+=(--defer-gold)
 
 # 2. Loop 2: C, C+R (and A) on the same shapes
-COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard --all-cases --model "$MODEL"
-        --shape-model "$SHAPE_MODEL" --shape-run "$RUN" --max-rounds 5 --output-dir "$OUT" "${EXTRA[@]}")
+CASE_ARGS=(--all-cases)
+if [ -n "$CASES" ]; then CASE_ARGS=(); for c in $CASES; do CASE_ARGS+=(--case "$c"); done; fi
+COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard "${CASE_ARGS[@]}" --model "$MODEL"
+        "${SELECT[@]}" --max-rounds "${MAX_ROUNDS:-5}" --output-dir "$OUT" "${EXTRA[@]}")
 for v in $WORDINGS; do
   for variant in $VARIANTS; do
     log "Loop 2 $v $variant"
