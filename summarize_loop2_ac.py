@@ -3,7 +3,7 @@
 
 Usage (from the repo root, standard library only):
     python3 summarize_loop2_ac.py                              # reads loop_pipeline/results_ac
-    python3 summarize_loop2_ac.py --root merged_results --out analysis_ac
+    python3 summarize_loop2_ac.py --root merged_results --out analysis/ac
 
 Expected layout: <root>/<model>/<run folder>/<case folder>/result.json
 Writes <out>/summary.md, <out>/per_run.csv and <out>/per_case.csv.
@@ -101,10 +101,10 @@ def pair_cases(runs, model, variants):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default="loop_pipeline/results_ac")
-    ap.add_argument("--out", default="analysis_ac")
+    ap.add_argument("--out", default="analysis/ac")
     args = ap.parse_args()
     root, out = Path(args.root), Path(args.out)
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     runs, ignored = load(root)
     if not runs:
         raise SystemExit(f"No complete runs found under {root}")

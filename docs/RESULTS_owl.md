@@ -15,7 +15,7 @@ The Loop 1 code (owl2shacl, shape loop changes) is on branch `loop1-owl2shacl`, 
 | `loop_pipeline/results_owl_int_free/` | C and C+R for models whose Loop 1 passed its own tests (maki-chat, qwen3.8-27b-thinking) |
 | `loop_pipeline/results_owl_int_stress_free/` | C+R for qwen3.8-27b, whose Loop 1 did not pass its own tests (stress test) |
 | `loop_pipeline/results_cross_validator/` | Cross-validator C: maki-chat answers checked by the thinking model's shapes (`llm_shacl` vs `owl_int`) |
-| `analysis_owl_int_free/`, `analysis_owl_int_stress_free/` | `summarize_loop2_self.py` tables (per run, per case, summary) |
+| `analysis/owl_int_free/`, `analysis/owl_int_stress_free/` | `summarize_loop2_self.py` tables (per run, per case, summary) |
 | `logs/owl/`, `logs/cross/` | Launcher scripts of these runs (raw logs are not committed) |
 
 Also new here: the problem-text consistency check for the own vocabulary

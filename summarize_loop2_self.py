@@ -3,7 +3,7 @@
 
 Usage (from the repo root, standard library only):
     python summarize_loop2_self.py                    # reads loop_pipeline/results_self
-    python summarize_loop2_self.py --root merged_results_self --out analysis_self
+    python summarize_loop2_self.py --root merged_results_self --out analysis/self
 
 Inputs
   --root        Loop 2 runs of run_loop2_self.sh: <root>/<model>/<run folder>/<case folder>/result.json
@@ -114,10 +114,10 @@ def main():
     ap.add_argument("--root", default="loop_pipeline/results_self")
     ap.add_argument("--upper-root", default="loop_pipeline/results_ac")
     ap.add_argument("--loop1-root", default="Shape synthesis loop/Loop1_output_self")
-    ap.add_argument("--out", default="analysis_self")
+    ap.add_argument("--out", default="analysis/self")
     args = ap.parse_args()
     root, out = Path(args.root), Path(args.out)
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     runs, ignored = load(root)
     if not runs:
         raise SystemExit(f"No complete runs found under {root}")

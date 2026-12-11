@@ -43,14 +43,14 @@ problem ──► │ LLM ──► answer (Turtle | UNSOLVABLE) ──► own S
 
 ## Latest changes
 
-Newest first. Details and hand-off notes are in [HANDOFF_loop2_self_gate.md](HANDOFF_loop2_self_gate.md).
+Newest first. Details and hand-off notes are in [docs/HANDOFF_loop2_self_gate.md](docs/HANDOFF_loop2_self_gate.md).
 
 | Date | Change |
 |---|---|
 | 2026-12-09 | **One TOML for Loop 1, Loop 2 or both** ([run_pipeline.py](run_pipeline.py), example [configs/pipeline.toml](configs/pipeline.toml)). **Check 1, the syntax gate** (`gate = "syntax"`): Loop 1 accepts the shapes once the ontology and the SHACL are well-formed, with no self-tests (output in `Loop1_output_syntax/`). **Loop 2 check options** when Loop 2 runs on its own: the independent Python judge (new `python_check_loop`, variant P), the gold SHACL, or the SHACL of a saved Loop 1 run. With the Python or gold check the prompt shows the gold ontology by default (`--prompt-ontology gold`), so no Loop 1 run is needed. |
-| 2026-12-08 | **Loop 1 self-gate runs, Loop 2 C / C+R, stress test** (merge of `loop2-self-gate-cr`). Loop 1 runs with the self-test gate for 4 models (Hard, fixed and free naming). New decision point [loop1_decision.py](loop1_decision.py). Loop 2 runs variants C and C+R on these shapes with [run_loop2_self.sh](run_loop2_self.sh). Free naming runs in the model's own vocabulary (`--loop-mapping none`). All gold scoring is deferred (`--defer-gold`) and done afterwards with [rescore_loop2.py](rescore_loop2.py). The **stress test** gives Loop 2 shapes that *failed* their own tests. New summaries: [summarize_loop2_self.py](summarize_loop2_self.py), output in `analysis_self/`, `analysis_self_free/` and `analysis_stress_free/`. |
+| 2026-12-08 | **Loop 1 self-gate runs, Loop 2 C / C+R, stress test** (merge of `loop2-self-gate-cr`). Loop 1 runs with the self-test gate for 4 models (Hard, fixed and free naming). New decision point [loop1_decision.py](loop1_decision.py). Loop 2 runs variants C and C+R on these shapes with [run_loop2_self.sh](run_loop2_self.sh). Free naming runs in the model's own vocabulary (`--loop-mapping none`). All gold scoring is deferred (`--defer-gold`) and done afterwards with [rescore_loop2.py](rescore_loop2.py). The **stress test** gives Loop 2 shapes that *failed* their own tests. New summaries: [summarize_loop2_self.py](summarize_loop2_self.py), output in `analysis/self/`, `analysis/self_free/` and `analysis/stress_free/`. |
 | 2026-12-08 | **C+R v2 prompts** in `loop_pipeline/answer_loop/revision.py`. The author (call A') sees the answer graph and every violation. It must add an answer that its SHACL wrongly rejects to `Tests.md`, and it must name the rule sentence when it keeps the files (KEEP). Call B may request a revision only with evidence. The runs listed below still used the v1 prompts. |
-| 2026-12-06 | **Loop 2 variant A** (`--hide-shacl`): the Loop 1 SHACL is left out of the prompt but still checks every answer. `result.json` records `loop2_variant`. [run_loop2_ac.sh](run_loop2_ac.sh) runs C and A for one model on the gold-gate shapes. Results for 4 models × 6 wordings × 20 problems are in `loop_pipeline/results_ac/`, summarized by [summarize_loop2_ac.py](summarize_loop2_ac.py) in `analysis_ac/`. |
+| 2026-12-06 | **Loop 2 variant A** (`--hide-shacl`): the Loop 1 SHACL is left out of the prompt but still checks every answer. `result.json` records `loop2_variant`. [run_loop2_ac.sh](run_loop2_ac.sh) runs C and A for one model on the gold-gate shapes. Results for 4 models × 6 wordings × 20 problems are in `loop_pipeline/results_ac/`, summarized by [summarize_loop2_ac.py](summarize_loop2_ac.py) in `analysis/ac/`. |
 | 2026-11-30 | **Sprint 2 main pipeline.** Loop 1 has a `self` gate (no gold knowledge) next to the `gold` gate. Call B writes the mapping (free naming), and V1 reads only the `:storedOn` decisions from an answer (**trusted facts**). Every final answer gets the same gold score plus `loop_vs_gold`. Call C (`mapping_call.py`) is kept as variant P4. |
 | 2026-11-29 | **Sprint 2 answer loops** (PR #31): V1 `generated_shacl_loop` (Loop 1 SHACL in the loop) and V2 `gold_shacl_loop` (gold SHACL in the loop). They share one prompt (`sprint2_answer_v2`). Six problem wordings (`Problem Sets/`, PV1–PV3b) were added and validated. Loop 1 results were added for qwen3.8-27b(-short/-thinking) and maki-chat. |
 
@@ -82,15 +82,22 @@ loop_pipeline/
   results_self/                 new  Loop 2 C+R, self-gate shapes, fixed naming
   results_self_free/            new  Loop 2 C / C+R, self-gate shapes, free naming
   results_stress_free/          new  stress test: free naming, shapes that failed their own tests
+  results_owl_int_free/         new  Loop 2 C / C+R on owl2shacl shapes (see docs/RESULTS_owl.md)
+  results_owl_int_stress_free/  new  stress test on owl2shacl shapes
+  results_cross_validator/      new  maki-chat answers checked by the thinking model's shapes
   run_batch.py, answer_generation.py, loop_checker.py, ...   Sprint 1 loop (see reference below)
 run_pipeline.py                 new  one TOML runs Loop 1, Loop 2 or both (configs/pipeline.toml)
 loop1_decision.py               new  decision point: which Loop 1 runs go to Loop 2
 run_loop2_ac.sh                 new  Loop 2 C + A for one model (gold-gate shapes)
 run_loop2_self.sh               new  whole pipeline for one model: decision -> C, C+R -> deferred gold steps
 rescore_loop2.py                new  gold score after the run (needs a mapping for free naming)
-summarize_loop2_ac.py           new  -> analysis_ac/
-summarize_loop2_self.py         new  -> analysis_self*/, analysis_stress_free/
-HANDOFF_loop2_self_gate.md      new  hand-off for the Loop 1 team and the mapping team
+summarize_loop2_ac.py           new  -> analysis/ac/
+summarize_loop2_self.py         new  -> analysis/<name>/
+analysis/                       new  Loop 2 summary tables (per run, per case, summary.md), one folder per results_* set
+evaluation/                     new  independent evaluation: call C mapping, RDF placements, gold scoring
+configs/, defaults/                  pipeline TOML example; model and problem lists
+docs/                           new  hand-off notes (HANDOFF_loop2_self_gate.md) and the owl2shacl results index (RESULTS_owl.md)
+logs/                                launcher scripts of the owl and cross-validator runs
 Sprint Review 1/                sprint 1 report (LaTeX + PDF)
 tests/                          pytest suite (no API key needed)
 ```
@@ -229,10 +236,10 @@ A free-naming result needs a mapping (standard term → the model's own term), i
 ### 5. Summaries
 
 ```bash
-python summarize_loop2_ac.py                                                        # -> analysis_ac/
-python summarize_loop2_self.py --root loop_pipeline/results_self        --out analysis_self
-python summarize_loop2_self.py --root loop_pipeline/results_self_free   --out analysis_self_free
-python summarize_loop2_self.py --root loop_pipeline/results_stress_free --out analysis_stress_free
+python summarize_loop2_ac.py                                                        # -> analysis/ac/
+python summarize_loop2_self.py --root loop_pipeline/results_self        --out analysis/self
+python summarize_loop2_self.py --root loop_pipeline/results_self_free   --out analysis/self_free
+python summarize_loop2_self.py --root loop_pipeline/results_stress_free --out analysis/stress_free
 ```
 
 Each writes `summary.md`, `per_run.csv` and `per_case.csv`. **Success** = `solved` on a solvable problem
@@ -264,7 +271,7 @@ rate.
 All runs: Hard, temperature 0.7, at most 5 Loop 2 rounds, one run per condition. The six wordings are
 paired representations of the same 20 instances, not independent samples.
 
-### A vs C on gold-gate shapes (upper bound, `analysis_ac/`)
+### A vs C on gold-gate shapes (upper bound, `analysis/ac/`)
 
 4 models × 6 wordings × 20 problems × 2 variants = 960 problem runs.
 
@@ -285,7 +292,7 @@ Showing the SHACL in the prompt makes no significant difference to success.
   self-tests check only the rules the model wrote, not the ones it left out.
 - Reruns with a 15-round cap did not help.
 
-### C+R on verified self-gate shapes, fixed naming (`analysis_self/`)
+### C+R on verified self-gate shapes, fixed naming (`analysis/self/`)
 
 | Model | Success | Requests | Revised / kept / rejected | Right requests | False alarms / accepts |
 |---|---|---|---|---|---|
@@ -298,7 +305,7 @@ requests were unneeded, and accepted revisions did not change the gold rule coun
 
 ### Free naming and stress test (gold score pending)
 
-`analysis_self_free/` (verified free-naming shapes, qwen3.8-27b-thinking) and `analysis_stress_free/`
+`analysis/self_free/` (verified free-naming shapes, qwen3.8-27b-thinking) and `analysis/stress_free/`
 (maki-chat, qwen3.8-27b, qwen3.8-27b-short with shapes that **failed** their own tests) show **0% solved**.
 That figure only means the answers are not scored yet. These solvable answers still have
 `"gold_pending": true` because no mapping exists yet. `UNSOLVABLE` answers are graded against the solver
@@ -313,7 +320,7 @@ and are already final. Loop verdicts so far:
 ## Open work
 
 - **Mapping team:** write one `mapping.json` per free-naming Loop 1 ontology, then run `rescore_loop2.py`
-  and `summarize_loop2_self.py`. The bundles are listed in [HANDOFF_loop2_self_gate.md](HANDOFF_loop2_self_gate.md).
+  and `summarize_loop2_self.py`. The bundles are listed in [docs/HANDOFF_loop2_self_gate.md](docs/HANDOFF_loop2_self_gate.md).
   An accepted C+R revision may rename terms, so the Loop 1 mapping may not cover `revisions/rev<n>/`.
 - **Loop 1 team:** the self-check must catch missing rules (especially Rule 9), not only test the rules
   the model wrote.

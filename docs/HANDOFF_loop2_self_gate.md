@@ -15,11 +15,10 @@ gold is used only after all answers are written.
 | `loop_pipeline/answer_loop/` | Loop 2: `runner.py` (C), `revision.py` (C+R), `checking.py`, `vocabulary.py`, `mapping_call.py` (call C) |
 | `run_loop2_self.sh` | Whole pipeline for one model: decision, Loop 2, then all gold steps |
 | `rescore_loop2.py` | Gold score after the run (needs a mapping for free naming) |
-| `summarize_loop2_self.py` | Tables per results folder (`analysis_*/summary.md`) |
+| `summarize_loop2_self.py` | Tables per results folder (`analysis/<name>/summary.md`) |
 | `loop_pipeline/results_self/` | Fixed naming, verified shapes, C+R (3 models) |
 | `loop_pipeline/results_self_free/` | Free naming, verified shapes, C and C+R (qwen3.8-27b-thinking) |
 | `loop_pipeline/results_stress_free/` | Stress test: free naming, shapes that FAILED their own tests, C and C+R (3 models) |
-| `logs/` | Console logs of the runs |
 
 ## For the Loop 1 team: improving the self-check
 
@@ -66,7 +65,7 @@ Then score (from the repo root):
 
 ```bash
 python rescore_loop2.py --results loop_pipeline/results_self_free/qwen3.8-27b-thinking --mapping <bundle>/mapping_<model>.json
-python summarize_loop2_self.py --root loop_pipeline/results_self_free --out analysis_self_free
+python summarize_loop2_self.py --root loop_pipeline/results_self_free --out analysis/self_free
 python "Shape synthesis loop/evaluate_shapes.py" --bundle <bundle> --mapping <bundle>/mapping_<model>.json
 ```
 
