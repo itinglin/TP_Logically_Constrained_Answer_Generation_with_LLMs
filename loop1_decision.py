@@ -36,6 +36,25 @@ def choose_run(level_dir):
     return (verified or runs or [None])[-1], len(runs)
 
 
+def trusted_shacl(shacl_text, failed_rules):
+    """The SHACL without every shape (and its blank-node parts) whose sh:description names a failed rule."""
+    import re
+    from rdflib import BNode, Graph
+    from rdflib.namespace import SH
+    g = Graph().parse(data=shacl_text, format="turtle")
+    rule_of = lambda node: {int(n) for o in g.objects(node, SH.description) for n in re.findall(r"Rule\s*(\d+)", str(o))}
+    drop = [s for s in set(g.subjects(SH.description, None)) if not isinstance(s, BNode) and rule_of(s) & failed_rules]
+    for s in drop:
+        stack = [s]
+        while stack:
+            node = stack.pop()
+            for _, _, o in list(g.triples((node, None, None))):
+                if isinstance(o, BNode):
+                    stack.append(o)
+            g.remove((node, None, None))
+    return g.serialize(format="turtle")
+
+
 def decide(run, min_rules_ok):
     """{"decision", "run", "rules_ok", "rules_total", "failed_stage", "not_ok": {rule: verdict}}."""
     import self_gate
@@ -44,19 +63,28 @@ def decide(run, min_rules_ok):
     tests, problems = self_gate.parse_tests(tests_file.read_text(encoding="utf-8") if tests_file.is_file() else "",
                                             status["difficulty"])
     report = self_gate.self_gate(run / "Ontology.ttl", (run / "SHACL.ttl").read_text(encoding="utf-8"), tests,
-                                 status["difficulty"], log=lambda *_: None)
+                                 status["difficulty"], log=lambda *_: None,
+                                 own_mutations=bool(status.get("own_mutations")))
     verdicts = report["verdicts"]
     rules_ok = sum(v == "OK" for v in verdicts.values())
     if status.get("verified") is True and report["passed"]:
         decision = "verified"
-    elif report["failed_stage"] == "self_tests" and not problems and rules_ok >= min_rules_ok:
+    elif report["failed_stage"] in ("self_tests", "own_mutations") and not problems and rules_ok >= min_rules_ok:
         decision = "partial"
     else:
         decision = "blocked"
     result = {"decision": decision, "run": run.name, "model": status.get("model"), "naming": status.get("naming"),
               "loop1_rounds": status.get("rounds"), "failed_stage": report["failed_stage"],
               "rules_ok": rules_ok, "rules_total": len(self_gate.RULE_NUMBERS[status["difficulty"]]),
-              "not_ok": {r: v for r, v in verdicts.items() if v != "OK"}, "min_rules_ok": min_rules_ok}
+              "not_ok": {r: v for r, v in verdicts.items() if v != "OK"}, "min_rules_ok": min_rules_ok,
+              "trusted_rules": [r for r, v in verdicts.items() if v == "OK"],
+              "mutations_not_rejected": [f"{m['property']}:{m['operator']}" for m in report.get("mutations", [])
+                                         if m["verdict"] != "OK"]}
+    if decision == "partial":   # per-rule trust: a copy of the SHACL without the shapes of rules that failed
+        trusted = trusted_shacl((run / "SHACL.ttl").read_text(encoding="utf-8"),
+                                {int(r[1:]) for r, v in verdicts.items() if v != "OK"})
+        (run / "SHACL_trusted.ttl").write_text(trusted, encoding="utf-8")
+        result["trusted_shacl"] = "SHACL_trusted.ttl"
     (run / "decision.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 

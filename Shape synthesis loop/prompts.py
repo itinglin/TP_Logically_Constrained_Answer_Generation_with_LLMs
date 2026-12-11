@@ -72,8 +72,68 @@ EXAMPLES_OUTPUT = """### EXAMPLES
 (and so on for every rule listed above)"""
 
 
+# Prompt v2 ([run] prompt_version = "v2"): asks for the "Properties" part of the rules, a
+# checklist per constraint type, one shape per clause, a short plan, and shows one worked example
+# from another domain. Generic: nothing here comes from the gold SHACL or the test battery.
+PROMPT_V2 = """
+## How to cover every rule (checklist)
+The rules have two parts, and both need shapes:
+- The "Properties" part says which values each book and shelf must or may have. For EVERY
+  property answer four questions and write a constraint for each answer:
+  1. Required?            -> sh:minCount 1 (leave it out for an optional property)
+  2. At most one value?   -> sh:maxCount 1
+  3. Which kind of value? -> sh:class <the class> and sh:nodeKind sh:IRI for an object property;
+                             sh:datatype <the xsd type> for a literal, plus sh:minInclusive 0
+                             for a "non-negative" number
+  4. Only listed values?  -> sh:in ( ... ) with the allowed individuals
+  Put these shapes under the rule that uses the property (e.g. the capacity shapes under
+  sh:description "Rule 4", the size shapes under "Rule 5").
+- The numbered rules: split each rule into its bullet points (clauses). Write at least one
+  shape per clause and name it, e.g. sh:description "Rule 7, clause 2". A missing optional value
+  has the default meaning the rule states: handle it with FILTER NOT EXISTS or OPTIONAL in
+  the query, never by requiring the value.
+
+## Plan first
+Before the ontology, write a short plan as a section "### PLAN": a Markdown table with one
+row per property and per clause, and the columns: rule / clause, focus class, constraint
+(minCount, maxCount, class, datatype, in, SPARQL), default for a missing value.
+
+## Worked example (another domain; do not copy its names)
+Rule: "A member may borrow at most as many books as their loan limit. A member without a
+loan limit has a limit of 3." Every member has at most one integer loanLimit.
+```turtle
+ex:LoanLimitShape a sh:NodeShape ;
+    sh:targetClass ex:Member ;
+    sh:description "Rule 2, clause 1" ;
+    sh:property [ sh:path ex:loanLimit ; sh:maxCount 1 ; sh:datatype xsd:integer ;
+                  sh:minInclusive 0 ; sh:description "Rule 2, clause 1" ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 2, clause 1" ;
+        sh:message "The member borrows more books than the loan limit." ;
+        sh:select \"\"\"
+            PREFIX ex: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?m (COUNT(?b) AS ?n) WHERE { ?b ex:borrowedBy ?m } GROUP BY ?m }
+                FILTER (?m = $this)
+                OPTIONAL { $this ex:loanLimit ?given }
+                BIND (COALESCE(?given, 3) AS ?limit)
+                FILTER (?n > ?limit)
+            }
+        \"\"\" ;
+    ] .
+```
+"""
+
+PLAN_OUTPUT = """### PLAN
+| rule / clause | focus class | constraint | default |
+|---|---|---|---|
+| ... | ... | ... | ... |
+"""
+
+
 def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard", verifier_level=3,
-                 with_mapping=True, extra="", output=None, rule9_shape=False):
+                 with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1"):
     """(system_prompt, user_message) for LLM call A.
 
     verifier_level 2 also asks for a valid and an invalid example answer per rule.
@@ -82,6 +142,7 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
                   see loop_pipeline/answer_loop/mapping_call.py)
     extra         text added before the output format (e.g. the self-test instructions of self_gate.py)
     output        replaces the output format section
+    prompt_version "v2" adds PROMPT_V2 (checklist, clauses, plan, worked example) and a ### PLAN section
     rule9_shape   True: Rule 9 needs a shape of its own (the self gate of self_gate.py checks a
                   "Rule 9" shape and Rule 9 self-tests); False: Rule 3's shapes use the hierarchy
     """
@@ -129,6 +190,17 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
                        .replace("Reply with exactly these three sections and nothing else:\n### ONTOLOGY",
                                 "Reply with exactly these sections and nothing else:\n### ONTOLOGY")
         output = output + "\n" + EXAMPLES_OUTPUT
+    v2 = ""
+    if prompt_version == "v2":
+        v2 = PROMPT_V2
+        output = output.replace("Reply with exactly these two sections and nothing else:\n",
+                                "Reply with exactly these sections and nothing else:\n" + PLAN_OUTPUT) \
+                       .replace("Reply with exactly these three sections and nothing else:\n",
+                                "Reply with exactly these sections and nothing else:\n" + PLAN_OUTPUT) \
+                       .replace("Reply with exactly these sections and nothing else:\n### ONTOLOGY",
+                                "Reply with exactly these sections and nothing else:\n" + PLAN_OUTPUT + "### ONTOLOGY")
+    elif prompt_version != "v1":
+        raise ValueError(f"prompt_version must be 'v1' or 'v2', not {prompt_version!r}")
     rule9 = "" if rule9_shape else (" and Rule 9 (it only lists the topic hierarchy; the shapes for Rule 3 use it, so Rule 9 needs\n"
              "  no shape of its own)") if difficulty == "Hard" else ""
     system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
@@ -165,7 +237,7 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
   (p*) instead of relying on a transitive property.
 {defaults}- The shapes must work for any problem with these rules. Do not refer to specific
   books, shelves or values.
-{facts}{examples}{extra}
+{v2}{facts}{examples}{extra}
 ## Output format
 {output}"""
     user = "Write the ontology and the SHACL shapes for these rules." + (

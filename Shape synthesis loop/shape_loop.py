@@ -89,12 +89,16 @@ def load_config(path):
     run.setdefault("fact_rules", True)
     run.setdefault("history", "last")
     run.setdefault("unstick_temperature", 0.8)
+    run.setdefault("prompt_version", "v1")   # "v2": checklist, clauses, plan, worked example (prompts.PROMPT_V2)
+    if run["prompt_version"] not in ("v1", "v2"):
+        raise ValueError(f"{path}: [run] prompt_version must be \"v1\" or \"v2\"")
     g.setdefault("seeds", 2)
     g.setdefault("inference", "light")
     g.setdefault("jobs", 0)
     g.setdefault("meta_shacl", True)
     g.setdefault("keep_test_files", False)
     g.setdefault("seed_base", 1000)
+    g.setdefault("own_mutations", False)   # self gate: also test mutations read off the LLM's own ontology
     for k in ("level", "audit_level3"):
         if k in cfg.get("run", {}):
             raise ValueError(f"{path}: '{k}' belongs under [gate], not [run]")
@@ -170,7 +174,7 @@ def append_log(log_file, record):
 
 # Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
 STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
-               "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests",
+               "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests", "own_mutations",
                "behaviour")
 
 
@@ -194,13 +198,15 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     syntax_mode = run["gate"] == "syntax"
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
-                                    extra=self_gate.instructions(difficulty),
-                                    output=self_gate.output_format(difficulty), rule9_shape=True)
+                                    extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1")),
+                                    output=self_gate.output_format(difficulty), rule9_shape=True,
+                                    prompt_version=run.get("prompt_version", "v1"))
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
-                                    rule9_shape=True)
+                                    rule9_shape=True, prompt_version=run.get("prompt_version", "v1"))
     else:
-        system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3))
+        system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3),
+                                    prompt_version=run.get("prompt_version", "v1"))
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
 
@@ -276,7 +282,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 if self_mode or syntax_mode:
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
                                                  meta_shacl=g["meta_shacl"], inference=g["inference"], log=log,
-                                                 syntax_only=syntax_mode)
+                                                 syntax_only=syntax_mode,
+                                                 own_mutations=bool(g.get("own_mutations")))
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
@@ -358,6 +365,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             (final_dir / "Tests.md").write_text(tests_text, encoding="utf-8")
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
+              "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
     if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
@@ -461,7 +469,7 @@ def write_summary(exp_dir):
     experiment = json.loads((exp_dir / "experiment.json").read_text(encoding="utf-8"))
     out = [f"# Shape generation {experiment['experiment_id']}", ""]
     for k in ("note", "started", "finished", "gate", "naming", "fact_rules", "max_rounds", "temperature", "gate_seeds",
-              "verifier_level"):
+              "verifier_level", "prompt_version", "own_mutations"):
         if experiment.get(k) not in (None, ""):
             out.append(f"- **{k}**: {experiment[k]}")
     out.append("")
@@ -562,7 +570,8 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "difficulties": run["difficulties"], "max_rounds": run["max_rounds"], "naming": run["naming"], "gate": run["gate"],
         "repeats": run["repeats"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
-        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "gate_inference": cfg["gate"]["inference"], "results": [],
+        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
+        "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"], "results": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
