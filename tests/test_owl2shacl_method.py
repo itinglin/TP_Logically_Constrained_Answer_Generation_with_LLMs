@@ -258,7 +258,7 @@ def test_shape_loop_publishes_the_merged_shacl_and_points_feedback_to_the_ontolo
     assert llm_own.strip() == EASY_SHACL.strip() and owl2shacl_gen.HEADER not in llm_own
     merged = (out / "round2_shacl.ttl").read_text(encoding="utf-8")
     assert merged.startswith(llm_own.rstrip()) and owl2shacl_gen.HEADER in merged
-    published = tmp_path / "Loop1_output" / "scripted" / "verifier_level2" / "Easy"
+    published = tmp_path / "Loop1_output" / "scripted" / "owl2shacl" / "verifier_level2" / "Easy"
     assert (published / "SHACL.ttl").read_text(encoding="utf-8") == merged
     g = Graph().parse(data=merged, format="turtle")
     assert {(SH.minCount, 1), (SH.maxCount, 1)} <= constraints(g, EX.Book, EX.bookTopic)

@@ -181,13 +181,16 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False, own_mutations=False):
+              syntax_only=False, own_mutations=False, dual=None):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
     syntax_only=True is check 1, the syntax gate (gate = "syntax"): only steps 1 and 2 run (ontology and
     SHACL syntax, terms, SPARQL, meta-SHACL); there is no rule coverage and there are no self-tests, so
     tests may be None.
+
+    dual (method 7, [gate] dual_encoding): {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"};
+    after every other step passed, a second encoding of the rules votes against the SHACL (dual_encoding.py).
     """
     report = {"passed": False, "failed_stage": None, "verdicts": {}, "details": [], "problems": [],
               "gate": "syntax" if syntax_only else "self"}
@@ -303,6 +306,19 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         log(f"    own mutations: {sum(m['verdict'] == 'OK' for m in report['mutations'])}/{len(mutants)} rejected")
         if any(m["verdict"] != "OK" for m in report["mutations"]):
             return finish("own_mutations")
+
+    # 6. method 7: a second encoding of the rules (SPARQL from rules text + ontology) votes against the SHACL
+    if dual:
+        from dual_encoding import dual_check, report_fields
+        parsed = [(t, Graph().parse(data=prefixes + "\n" + t["turtle"], format="turtle")) for t in tests
+                  if f"R{t['rule']}" in report["verdicts"]]
+        examples = [(f"your {'valid' if t['valid'] else 'invalid'} example for Rule {t['rule']}", g) for t, g in parsed]
+        result = dual_check(ontology_path, shacl_text, RULE_NUMBERS[difficulty], examples, inference,
+                            {**dual, "valid_graphs": [g for t, g in parsed if t["valid"]]}, log=log)
+        report["_dual"], report["_rules_text"] = result, dual.get("rules_text", "")
+        report.update(report_fields(result))
+        if result["disagreements"]:
+            return finish("dual_encoding")
     return finish()
 
 
@@ -388,22 +404,33 @@ def run_shapes(validator, shapes, data):
 
 # ------------------------------------------------------------------ feedback
 
+def mutation_lines(mutations, limit=6):
+    """Feedback lines for own-ontology mutations the SHACL accepted (self gate and verifier level 2)."""
+    lines = ["Your SHACL accepts answers that your own ontology does not allow. Each one below is one of "
+             "your valid examples with one value changed. Add the constraints that reject them (sh:class, "
+             "sh:nodeKind sh:IRI, sh:datatype, sh:in), under the rule that uses the property."]
+    for n, m in enumerate([m for m in mutations if m["verdict"] != "OK"][:limit], start=1):
+        lines.append(f"{n}. {m['description']} (accepted).")
+    return lines
+
+
 def build_feedback(report):
     """Feedback for the LLM. It only repeats the LLM's own examples and the SHACL's own messages."""
     lines = ["Your files did not pass the check."]
-    if report["failed_stage"] not in ("self_tests", "own_mutations"):
+    if report["failed_stage"] not in ("self_tests", "own_mutations", "dual_encoding"):
         lines += [""] + [f"- {p}" for p in report["problems"]]
         sections = ("both sections (### ONTOLOGY, ### SHACL)" if report.get("gate") == "syntax"
                     else "all three sections (### ONTOLOGY, ### SHACL, ### TESTS)")
         lines += ["", f"Fix this and reply again with {sections}."]
         return "\n".join(lines)
     if report["failed_stage"] == "own_mutations":
-        lines.append("Your SHACL accepts answers that your own ontology does not allow. Each one below is one of "
-                     "your valid examples with one value changed. Add the constraints that reject them (sh:class, "
-                     "sh:nodeKind sh:IRI, sh:datatype, sh:in), under the rule that uses the property.")
-        for n, m in enumerate([m for m in report["mutations"] if m["verdict"] != "OK"][:6], start=1):
-            lines.append(f"{n}. {m['description']} (accepted).")
+        lines += mutation_lines(report["mutations"])
         lines += ["", "Reply again with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."]
+        return "\n".join(lines)
+    if report["failed_stage"] == "dual_encoding":
+        from dual_encoding import feedback_body
+        lines += [feedback_body(report["_dual"], report.get("_rules_text", "")), "",
+                  "Reply again with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."]
         return "\n".join(lines)
     ok = [r for r, v in report["verdicts"].items() if v == "OK"]
     lines.append("Your SHACL and your own examples disagree for these rules. For each one, decide which of the two "
