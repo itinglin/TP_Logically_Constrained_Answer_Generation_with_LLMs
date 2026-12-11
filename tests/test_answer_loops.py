@@ -46,7 +46,7 @@ def config(directory):
     }
 
 
-def test_gold_is_post_check_in_v1_and_round_feedback_in_v2(tmp_path):
+def test_restated_facts_do_not_count_in_v1_or_in_the_score(tmp_path):
     case, rules = case_for()
     bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
     answer = answer_for(case)
@@ -54,19 +54,64 @@ def test_gold_is_post_check_in_v1_and_round_feedback_in_v2(tmp_path):
     v1 = FakeLLM([changed])
     v2 = FakeLLM([changed, answer])
 
+    # V1 and the final score read only the :storedOn decisions; the facts are trusted data.
     first = run_case(case, bundle, rules, config(tmp_path / "generated"), gold_in_loop=False, client=v1)
     assert first["rounds"] == 1
-    assert first["round_validator_result"]["conforms"]
-    assert not first["gold_result"]["conforms"]
-    assert first["outcome"] == "gold_rejected"
+    assert first["loop_conforms"] and first["gold_conforms"]
+    assert first["loop_vs_gold"] == "both_pass" and first["outcome"] == "solved"
 
+    # V2 keeps the Sprint 1 check in the loop: the restated capacity must match.
     second = run_case(case, bundle, rules, config(tmp_path / "gold"), gold_in_loop=True, client=v2)
     assert second["rounds"] == 2
     assert second["outcome"] == "solved"
     assert "capacity" in v2.calls[1]["messages"][-1]["content"].lower()
     assert v1.calls[0]["messages"][1]["content"] == v2.calls[0]["messages"][1]["content"] == case.text
-    assert "Generated SHACL for this ontology" not in v1.calls[0]["messages"][0]["content"]
-    assert bundle.shacl.read_text(encoding="utf-8") in v2.calls[0]["messages"][0]["content"]
+    # Both versions see the same prompt, including the Loop 1 SHACL.
+    assert bundle.shacl.read_text(encoding="utf-8") in v1.calls[0]["messages"][0]["content"]
+    assert v1.calls[0]["messages"][0]["content"] == v2.calls[0]["messages"][0]["content"]
+
+
+def test_v1_uses_trusted_facts_for_missing_and_invented_books():
+    case, _ = case_for()
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    checker = AnswerChecker(bundle, case)
+    answer = answer_for(case)
+    # Drop the whole description of one book: the trusted facts still contain it, unplaced.
+    first_book = next(iter(case.facts["books"]))
+    dropped = re.sub(rf"^:{first_book} a :Book[^.]+\.\n", "", answer, count=1, flags=re.MULTILINE)
+    assert dropped != answer
+    for check in (checker.generated, checker.score):
+        result = check(dropped)
+        assert not result["conforms"]
+        assert any(first_book in (issue["focus"] or "") for issue in result["violations"])
+    invented = answer.replace("```turtle\n", "```turtle\n:B99 :storedOn :S1 .\n", 1)
+    for check in (checker.generated, checker.score):
+        result = check(invented)
+        assert not result["conforms"]
+        assert any("B99" in issue["message"] for issue in result["violations"])
+
+
+def test_v1_answer_is_scored_even_when_its_own_shacl_rejects_it(tmp_path):
+    case, rules = case_for("Easy", "csv")
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Easy", "Easy")
+    answer = answer_for(case)
+    missing_placement = re.sub(r" ;\n    :storedOn :S\d+", "", answer, count=1)
+    model = FakeLLM([missing_placement] * 3)
+    result = run_case(case, bundle, rules, config(tmp_path), gold_in_loop=False, client=model)
+    assert result["rounds"] == 3
+    assert result["gold_result"] is not None
+    assert result["loop_conforms"] is False and result["gold_conforms"] is False
+    assert result["loop_vs_gold"] == "both_fail" and result["outcome"] == "failed"
+
+
+def test_loop_vs_gold_table():
+    from loop_pipeline.answer_loop.runner import loop_vs_gold
+    passed = {"unsolvable": False, "conforms": True}
+    failed = {"unsolvable": False, "conforms": False}
+    assert loop_vs_gold(passed, failed) == "false_accept"
+    assert loop_vs_gold(failed, passed) == "false_alarm"
+    assert loop_vs_gold(passed, passed) == "both_pass"
+    assert loop_vs_gold({"unsolvable": True, "conforms": False}, None) is None
 
 
 def test_generated_shacl_sends_feedback_when_its_rule_fails(tmp_path):
@@ -93,6 +138,8 @@ def test_each_hard_prompt_accepts_a_correct_answer(variant):
     assert checker.generated(answer)["conforms"]
     result = checker.gold(answer)
     assert result["conforms"], result["violations"]
+    result = checker.score(answer)
+    assert result["conforms"], result["violations"]
 
 
 def test_pv2c_rejects_wrong_counts_and_attributes():
@@ -117,7 +164,27 @@ def test_free_naming_bundle_translates_before_gold_check():
     assert ":hasTopic" in translated and ":bookTopic" not in translated
     assert checker.generated(translated)["conforms"]
     assert checker.gold(translated)["conforms"]
+    assert checker.score(translated)["conforms"]
     assert not checker.gold(answer_for(case))["conforms"]
+
+
+def test_mapping_file_replaces_the_bundle_mapping(tmp_path):
+    from loop_pipeline.answer_loop.runner import main
+    source = LOOP1 / "maki-chat" / "free-mapping" / "Easy"
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    for name in ("Ontology.ttl", "SHACL.ttl", "status.json"):
+        (bundle_dir / name).write_text((source / name).read_text(encoding="utf-8"), encoding="utf-8")
+    # Without a mapping file, call B writes the mapping (main pipeline default).
+    assert ShapeBundle.load(bundle_dir, "Easy").mapping_source == "call_b"
+    mapping = tmp_path / "mapping_callc.json"
+    mapping.write_text((source / "mapping.json").read_text(encoding="utf-8"), encoding="utf-8")
+    bundle = ShapeBundle.load(bundle_dir, "Easy", mapping=mapping)
+    assert bundle.mapping_source == "file"
+    assert bundle.mapping_file == mapping and bundle.vocabulary.terms["bookTopic"] == "hasTopic"
+    case, _ = case_for("Easy", "csv")
+    checker = AnswerChecker(bundle, case)
+    assert checker.generated(answer_for(case, bundle.vocabulary))["conforms"]
 
 
 def test_other_namespace_round_trips_iris_without_changing_literals():
@@ -166,3 +233,157 @@ def test_unsolvable_is_confirmed_and_graded_against_solver(tmp_path, solvable):
     assert result["rounds"] == 2
     assert model.calls[1]["messages"][-1]["content"] == CONFIRMATION
     assert result["outcome"] == ("unsolvable_wrong" if solvable else "unsolvable_correct")
+
+
+# ------------------------------------------------------------ main pipeline: call B writes the mapping
+
+def free_bundle(tmp_path, name="run_r1"):
+    """A free-naming Loop 1 result without mapping.json (as the self gate writes it)."""
+    source = LOOP1 / "maki-chat" / "free-mapping" / "Easy"
+    bundle_dir = tmp_path / name
+    bundle_dir.mkdir(parents=True)
+    for file in ("Ontology.ttl", "SHACL.ttl", "status.json"):
+        (bundle_dir / file).write_text((source / file).read_text(encoding="utf-8"), encoding="utf-8")
+    reference = json.loads((source / "mapping.json").read_text(encoding="utf-8"))
+    return bundle_dir, reference
+
+
+def with_mapping(answer, reference, **changes):
+    mapping = {"namespace": reference["namespace"], **reference["terms"], **changes}
+    return "### MAPPING\n```json\n" + json.dumps(mapping) + "\n```\n\n" + answer
+
+
+def test_call_b_writes_the_mapping_by_default(tmp_path):
+    bundle_dir, reference = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    assert bundle.mapping_source == "call_b" and not bundle.vocabulary.terms
+    case, rules = case_for("Easy", "csv")
+    native = answer_for(case, Vocabulary(Namespace(reference["namespace"]), reference["terms"]))
+    model = FakeLLM([native, with_mapping(native, reference)])
+
+    result = run_case(case, bundle, rules, config(tmp_path / "out"), gold_in_loop=False, client=model)
+    prompt = model.calls[0]["messages"][0]["content"]
+    assert "### MAPPING" in prompt and "bookTopic: object property" in prompt
+    assert "Generated SHACL for this ontology" in prompt
+    assert "[Mapping]" in model.calls[1]["messages"][-1]["content"]
+    assert result["rounds"] == 2 and result["outcome"] == "solved"
+    assert result["mapping_source"] == "call_b" and result["shape_run"] == "run_r1"
+    assert result["answer_mapping"]["terms"]["bookTopic"] == "hasTopic"
+    assert result["loop_vs_gold"] == "both_pass"
+
+
+def test_call_b_mapping_is_checked_against_the_ontology(tmp_path):
+    bundle_dir, reference = free_bundle(tmp_path)
+    checker = AnswerChecker(ShapeBundle.load(bundle_dir, "Easy"), case_for("Easy", "csv")[0])
+    case = checker.case
+    native = answer_for(case, Vocabulary(Namespace(reference["namespace"]), reference["terms"]))
+    wrong = with_mapping(native, reference, storedOn=reference["terms"]["bookTopic"])
+    for check in (checker.generated, checker.score, checker.gold):
+        result = check(wrong)
+        assert not result["conforms"] and result["mapping_valid"] is False
+        assert all(issue["rule"] == "Mapping" for issue in result["violations"])
+    good = with_mapping(native, reference)
+    for check in (checker.generated, checker.score, checker.gold):
+        assert check(good)["conforms"]
+
+
+def test_every_verified_loop1_run_is_used(tmp_path):
+    from loop_pipeline.answer_loop.vocabulary import find_bundles
+    level = tmp_path / "Easy"
+    first, _ = free_bundle(level, "exp_r1")
+    second, _ = free_bundle(level, "exp_r2")
+    status = json.loads((second / "status.json").read_text(encoding="utf-8"))
+    (second / "status.json").write_text(json.dumps({**status, "verified": False}), encoding="utf-8")
+    third, _ = free_bundle(level, "exp_r3")
+    assert find_bundles(level) == [first, third]
+
+
+def test_cli_defaults_to_the_main_pipeline(tmp_path, monkeypatch):
+    from loop_pipeline.answer_loop import runner
+    monkeypatch.setattr(runner, "LOOP1_SELF", tmp_path / "missing")
+    with pytest.raises(SystemExit):
+        runner.main(gold_in_loop=False, argv=["--difficulty", "Easy", "--answer-file", __file__])
+
+    bundle_dir, reference = free_bundle(tmp_path)
+    case, _ = case_for("Easy", "csv")
+    native = answer_for(case, Vocabulary(Namespace(reference["namespace"]), reference["terms"]))
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text(with_mapping(native, reference), encoding="utf-8")
+    runner.main(gold_in_loop=False, argv=["--difficulty", "Easy", "--bundle", str(bundle_dir),
+                                          "--answer-file", str(answer_file), "--output-dir", str(tmp_path / "res")])
+    result_file, = (tmp_path / "res").glob("*/easy_001_csv/result.json")
+    result = json.loads(result_file.read_text(encoding="utf-8"))
+    assert result["mapping_source"] == "call_b" and result["outcome"] == "solved"
+
+
+# ---------------------------------------------------------------- Python check, gold prompt ontology
+
+def answer_with(case, assignment):
+    return f"```turtle\n{solution_to_turtle(case.facts, assignment)}```"
+
+
+def test_python_check_accepts_a_solution_and_names_the_broken_rules():
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    case, _ = case_for(case_id=next(f"hard_{n:03d}" for n in range(1, 21)
+                                    if case_for(case_id=f"hard_{n:03d}")[0].expected_solvable))
+    checker = AnswerChecker(gold_bundle("Hard"), case)
+    assert checker.python(answer_for(case))["conforms"]
+
+    solution = solve(case.facts)
+    first_shelf = next(iter(case.facts["shelves"]))
+    crowded = checker.python(answer_with(case, {book: first_shelf for book in solution}))
+    assert not crowded["conforms"] and "Rule 4" in {v["rule"] for v in crowded["violations"]}
+    assert {v["source"] for v in crowded["violations"]} == {"python"}
+
+    missing_book = next(iter(solution))
+    partial = checker.python(answer_with(case, {b: s for b, s in solution.items() if b != missing_book}))
+    assert any(v["rule"] == "Rule 2" and missing_book in v["message"] for v in partial["violations"])
+
+
+def test_gold_bundle_needs_no_loop1_folder_and_labels_its_shacl():
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    from loop_pipeline.answer_loop.runner import make_prompt
+    case, rules = case_for()
+    bundle = gold_bundle("Hard")
+    prompt = make_prompt(rules, bundle.ontology.read_text(encoding="utf-8"), bundle, case)
+    assert "SHACL shapes for this ontology" in prompt and "Generated SHACL" not in prompt
+
+
+def test_python_check_loop_gives_feedback_and_is_scored_with_gold(tmp_path):
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    case, rules = case_for("Easy", "csv", "easy_001")
+    if not case.expected_solvable:
+        case, rules = case_for("Easy", "csv", "easy_002")
+    solution = solve(case.facts)
+    shelf = next(iter(case.facts["shelves"]))
+    client = FakeLLM([answer_with(case, {book: shelf for book in solution}), answer_for(case)])
+    result = run_case(case, gold_bundle("Easy"), rules, config(tmp_path), check="python", client=client)
+    assert result["loop2_variant"] == "P" and result["validator"] == "python_check"
+    assert result["check"] == "python" and result["prompt_ontology"] == "gold"
+    assert result["rounds"] == 2 and result["outcome"] == "solved" and result["loop_vs_gold"] == "both_pass"
+    assert "Rule" in client.calls[1]["messages"][-1]["content"]
+
+
+def test_python_cli_runs_without_any_loop1_result(tmp_path, monkeypatch):
+    from loop_pipeline.answer_loop import runner
+    monkeypatch.setattr(runner, "LOOP1_SELF", tmp_path / "missing")
+    monkeypatch.setattr(runner, "LOOP1", tmp_path / "missing")
+    case, _ = case_for("Easy", "csv")
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text(answer_for(case) if case.expected_solvable else "UNSOLVABLE", encoding="utf-8")
+    output = runner.main(check="python", argv=["--difficulty", "Easy", "--answer-file", str(answer_file),
+                                               "--output-dir", str(tmp_path / "res")])
+    result = json.loads((output / "easy_001_csv" / "result.json").read_text(encoding="utf-8"))
+    assert result["loop2_variant"] == "P" and result["shape_model"] == "gold"
+    assert result["shape_run"] == "pipeline_input"   # the gold ontology's folder, no Loop 1 run
+    assert result["prompt_ontology"] == "gold" and "_python_check_" in output.name
+
+
+def test_hide_shacl_and_loop_mapping_none_are_refused_with_the_python_check(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text("UNSOLVABLE", encoding="utf-8")
+    base = ["--difficulty", "Easy", "--answer-file", str(answer_file), "--output-dir", str(tmp_path)]
+    for extra in (["--hide-shacl"], ["--loop-mapping", "none"]):
+        with pytest.raises(SystemExit):
+            runner.main(check="python", argv=base + extra)

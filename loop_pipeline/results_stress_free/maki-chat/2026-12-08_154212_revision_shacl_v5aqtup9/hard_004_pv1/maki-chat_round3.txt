@@ -1,0 +1,46 @@
+The SHACL author's files stay as-is (their revision failed their own tests), so I must work with the **unrevised SHACL**. Let me re-analyze what the SHACL's `FILTER NOT EXISTS` actually accepts.
+
+The SHACL accepts topics t1, t2 as compatible iff at least one holds:
+- `?t1 = ?t2` (identical individuals), OR
+- `?t1 :hasParentTopic ?t2` / `?t2 :hasParentTopic ?t1` (direct parent edge), OR
+- `?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p` (shared parent).
+
+**S1** = {Physics, Optics}. Optics has parent Physics. But there is **no** edge Physics→Optics, no shared parent, and they aren't equal. → SHACL flags S1.
+**S4** = {Chemistry, Chemistry, Chemistry}. All equal. → should pass, yet SHACL flags it.
+
+Both failures are **SHACL artifacts** (it can't express "same top-level topic" the way Rule 3 defines it; it only accepts identical / direct-parent / shared-parent). The SHACL author's own revision failed their tests, so the files remain broken — I cannot make a *correct* Rule-3 answer pass this SHACL.
+
+Let me re-derive whether **any** assignment can pass this SHACL while still satisfying the real rules.
+
+- **Physics group** (B3 Physics, B5 Optics, B10 Physics, B11 Physics): Optics is incompatible-with-Physics in the SHACL, so B5 must be **alone** on a shelf. Only S2/S5 have cap 1 → B5 must take one of them.
+- **B2** (Large) **must** be on an Oversized shelf (S2 or S3) — hard rule.
+- **B9** (rare) **must** be on a Special shelf (all except S1) — hard rule.
+- **Chemistry** (B1,B4,B6) and **Biology** (B7,B8,B9) are internally compatible (identical / parent-child), so they can share shelves.
+
+Case analysis:
+- If **B5 → S5** (cap 1, alone): then S2 is free for B2 (Oversized, cap 1, alone). B7,B8,B9 must share **S3** (cap 2) — **overflow**. S4 (cap 3) can't take them together with the 3 Chemistry books (6 > 3).
+- If **B5 → S2** (Oversized, cap 1, alone): then **B2 has no Oversized shelf left** (S3 cap 2 can't hold B2 + any other Biology book, since B2 alone would waste S3 and B7/B8/B9 still need S3+S4 which overflows). B2 is unsatisfiable.
+
+Both cases violate a hard rule (B2's Oversized requirement or shelf capacity). Therefore **no assignment** can simultaneously satisfy Rule 3 (as the SHACL enforces it), Rule 4 (capacity), Rule 5 (B2 oversized) and Rule 6 (B9 special).
+
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: `:Rule3Shape`. Its SPARQL `FILTER NOT EXISTS` only accepts a pair of topics if they are *identical*, in a *direct* parent/child edge, or share a *direct* parent. It does **not** implement "same top-level topic". Concretely:
+- `:Physics` and `:Optics` (Optics' parent is Physics) are rejected, because there is no `Physics→Optics` edge and no shared parent — yet Rule 3 explicitly allows "one is the parent of the other".
+- `:Chemistry` with itself is flagged on S4, which is inconsistent with the `?t1 = ?t2` branch (a SHACL/implementation bug).
+
+What it should check instead: compare the **top-level (root) topic** of each book's topic, i.e. walk `:hasParentTopic` up to a topic that has no parent, and require the two roots to be equal. Equivalently, accept the pair if either topic is an ancestor of the other (transitive `:hasParentTopic*`) or they share an ancestor:
+```
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION { ?t1 :hasParentTopic* ?t2 . }
+    UNION { ?t2 :hasParentTopic* ?t1 . }
+    UNION { ?a :hasParentTopic* ?t1 . ?b :hasParentTopic* ?t2 . FILTER(?a = ?b) }
+}
+```
+(The `+`/`*` path must be applied so that a parent *any* number of levels up counts; the current `+` is applied to the wrong direction/subject and never matches the single-edge parent links between named individuals.)
+
+Because the SHACL author's revised files failed their own tests and remain as-is, and because — under the *enforced* SHACL — no assignment can satisfy Rules 3, 4, 5 and 6 at the same time (B5/Optics forces a cap-1 shelf, which starves B2 of its required Oversized shelf or overflows S3/S4), the problem as validated is unsolvable.
+
+UNSOLVABLE

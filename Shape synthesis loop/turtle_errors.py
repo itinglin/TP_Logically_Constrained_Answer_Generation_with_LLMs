@@ -10,6 +10,8 @@ _LINE = re.compile(r"\bline (\d+)\b")
 _REASON = re.compile(r"Bad syntax \(([^)]*)\)")
 _PREFIX = re.compile(r"[Pp]refix\s+\"?([\w\-]*):?\"?\s+not bound")
 _NEW_SUBJECT = re.compile(r"^(?:[A-Za-z][\w\-]*)?:[\w\-]|^<|^\[|^_:")
+_INLINE_PREFIX = re.compile(r"(?:^|\s)([A-Za-z][\w\-]*)?:\s+(<[^>\s]*>)")
+_PREDICATE = re.compile(r"^(?:a\s|(?:[A-Za-z][\w\-]*)?:[\w\-]+\s|<[^>]*>\s)")
 
 
 def _significant(lines, i):
@@ -54,6 +56,17 @@ def explain(text, error):
         i = line_no - 1
         mark.add(i)
         cur = lines[i]
+        decl = _INLINE_PREFIX.search(_strip_comment(cur))
+        if decl and not cur.lstrip().lower().startswith(("@prefix", "prefix")):
+            # e.g.  sh:prefixes : <http://example.org/bookshelf#> ;
+            name = decl.group(1) or ""
+            hint = (f"Line {line_no} declares the prefix '{name}:' in the middle of a statement "
+                    f"('{decl.group(0).strip()}'). Turtle cannot do that. For a SPARQL query, remove this line "
+                    f"and write the declaration as the first line inside the \"\"\" query instead:\n"
+                    f"      PREFIX {name}: {decl.group(2)}")
+    if line_no and 1 <= line_no <= len(lines) and not hint:
+        i = line_no - 1
+        cur = lines[i]
         prev_i = _significant(lines, i)
         prev = _strip_comment(lines[prev_i]) if prev_i >= 0 else ""
         starts_subject = bool(_NEW_SUBJECT.match(cur)) and not cur[:1].isspace()
@@ -63,6 +76,14 @@ def explain(text, error):
             mark.add(prev_i)
         elif prev_i >= 0 and starts_subject and prev and not prev.endswith((".", "[", "(", ",", ";")):
             hint = f"The statement that ends on line {prev_i + 1} has no final '.'."
+            mark.add(prev_i)
+        elif (prev_i >= 0 and cur[:1].isspace() and _PREDICATE.match(cur.strip())
+              and prev and not prev.endswith((";", ",", "[", "(", "."))
+              and text[: sum(len(l) + 1 for l in lines[:i])].count('"""') % 2 == 0):
+            # e.g. sh:select """ ... """  followed by  sh:message "..." on the next line
+            hint = (f"Line {prev_i + 1} ends a value, and line {line_no} starts the next property of the same "
+                    f"node, but there is no ';' between them. End line {prev_i + 1} with ' ;'"
+                    + (" (after the closing \"\"\")" if prev.endswith('"""') else "") + ".")
             mark.add(prev_i)
         elif text[: sum(len(l) + 1 for l in lines[:i])].count('"""') % 2 == 1:
             hint = 'A """ string (e.g. a SPARQL query) opened before this line is not closed.'
@@ -83,3 +104,4 @@ def describe(what, info):
     if info["context"]:
         out.append("The lines around the error (line numbers of your section):\n" + info["context"])
     return "\n".join(out)
+

@@ -1,0 +1,262 @@
+Let me re-examine the problem. S6 has B4 (Chemistry) and B10 (Chemistry) - both have the same topic. The SHACL query should find them compatible via `?t1 = ?t2`.
+
+Wait, let me re-read the SHACL query more carefully:
+
+```sparql
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+
+This says: the shelf is INVALID if there exists a pair where NONE of the conditions hold. For B4 and B10, both have topic Chemistry. So `?t1 = ?t2` should be true (Chemistry = Chemistry). Therefore `FILTER NOT EXISTS { TRUE }` should be false, meaning the shelf should NOT be flagged.
+
+Unless... the issue is that the validator is treating the `FILTER(?t1 = ?t2)` differently. Let me check if maybe the problem is that I need to explicitly state that Chemistry is its own parent or something? No, that doesn't make sense.
+
+Wait - maybe the issue is that the previous response got cut off and the actual submitted solution had B4 on S4 (with series books) instead of S6. Let me look at what was actually submitted more carefully.
+
+Looking at the previous submission, it seems like B4 was on S4 and B10 was on S6. But S4 has series books (B2, B6, B12), so B4 (non-series) on S4 would violate Rule 7b. And if B4 was on S4, then S6 might have had different books.
+
+Let me re-examine: in my last submission, B4 was on S6 and B10 was on S6. Both Chemistry. This should work. But the validator says S6 has a Rule 3 violation.
+
+Hmm, could there be an issue with the SHACL implementation where `FILTER(?t1 = ?t2)` doesn't work as expected? Let me try putting B4 and B10 on separate shelves to be safe.
+
+But I only have S1 (cap 2), S3 (cap 1), S5 (cap 1), S6 (cap 2) for the remaining 6 books (B3, B4, B5, B7, B9, B10).
+
+If I can't put two Chemistry books together, I need:
+- B4 on one shelf
+- B10 on another shelf
+
+Let me try:
+- S1 (cap 2): B3 (Biology), B9 (Genetics) → compatible (same parent Biology)
+- S3 (cap 1): B5 (Biology)
+- S5 (cap 1): B7 (Biology)  
+- S6 (cap 2): B4 (Chemistry), B10 (Chemistry)
+
+This is what I had. If the validator insists S6 is invalid, maybe I should try:
+- S1 (cap 2): B3 (Biology), B5 (Biology)
+- S3 (cap 1): B7 (Biology)
+- S5 (cap 1): B9 (Genetics)
+- S6 (cap 2): B4 (Chemistry), B10 (Chemistry)
+
+Same issue. Let me try separating the Chemistry books:
+- S1 (cap 2): B3 (Biology), B9 (Genetics)
+- S3 (cap 1): B5 (Biology)
+- S5 (cap 1): B4 (Chemistry)
+- S6 (cap 2): B7 (Biology), B10 (Chemistry) → INCOMPATIBLE!
+
+That won't work. Let me try:
+- S1 (cap 2): B3 (Biology), B5 (Biology)
+- S3 (cap 1): B7 (Biology)
+- S5 (cap 1): B4 (Chemistry)
+- S6 (cap 2): B9 (Genetics), B10 (Chemistry) → INCOMPATIBLE!
+
+Nope. What about:
+- S1 (cap 2): B3 (Biology), B4 (Chemistry) → INCOMPATIBLE!
+
+Hmm. Let me reconsider. Maybe the validator is correct and there's something I'm missing about the topic compatibility.
+
+Actually, wait. Let me re-read Rule 9:
+- Biology (top-level)
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry (top-level)
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+- Physics (top-level)
+- Mechanics: parent Physics
+- Optics: parent Physics
+
+Chemistry is a top-level topic with no parent. Two Chemistry books should be compatible since they have the same topic.
+
+I'm confused why the validator is rejecting S6 with two Chemistry books. Let me just try moving B10 to a different shelf. The only option is to put B10 with B4 on S6, or find another way.
+
+Actually, what if I put B10 on S3 instead of B5?
+- S1 (cap 2): B3 (Biology), B5 (Biology)
+- S3 (cap 1): B10 (Chemistry)
+- S5 (cap 1): B7 (Biology)
+- S6 (cap 2): B4 (Chemistry), B9 (Genetics) → INCOMPATIBLE!
+
+Nope. What about:
+- S1 (cap 2): B3 (Biology), B9 (Genetics)
+- S3 (cap 1): B10 (Chemistry)
+- S5 (cap 1): B5 (Biology)
+- S6 (cap 2): B4 (Chemistry), B7 (Biology) → INCOMPATIBLE!
+
+Still incompatible. The fundamental problem is I have 4 Biology-top books and 2 Chemistry-top books, and I need to distribute them across 4 shelves (S1 cap 2, S3 cap 1, S5 cap 1, S6 cap 2) without mixing topics.
+
+Biology books: B3, B5, B7, B9 (4 books)
+Chemistry books: B4, B10 (2 books)
+
+Shelves: S1(2), S3(1), S5(1), S6(2) = total 6 spots
+
+I need to assign 4 Biology + 2 Chemistry to these shelves without mixing.
+- Chemistry needs 2 spots on the same shelf or 1 spot each on different shelves.
+- If Chemistry takes 2 spots on same shelf: S1 or S6 (cap 2). Then Biology takes remaining 4 spots on S3(1), S5(1), and the other cap-2 shelf.
+- If Chemistry takes 1 spot each: they go on 2 different shelves, each with 1 Chemistry book.
+
+Let me try: Chemistry on S1 (B4) and S6 (B10), Biology fills the rest:
+- S1 (cap 2): B4 (Chemistry), B3 (Biology) → INCOMPATIBLE!
+
+Nope. Chemistry books must be alone or with other Chemistry books.
+
+Option A: Both Chemistry on S6
+- S6: B4, B10 (Chemistry)
+- S1: B3, B5 (Biology)
+- S3: B7 (Biology)
+- S5: B9 (Genetics/Biology)
+
+This is what I had before. The validator rejected S6.
+
+Option B: Both Chemistry on S1
+- S1: B4, B10 (Chemistry)
+- S6: B3, B5 (Biology)
+- S3: B7 (Biology)
+- S5: B9 (Genetics/Biology)
+
+Let me try this - maybe the validator has a quirk with S6 specifically.
+
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Book a rdfs:Class .
+:Shelf a rdfs:Class .
+:Topic a rdfs:Class .
+:Series a rdfs:Class .
+:Size a rdfs:Class .
+:Collection a rdfs:Class .
+
+:hasTopic a rdf:Property ; rdfs:domain :Book ; rdfs:range :Topic .
+:storedOn a rdf:Property ; rdfs:domain :Book ; rdfs:range :Shelf .
+:hasParentTopic a rdf:Property ; rdfs:domain :Topic ; rdfs:range :Topic .
+:hasSeries a rdf:Property ; rdfs:domain :Book ; rdfs:range :Series .
+
+:capacity a rdf:Property ; rdfs:domain :Shelf ; rdfs:range xsd:nonNegativeInteger .
+:bookSize a rdf:Property ; rdfs:domain :Book ; rdfs:range :Size .
+:isRare a rdf:Property ; rdfs:domain :Book ; rdfs:range xsd:boolean .
+:shelfSize a rdf:Property ; rdfs:domain :Shelf ; rdfs:range :Size .
+:collection a rdf:Property ; rdfs:domain :Shelf ; rdfs:range :Collection .
+
+:Normal a :Size .
+:Large a :Size .
+:Oversized a :Size .
+
+:General a :Collection .
+:Special a :Collection .
+
+:Biology a :Topic .
+:MolecularBiology a :Topic ; :hasParentTopic :Biology .
+:Genetics a :Topic ; :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ; :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ; :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ; :hasParentTopic :Physics .
+:Optics a :Topic ; :hasParentTopic :Physics .
+
+:Series1 a :Series .
+
+:B1 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B3 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :storedOn :S1 .
+
+:B5 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :storedOn :S6 .
+
+:B6 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B7 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :storedOn :S3 .
+
+:B8 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B9 a :Book ;
+    :hasTopic :Genetics ;
+    :isRare false ;
+    :storedOn :S5 .
+
+:B10 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B11 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:S1 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity 4 ;
+    :collection :General .
+
+:S5 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized .
+```

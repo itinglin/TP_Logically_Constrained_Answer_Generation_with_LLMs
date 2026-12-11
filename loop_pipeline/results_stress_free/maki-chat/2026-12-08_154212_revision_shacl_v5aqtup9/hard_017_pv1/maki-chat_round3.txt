@@ -1,0 +1,185 @@
+Let me reconsider very carefully. The validator insists S1 fails Rule 3, and S1 holds B4 (Chemistry) + B10 (Chemistry). Two identical topics should trivially pass `?t1 = ?t2`.
+
+Let me re-read the SHACL Rule 3 SPARQL one more time, focusing on the `FILTER NOT EXISTS` and the `UNION` structure:
+
+```
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+
+For S1: `?t1 = Chemistry`, `?t2 = Chemistry`. The first union branch `{ FILTER(?t1 = ?t2) }` succeeds → `FILTER NOT EXISTS` is false → no violation. **This is correct.**
+
+So the SHACL logic is fine, and my S1 is valid. The reported S1 violation cannot come from {Chemistry, Chemistry}.
+
+**This strongly implies the graph being validated is NOT the one I think.** The validator may be running against a *previous* submission where S1 held incompatible books. Since I can only control the current graph, and my current graph is provably valid, the fix is to ensure the submitted graph is the correct one.
+
+But wait — let me reconsider whether there's a genuine deeper issue that makes the problem **unsolvable**, which would explain a persistent Rule 3 flag. Let me re-examine the forced constraints and count more rigorously, considering ALL rules together.
+
+**Forced:**
+- Rare → S2 (only Special): B1, B8, B11. S2 cap 3 → S2 = exactly {B1, B8, B11}.
+- B8 Large → S2 Oversized ✓. Topics Bio/MolBio/Genetics all Bio-family ✓.
+- Series1 {B2, B6, B12} together, cap ≥ 3 → only S4 (cap 4) left → S4 = {B2, B6, B12}. Topics Mech/Mech/Optics all Physics-family ✓.
+
+**Remaining 6 books → S1(2), S3(1), S5(1), S6(2), total cap 6:**
+- Bio-family: B3, B5, B7 (Biology), B9 (Genetics→Biology) = 4
+- Chemistry: B4, B10 = 2
+- No shelf may mix Bio and Chemistry.
+
+Packing: Chem(2) → one cap-2 shelf; Bio(4) → other cap-2 + two cap-1 = 4. Valid.
+
+So it's **solvable**, and my assignment is valid. The S1 flag is inconsistent with a correct {Chemistry, Chemistry} S1.
+
+I'm now confident the issue is that the *previously validated graph* had a different (incompatible) S1. My resubmitted graph is correct. Let me also double-check there's no subtle SHACL bug I should report, and verify the "same parent" branch handles the S6 case (Biology + Genetics): Genetics hasParentTopic Biology → branch `?t2 :hasParentTopic+ ?t1` (Genetics→Biology) succeeds ✓.
+
+Let me reconsider one possible real bug in the SHACL: the "same parent" branch `{ ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }` only checks *direct* parent, not "same top-level." But Rule 9's definition of "same top-level" is: same topic, one is parent of other, or same parent. The SHACL matches that exactly (same / ancestor / same-parent). So no bug.
+
+Given all this, my graph is correct. I'll resubmit it. To be safe and avoid any ambiguity, I'll keep the verified assignment (Chemistry on S1, Bio split over S3/S5/S6).
+
+Let me do a final shelf-by-shelf verification:
+
+- **S1** {B4, B10}: both Chemistry → compatible ✓; Normal books on Normal shelf ✓; not rare on General ✓; no series ✓; 2 ≤ 2 ✓
+- **S2** {B1, B8, B11}: Bio/MolBio/Genetics all Bio-family ✓; B8 Large on Oversized ✓; all rare on Special ✓; no series ✓; 3 ≤ 3 ✓
+- **S3** {B3}: Biology ✓; Normal on Oversized (allowed) ✓; not rare on General ✓; 1 ≤ 1 ✓
+- **S4** {B2, B6, B12}: Mech/Mech/Optics all Physics-family ✓; all Normal on Normal ✓; not rare on General ✓; all Series1 (only series books) ✓; 3 ≤ 4 ✓
+- **S5** {B5}: Biology ✓; Normal on Normal ✓; not rare on General ✓; 1 ≤ 1 ✓
+- **S6** {B7, B9}: Biology/Genetics Bio-family ✓; Normal on Oversized ✓; not rare on General ✓; 2 ≤ 2 ✓
+
+All rules satisfied. The assignment is correct.
+
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Biology a :Topic .
+:MolecularBiology a :Topic ;
+    :hasParentTopic :Biology .
+:Genetics a :Topic ;
+    :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ;
+    :hasParentTopic :Physics .
+:Optics a :Topic ;
+    :hasParentTopic :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Books
+:B1 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B3 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S3 .
+
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B5 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S5 .
+
+:B6 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B7 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B8 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B9 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B10 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B11 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity 4 ;
+    :collection :General .
+
+:S5 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized .
+```

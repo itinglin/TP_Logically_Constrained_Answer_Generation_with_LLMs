@@ -1,0 +1,57 @@
+# One config for Loop 1, Loop 2 or both:   python run_pipeline.py configs/pipeline.toml [--dry-run]
+# Paths are relative to the repository root. MAKI_API_KEY must be set.
+
+[pipeline]
+run = "loop2"            # "loop1" | "loop2" | "both"
+tag = "my_run"           # name of the experiment (Loop 1 folder) and of the pipeline record
+note = ""                # free text stored with the Loop 1 experiment
+# log_dir = "pipeline_runs"   # where {date}_{tag}.json, the record of this pipeline run, is written
+
+# ---------------------------------------------------------------- Loop 1 (run = "loop1" or "both")
+[loop1]
+config = "Shape synthesis loop/configs/self_gate_hard_4models.toml"   # base Loop 1 config ([llm], [run], [gate])
+# Optional overrides of that config:
+# models = ["qwen3.8-27b"]
+# difficulties = ["Hard"]
+# gate = "self"          # "syntax" = check 1 (syntax only) | "self" = check 2 (syntax + own tests) | "gold" = check 3
+# naming = "fixed"       # "fixed" | "free"
+# max_rounds = 8
+# repeats = 1
+
+# ---------------------------------------------------------------- Loop 2 (run = "loop2" or "both")
+[loop2]
+model = "qwen3.8-27b"    # answering model; with run = "both", "same" (default) = each Loop 1 model answers with its own shapes
+difficulty = "Hard"      # with run = "both": leave out to use the level of each Loop 1 run
+cases = ["hard_001"]     # [] = all 20 cases of the level
+variants = ["pv1"]       # Hard wordings: pv1 pv2a pv2b pv2c pv3a pv3b, or "all"; leave out for Easy / Medium (CSV wording)
+max_rounds = 5
+temperature = 0.7
+# max_tokens = 32768
+
+# What checks every answer inside the loop (run = "loop2"; run = "both" always uses "loop1_shacl"):
+#   "python"       the independent Python rule judge (solver.check_assignment), no SHACL
+#   "shacl"        the team's gold SHACL (loop_pipeline/shacl.ttl)
+#   "loop1_shacl"  the SHACL.ttl of a saved Loop 1 run, chosen in [loop2.loop1_run]
+check = "python"
+
+# check = "python" or "shacl": which ontology the answer prompt shows
+#   "gold"   loop_pipeline/pipeline_input/Ontology.ttl (default; no Loop 1 run needed)
+#   "loop1"  the ontology and SHACL of the saved run in [loop2.loop1_run]
+prompt_ontology = "gold"
+
+show_shacl = true        # check = "loop1_shacl": false = variant A (SHACL hidden in the prompt, still checks)
+revision = false         # check = "loop1_shacl": true = variant C+R (needs self-gate Loop 1 runs)
+allow_unverified = false # also use Loop 1 runs that failed their gate (stress test)
+defer_gold = false       # true: no gold score during the run; score afterwards with rescore_loop2.py
+loop_mapping = "call_b"  # free naming: "call_b" (answer writes a ### MAPPING) | "none" (own vocabulary, loop1_shacl only)
+# mapping = "Shape synthesis loop/Loop1_output_self/<model>/free/Hard/<run>/mapping.json"   # optional, call C
+output_dir = "loop_pipeline/results"
+
+# Which saved Loop 1 run to use (run = "loop2" with check = "loop1_shacl" or prompt_ontology = "loop1")
+[loop2.loop1_run]
+shape_model = "qwen3.8-27b"
+gate = "self"            # "syntax" (Loop1_output_syntax) | "self" (Loop1_output_self) | "gold" (Loop1_output)
+naming = "fixed"         # "fixed" | "free"
+run = "all"              # "all" verified runs, or one run folder name, e.g. "2026-12-07_1602_selfgate_27b_r1"
+# bundle = "Shape synthesis loop/Loop1_output_self/qwen3.8-27b/fixed/Hard/2026-12-07_1602_selfgate_27b_r1"
+#                        # an explicit run folder; replaces the four keys above

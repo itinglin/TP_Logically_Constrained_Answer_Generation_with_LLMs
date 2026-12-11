@@ -1,0 +1,353 @@
+Let me reconsider the SHACL Rule 3 logic very carefully, because my S1 = {B4, B10} are both exactly `:Chemistry`, which should trivially satisfy `?t1 = ?t2`.
+
+Re-reading the SPARQL:
+```
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+
+For B4 and B10, both `:Chemistry`: `?t1 = ?t2` → `:Chemistry = :Chemistry` → TRUE. So `FILTER NOT EXISTS` is false → **no violation**. This is logically correct.
+
+So if the validator reports S1 as a Rule 3 violation, and my S1 holds two identical Chemistry books, then the SHACL's `FILTER(?t1 = ?t2)` branch is not behaving as the rules intend. Let me reconsider the rules text:
+
+> Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+B4 and B10 are the **same topic** (`:Chemistry`). So they MUST be compatible. The SHACL's first branch `FILTER(?t1 = ?t2)` is exactly this. 
+
+There's a real possibility the SHACL's SPARQL has a bug where the bare `FILTER` inside a UNION group doesn't work as expected in some SPARQL engines, causing the "same topic" case to be missed. But more likely: **the validator is checking my graph and my S1 truly has two Chemistry books, which should pass.** 
+
+Let me reconsider — maybe the problem is that I'm wrong about which books are compatible. Let me re-read Rule 9 and the topics:
+
+- B4: Chemistry
+- B10: Chemistry
+
+These are literally the same topic. There is no way these are incompatible.
+
+Given the validator persistently flags S1 with Rule 3, and my S1 has two identical Chemistry books, I must consider that the SHACL SPARQL is buggy. Let me examine the SPARQL more carefully for a real bug.
+
+The issue: In SPARQL, a bare `FILTER(?t1 = ?t2)` inside a `{ }` group within a UNION — when `?t1` and `?t2` are both bound to `:Chemistry`, `FILTER(?t1 = ?t2)` should succeed. This is standard.
+
+However, there's a subtle issue: the `FILTER NOT EXISTS` subquery has NO solution modifier of its own — it just checks if the UNION pattern produces a solution. With `FILTER(?t1 = ?t2)` as the first UNION branch, when the topics are equal, it produces a solution (the `FILTER` doesn't add bindings but doesn't fail), so `NOT EXISTS` is false. This is correct SPARQL.
+
+So the SHACL should be correct. But the validator says S1 fails. This means either:
+1. My S1 does NOT actually contain two Chemistry books in the validated graph (maybe the validator merged with a stale graph), OR
+2. The SHACL is buggy.
+
+Since I cannot be 100% sure the validator isn't using a stale/merged graph, but the rules clearly state same-topic books are compatible, let me reconsider whether there's a way to make S1 unambiguously valid by NOT putting two books on it, OR reconsider the whole assignment.
+
+Actually — let me reconsider the entire problem. Maybe the real issue is that I should reconsider whether the problem is **unsolvable** and the S1 flag is a symptom. But I already proved it's solvable.
+
+Let me take a different, safer approach: reconsider whether the SHACL is genuinely buggy, because if `FILTER(?t1 = ?t2)` inside a UNION doesn't work in the validator's engine, then ANY shelf with two books of the *exact same* topic would be falsely flagged. That would be a serious SHACL bug worth reporting.
+
+Let me test this hypothesis against my other shelves:
+- S4: B2 (Mechanics), B6 (Mechanics), B12 (Optics). B2 & B6 are the SAME topic (Mechanics). If the SHACL's "same topic" branch were broken, S4 would ALSO be flagged (B2=B6 same topic). But the validator only flagged S1, not S4.
+
+This is the key insight! S4 has two Mechanics books (same topic) and was NOT flagged. S1 has two Chemistry books (same topic) and WAS flagged. If the "same topic" branch were broken, BOTH would be flagged. Since only S1 is flagged, the SHACL's same-topic branch works fine (S4 passed).
+
+So the SHACL is NOT buggy. Therefore S1 must genuinely contain incompatible books in the validated graph. But I assigned B4 and B10 (both Chemistry) to S1...
+
+Wait. Let me re-examine. Could the validator be checking a DIFFERENT version of my graph where S1 had different books? The validator says "Your solution is not valid yet" — it's checking my latest submission. In my latest submission, S1 = B4, B10 (both Chemistry). 
+
+Unless... the validator is checking the graph and there's a topic I'm misreading. Let me re-verify B4 and B10 topics from the problem:
+- B4: topic Chemistry
+- B10: topic Chemistry
+
+Yes, both Chemistry.
+
+I'm very confused by this. Let me reconsider whether the validator might be using a stale graph from my FIRST submission. In my first submission, I also had S1 = B4, B10. So same thing.
+
+Given the logical certainty that two Chemistry books are compatible, and that S4 (two Mechanics books) passed while S1 (two Chemistry books) failed, there's an inconsistency that points to a SHACL bug OR a stale-graph issue.
+
+Let me reconsider the SHACL once more, very literally, for a bug specific to how it handles the equality. 
+
+Actually, here's a real SPARQL subtlety I missed: In the `FILTER NOT EXISTS` block, the first branch is `{ FILTER(?t1 = ?t2) }`. A `FILTER` with no triple pattern in a group... In strict SPARQL, a group `{ FILTER(...) }` with no solution pattern is technically a "group graph pattern" that produces the empty solution set when there are no variables bound by triples. Actually no — `FILTER` alone in a group: the group has no triple patterns, so it produces one "solution" (the current bindings) if the FILTER passes. This is standard and works.
+
+Hmm, but actually there IS a known SPARQL gotcha: a bare `FILTER` in a subquery/group with no triple patterns can behave inconsistently across engines. Some engines treat `{ FILTER(?x = ?y) }` as producing no solution because there's no triple to match, making the UNION branch never succeed. If that's the case, then the "same topic" branch is effectively dead.
+
+If the "same topic" branch is dead, then:
+- S1 (Chemistry, Chemistry): same topic → branch dead → other branches: `?t2 hasParentTopic+ ?t1`? Chemistry has no parent → no. `?t1 hasParentTopic+ ?t2`? no. `?t1 hasParentTopic ?p, ?t2 hasParentTopic ?p`? Chemistry has no parent → no. So FILTER NOT EXISTS = TRUE → **VIOLATION**. ✓ matches!
+- S4 (Mechanics, Mechanics, Optics): 
+  - B2 (Mechanics) vs B6 (Mechanics): same topic → branch dead → other branches: Mechanics hasParentTopic Physics, so `?t1 hasParentTopic ?p (Physics), ?t2 hasParentTopic ?p (Physics)` → same parent Physics → SUCCESS → compatible. ✓
+  - B2 (Mechanics) vs B12 (Optics): same parent Physics → compatible ✓
+  - So S4 passes via the "same parent" branch, NOT the "same topic" branch. ✓ matches (not flagged)!
+
+THIS IS IT. The SHACL's "same topic" branch `{ FILTER(?t1 = ?t2) }` is broken (dead) in the validator's SPARQL engine because a bare FILTER in a group with no triple patterns produces no solution. 
+
+- S1 (two identical Chemistry topics, which has NO parent) fails because the only applicable branch (same topic) is dead.
+- S4 (two identical Mechanics topics) passes because Mechanics HAS a parent (Physics), so the "same parent" branch catches it.
+
+This perfectly explains why S1 is flagged but S4 is not. **The SHACL is buggy.** The rules explicitly state "they are the same topic" is a compatibility condition, but the SHACL's implementation of that branch is broken.
+
+This is a genuine SHACL bug. I should report it via SHACL REVISION REQUEST. The fix: the same-topic check should be a proper pattern, not a bare FILTER in a group.
+
+The correct SPARQL for the compatibility check should be:
+```
+FILTER NOT EXISTS {
+    { BIND(?t1 AS ?same) . FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 :hasParentTopic+ ?t1 . }
+    UNION
+    { ?t1 :hasParentTopic+ ?t2 . }
+    UNION
+    { ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p . }
+}
+```
+Or better, use `VALUES`/a proper approach. Actually the cleanest fix is to make the first branch reference the variables in a way that produces a solution, e.g.:
+```
+{ ?t1 :hasParentTopic ?dummy . FILTER(?t1 = ?t2) }  # no, that requires a parent
+```
+The real fix is that `FILTER(?t1 = ?t2)` alone in a group needs to be combined with something that yields a solution. The standard trick is to use `BIND` or to restructure. Actually, the simplest correct fix: the equality check should be done OUTSIDE the UNION, e.g.:
+```
+FILTER( ?t1 = ?t2 || EXISTS{...} )
+```
+But the cleanest minimal fix that keeps the structure: replace the bare `{ FILTER(?t1 = ?t2) }` with a form that produces a solution when equal. Since `?t1` and `?t2` are already bound, the issue is the empty group. A common working form is:
+```
+{ BIND(1 AS ?x) . FILTER(?t1 = ?t2) }
+```
+`BIND` produces a solution, then FILTER checks equality.
+
+Now, the question: should I just resubmit the same (correct) graph and report the SHACL bug, or should I change my assignment to avoid the S1 same-topic situation?
+
+My assignment IS correct per the rules. Two Chemistry books on S1 is valid. The SHACL is buggy. I should:
+1. Report the SHACL bug (SHACL REVISION REQUEST).
+2. Resubmit my correct graph.
+
+But wait — the instructions say the SHACL author "decides whether to revise it; revised files must pass the author's own tests." If the SHACL is NOT revised before my answer is checked, then my correct graph will still be flagged as invalid by the buggy SHACL. 
+
+To be safe, I could ALSO make my assignment robust to the buggy SHACL by avoiding the "same topic with no parent" case on a shelf. But Chemistry is a top-level topic with no parent. If I put two Chemistry books together, the buggy SHACL flags it. 
+
+Is there a way to assign the 6 remaining books (4 Bio-family, 2 Chem) to S1(2),S3(1),S5(1),S6(2) such that NO shelf has two books of the same parent-less topic?
+
+The two Chemistry books (B4, B10) are both top-level Chemistry (no parent). If they're on the same shelf, the buggy SHACL flags it (same topic, no parent to fall back on). To avoid this, I'd need to split them onto DIFFERENT shelves.
+
+But if I split B4 and B10 onto different shelves, each shelf has only ONE Chemistry book. A single book's shelf has no pair, so Rule 3's pair check doesn't trigger. That would avoid the bug.
+
+Let me reconsider: can I split the two Chemistry books onto different shelves?
+- Chemistry books: B4, B10 (2 books)
+- Bio-family: B3, B5, B7, B9 (4 books)
+- Shelves: S1(2), S3(1), S5(1), S6(2)
+
+If I split Chem: put B4 on one shelf, B10 on another.
+- S1(2): could be {B4 (Chem), one Bio}? NO — Chem and Bio incompatible. So S1 with a Chem book can only hold Chem books. If B4 is alone on S1 (cap 2, only 1 book), that's fine (no pair). But then S1 has 1 book, wasting 1 capacity.
+- Actually, if B4 is on S1 alone (1 of 2), and B10 is on S6 alone (1 of 2), then the 4 Bio books go where? S3(1), S5(1), and... S1 has 1 free slot but it's a Chem shelf. S6 has 1 free slot but it's a Chem shelf. So Bio books can only go on S3(1) and S5(1) = 2 slots, but there are 4 Bio books. Doesn't fit.
+
+So splitting Chem doesn't work because it wastes the cap-2 shelves' second slots for Bio.
+
+Alternative: keep the two Chem books together on a cap-2 shelf (S1 or S6), and 4 Bio on the rest. This is the only valid packing. But it triggers the buggy SHACL on the Chem shelf.
+
+So I'm stuck between:
+(a) My correct assignment (Chem together) → flagged by buggy SHACL.
+(b) No valid assignment avoids the buggy SHACL's false positive, because the two parent-less Chemistry books MUST be together (only cap-2 shelves can hold them without mixing with Bio, and splitting them wastes capacity).
+
+Wait, let me double check (b). The two Chem books are the only Chem books. They must go on shelves that don't also hold Bio. The shelves are S1(2), S3(1), S5(1), S6(2). 
+
+To hold 2 Chem books without Bio, I need either:
+- One cap-2 shelf for both (S1 or S6), OR
+- Two cap-1 shelves (S3, S5) for one each.
+
+Option: Chem on S3 (B4) and S5 (B10) — two cap-1 shelves, one Chem each. Then Bio (4 books) on S1(2) and S6(2) = 4 slots. 
+- S1: 2 Bio books. S6: 2 Bio books.
+- Bio books: B3, B5, B7 (Biology), B9 (Genetics). 
+  - S1: {B3, B5} both Biology (same topic, no parent) → buggy SHACL flags S1 again!
+  - S6: {B7, B9} Biology + Genetics (same parent Biology) → passes via same-parent branch.
+
+So S1 with two Biology books (same topic, no parent) would ALSO be flagged by the buggy SHACL. Same problem.
+
+So ANY shelf with two books of the same parent-less top-level topic (Chemistry or Biology) gets falsely flagged. Since I have 4 Bio-family books (3 Biology + 1 Genetics) and 2 Chemistry, and the shelves force at least one shelf to have two same-top-level books...
+
+Let me check: can I arrange so that NO shelf has two books of the exact same parent-less topic?
+- Biology (no parent): B3, B5, B7 (3 books)
+- Genetics (parent Biology): B9 (1 book)
+- Chemistry (no parent): B4, B10 (2 books)
+
+To avoid two Biology on the same shelf, I'd need to spread B3, B5, B7 across 3 different shelves, each paired with a Genetics or kept alone. But there are only 4 shelves and 6 books.
+
+Shelves: S1(2), S3(1), S5(1), S6(2).
+- If each Biology book is on a separate shelf: B3→S3(1, alone), B5→S5(1, alone), B7→S1 or S6.
+- B9 (Genetics) can pair with a Biology book (same parent) → e.g., B7+B9 on S6.
+- B4, B10 (Chemistry) must be together (no other Chem, and can't pair with Bio) → S1(2) = {B4, B10} → two Chemistry (same topic, no parent) → flagged.
+
+So Chemistry MUST be together on a cap-2 shelf → flagged. There's no way around it because there are exactly 2 Chemistry books and they can't be split without wasting capacity (as shown).
+
+Therefore: **The problem as specified, with the buggy SHACL, has no assignment that passes the buggy SHACL.** But the problem IS solvable per the actual rules (my original assignment is valid).
+
+This is a SHACL bug, not a real unsolvability. I should report it clearly. The correct action:
+1. Report the SHACL REVISION REQUEST (the same-topic branch is broken).
+2. Provide my correct assignment.
+
+But if the SHACL is not revised, my correct graph fails the buggy check. The instructions say the author "decides whether to revise it." I'll report the bug and provide the correct graph. If the author fixes the SHACL, my graph passes. If not, there's genuinely no graph that passes the buggy SHACL (as I proved), which would make it "unsolvable" only due to the SHACL bug.
+
+Actually, let me reconsider the instructions: "If there is no solution (Rule 8): explain why, then end with a last line that contains only the word UNSOLVABLE." Rule 8 is about the actual rules, not the SHACL. My assignment satisfies all actual rules. So it's NOT unsolvable per Rule 8.
+
+The right move: report the SHACL bug (SHACL REVISION REQUEST) and submit my correct graph. The SHACL author should fix the broken same-topic branch. Once fixed, my graph passes.
+
+Let me write the SHACL REVISION REQUEST precisely, quoting the rules text, and identify the exact bug and fix.
+
+The rules text (Rule 3): "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+The bug: In `:Rule3Shape`, the SPARQL's first UNION branch `{ FILTER(?t1 = ?t2) }` is a bare FILTER in a group with no triple pattern. In the validator's SPARQL engine, this produces no solution (empty group), so the "same topic" compatibility case is never matched. This causes shelves holding two books of the exact same parent-less top-level topic (e.g., two `:Chemistry` books, or two `:Biology` books) to be falsely flagged as Rule 3 violations. Shelves with two books of the same topic that HAS a parent (e.g., two `:Mechanics` books, same parent `:Physics`) pass via the "same parent" branch, which is why S4 was not flagged but S1 was.
+
+The fix: make the same-topic branch produce a solution when `?t1 = ?t2`, e.g. `{ BIND(?t1 AS ?sameTopic) . FILTER(?t1 = ?t2) }` or restructure to `FILTER(?t1 = ?t2 || EXISTS{...})`.
+
+Now let me finalize. I'll provide the SHACL REVISION REQUEST and my correct graph.
+
+Let me do one final full verification of my graph against all rules (assuming the SHACL is fixed correctly):
+
+- **S1** {B4, B10}: Chemistry, Chemistry → same topic ✓ compatible. Normal on Normal ✓. Not rare, General ✓. No series ✓. 2≤2 ✓.
+- **S2** {B1, B8, B11}: Biology, MolecularBiology(→Biology), Genetics(→Biology) → all same top-level Biology ✓. B8 Large on Oversized ✓. All rare on Special ✓. No series ✓. 3≤3 ✓.
+- **S3** {B3}: Biology. Normal on Oversized ✓. Not rare, General ✓. 1≤1 ✓.
+- **S4** {B2, B6, B12}: Mechanics, Mechanics, Optics → all same top-level Physics ✓. Normal on Normal ✓. Not rare, General ✓. All Series1, only series books ✓. 3≤4 ✓.
+- **S5** {B5}: Biology. Normal on Normal ✓. Not rare, General ✓. 1≤1 ✓.
+- **S6** {B7, B9}: Biology, Genetics(→Biology) → same top-level Biology ✓. Normal on Oversized ✓. Not rare, General ✓. 2≤2 ✓.
+
+All 12 books assigned once. All rules satisfied. This is the correct solution.
+
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent." (Rule 3)
+
+What is wrong: `:Rule3Shape`'s SPARQL. The first UNION branch `{ FILTER(?t1 = ?t2) }` is a bare `FILTER` inside a group that has no triple pattern. In the validator's SPARQL engine such a group yields no solution, so the "they are the same topic" compatibility case is never matched. Result: any shelf holding two books of the exact same parent-less top-level topic (e.g. two `:Chemistry` books, or two `:Biology` books) is falsely reported as a Rule 3 violation. Shelves holding two books of the same topic that *has* a parent (e.g. two `:Mechanics` books, same parent `:Physics`) are not flagged because they match the "same parent" branch — which is why S4 passed while S1 (two `:Chemistry` books) was flagged.
+
+What it should check instead: the same-topic branch must actually produce a solution when `?t1 = ?t2`. For example replace `{ FILTER(?t1 = ?t2) }` with `{ BIND(?t1 AS ?sameTopic) . FILTER(?t1 = ?t2) }`, or restructure the whole compatibility test as `FILTER( ?t1 = ?t2 || EXISTS{ ?t2 :hasParentTopic+ ?t1 } || EXISTS{ ?t1 :hasParentTopic+ ?t2 } || EXISTS{ ?t1 :hasParentTopic ?p . ?t2 :hasParentTopic ?p } )`.
+
+My assignment is valid per the rules; the S1 "violation" is a false positive from this SHACL bug.
+
+```turtle
+@prefix : <http://example.org/library#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+:Biology a :Topic .
+:MolecularBiology a :Topic ;
+    :hasParentTopic :Biology .
+:Genetics a :Topic ;
+    :hasParentTopic :Biology .
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:InorganicChemistry a :Topic ;
+    :hasParentTopic :Chemistry .
+:Physics a :Topic .
+:Mechanics a :Topic ;
+    :hasParentTopic :Physics .
+:Optics a :Topic ;
+    :hasParentTopic :Physics .
+
+# Series
+:Series1 a :Series .
+
+# Books
+:B1 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B2 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B3 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S3 .
+
+:B4 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B5 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S5 .
+
+:B6 a :Book ;
+    :hasTopic :Mechanics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+:B7 a :Book ;
+    :hasTopic :Biology ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B8 a :Book ;
+    :hasTopic :MolecularBiology ;
+    :bookSize :Large ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B9 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S6 .
+
+:B10 a :Book ;
+    :hasTopic :Chemistry ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :storedOn :S1 .
+
+:B11 a :Book ;
+    :hasTopic :Genetics ;
+    :bookSize :Normal ;
+    :isRare true ;
+    :storedOn :S2 .
+
+:B12 a :Book ;
+    :hasTopic :Optics ;
+    :bookSize :Normal ;
+    :isRare false ;
+    :hasSeries :Series1 ;
+    :storedOn :S4 .
+
+# Shelves
+:S1 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Normal ;
+    :collection :General .
+
+:S2 a :Shelf ;
+    :capacity 3 ;
+    :shelfSize :Oversized ;
+    :collection :Special .
+
+:S3 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+
+:S4 a :Shelf ;
+    :capacity 4 ;
+    :shelfSize :Normal ;
+    :collection :General .
+
+:S5 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal ;
+    :collection :General .
+
+:S6 a :Shelf ;
+    :capacity 2 ;
+    :shelfSize :Oversized ;
+    :collection :General .
+```
