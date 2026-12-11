@@ -6,6 +6,8 @@
 #   B  gold-gate path at verifier level 2, v1  (PR #38; the LLM's own examples decide)
 #   C  self gate, prompt v2 + own mutations    (action plan steps 3 and 4)
 #   D  verifier level 2, prompt v2
+#   F  as D, the LLM writes a SPEC + rule queries, compile_spec.py writes the SHACL (method 5)
+#   G  as D, the LLM writes a SPEC + template calls (method 6)   e.g. CONDITIONS="F G" bash run_action_plan.sh
 #
 # Usage (repo root, MAKI_API_KEY set):
 #   bash run_action_plan.sh                    # all conditions, then scoring + summary

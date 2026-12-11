@@ -15,15 +15,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "Shape synthesis loop" / "results"
-SYNTAX_STAGES = {"format", "ontology_syntax", "shacl_syntax", "sparql_syntax", "meta_shacl", "examples_syntax"}
+SYNTAX_STAGES = {"format", "spec_format", "ontology_syntax", "shacl_syntax", "sparql_syntax", "meta_shacl", "examples_syntax"}
 # Gold failure kinds that are about the "Properties" part (type, cardinality, allowed values), not rule logic
 STRUCTURAL = re.compile(r"(literal|as_string|missing_capacity|two_|invalid_|not_boolean|negative_capacity)")
 CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",
-              "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2"}
+              "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2",
+              "F": "level 2, prompt v2, SPEC + rule queries", "G": "level 2, prompt v2, SPEC + templates"}
 
 
 def runs(tag):
-    pattern = re.compile(rf"_{re.escape(tag)}_([A-D])_(.+)$")
+    pattern = re.compile(rf"_{re.escape(tag)}_([A-Z])_(.+)$")
     for exp in sorted(RESULTS.glob(f"*_{tag}_*")):
         m = pattern.search(exp.name)
         if not m:
@@ -67,7 +68,7 @@ def main():
            "|---|---|---|---|---|---|---|---|---|---|"]
     for (c, model), rs in sorted(groups.items()):
         golds = [r["gold"] for r in rs if r["gold"]]
-        out.append(f"| {c} ({CONDITIONS[c]}) | {model} | {len(rs)} | {sum(bool(r['verified']) for r in rs)} | "
+        out.append(f"| {c} ({CONDITIONS.get(c, c)}) | {model} | {len(rs)} | {sum(bool(r['verified']) for r in rs)} | "
                    f"{mean([g.get('rules_ok') for g in golds])} | {sum(bool(g.get('gold_gate_passed')) for g in golds)} | "
                    f"{mean([r['rounds'] for r in rs])} | {mean([r['syntax_rounds'] for r in rs])} | "
                    f"{mean([len(r['structural']) for r in rs if r['gold']])} | {mean([len(r['logic']) for r in rs if r['gold']])} |")

@@ -74,6 +74,7 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 | `[run] repeats` | independent runs per model and difficulty (self gate: each kept in its own folder) |
 | `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping (from call A with the gold gate; with the self gate call B writes it in Loop 2) |
 | `[run] fact_rules` | `false` (recommended): only rule shapes; the `problem:` shapes are added in Loop 2 |
+| `[run] generation` | `"full"` (default): the LLM writes the SHACL; `"spec"` / `"spec_templates"`: it writes a SPEC that `compile_spec.py` compiles (methods 5 / 6, below) |
 | `[run] unstick_temperature` | Temperature after the LLM repeats its previous reply, kept until the gate result changes |
 | `[gate] level` | Verifier level 1, 2 or 3 (default 3), see below |
 | `[gate] audit_level3` | Level 1 only: score the final files once with the full test battery |
@@ -97,6 +98,41 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 ```
 
 4. Repeat until the gate passes or `max_rounds` is reached.
+
+## Methods 5 and 6: the LLM writes a SPEC, a compiler writes the SHACL
+
+With `[run] generation = "spec"` (method 5, `configs/plan_F_spec.toml`) or `"spec_templates"` (method 6,
+`configs/plan_G_spec_templates.toml`) the LLM writes no SHACL. Its reply has `### ONTOLOGY`, a `### SPEC`
+JSON block and `### RULES`; `compile_spec.py` turns them into the SHACL that the gate, the level-3 audit
+and publishing use (`round{n}_shacl.ttl`; the raw SPEC is kept as `round{n}_spec.json` and `final/Spec.json`).
+
+```json
+{"properties": {"capacity": {"subject": "Shelf", "value": "xsd:integer", "min": 1, "max": 1,
+                             "minInclusive": 0, "rule": "4"},
+                "bookSize": {"subject": "Book", "value": "BookSize", "max": 1, "oneOf": ["Normal", "Large"],
+                             "default": "Normal", "rule": "5"}},
+ "rules": [{"id": "4", "focus": "Shelf", "template": "count_at_most",
+            "params": {"path": "storedOn", "limit": "capacity"}}]}
+```
+
+- **Properties** compile to SHACL Core: `min` -> `sh:minCount`, `max` -> `sh:maxCount`, a class value ->
+  `sh:class` + `sh:nodeKind sh:IRI`, an xsd value -> `sh:datatype` (+ `sh:minInclusive` / `sh:maxInclusive`),
+  `oneOf` -> `sh:in`, each with `sh:description "Rule N"`.
+- **Method 5:** every rule clause is a block in `### RULES` (`#### Rule 7, clause 2`, `focus:`, `message:`
+  and a ```` ```sparql ```` `SELECT $this WHERE {...}`); the compiler adds the PREFIX lines and wraps it in an
+  `sh:SPARQLConstraint` with `sh:description "Rule 7, clause 2"`.
+- **Method 6:** every rule clause is a template call in the SPEC's `"rules"`. The library is domain-generic:
+  `count_at_most`, `if_then_via`, `group_same_target`, `homogeneous_target`, `compatible_via_hierarchy`
+  (documented in `compile_spec.TEMPLATES`). The escape hatch `"template": "custom"` takes a query as in
+  method 5; how often it is used is in `stats.jsonl` and `status.json` (`spec_stats.custom_rules`).
+- Before compiling, static checks compare the SPEC with the ontology (min > max, a default outside `oneOf`,
+  unknown classes / properties / individuals, a value type that is not the property's `rdfs:range`, unknown
+  templates or parameters). Their problems, and JSON / JSON Schema errors, go back to the LLM with the SPEC
+  path (`SPEC properties.capacity: ...`), without running the gate (`failed_stage` `spec_format` /
+  `spec_check`). Gate feedback ends with the SPEC entries of the failing rules.
+- Works with fixed and free naming and with all gates (gold levels 1-3, self, syntax), but not with
+  `fact_rules = true` (rejected by `load_config`). Gold-gate results are published to
+  `Loop1_output/{model}/[free-mapping/]{generation}/verifier_level{n}/{difficulty}/`.
 
 ## Verifier levels
 
@@ -171,6 +207,7 @@ Loop1_output/{model}/verifier_level{n}/{level}/   final ontology + SHACL (+ stat
 | `self_gate.py` | the self-test gate (`gate = "self"`) and the syntax gate (`gate = "syntax"`): no gold knowledge |
 | `evaluate_shapes.py` | scores a Loop 1 result with the gold gate, without feedback |
 | `prompts.py`, `feedback.py` | the prompt and reading the reply; the feedback text |
+| `compile_spec.py` | methods 5 / 6: SPEC schema, static checks, template library, SPEC -> SHACL compiler |
 | `run_gate.py` | the gate |
 | `check_ontology.py` | gate step 1 |
 | `scenario.py`, `mutations.py`, `checker.py` | random worlds, test answers, the independent judge |
