@@ -40,7 +40,7 @@ from loop_pipeline.loop_checker import FENCE, claims_unsolvable, extract_turtle,
 
 from .checking import AnswerChecker
 from .problems import ROOT
-from .vocabulary import Vocabulary, ontology_namespace
+from .vocabulary import Vocabulary, loop1_source_dir, ontology_namespace
 
 SHAPES_DIR = ROOT / "Shape synthesis loop"
 TESTS_FILE = "Tests.md"
@@ -97,6 +97,24 @@ Decide yourself, based on the rules text, whether your files need a change.
 - If no change is needed, name the exact sentence of the rules text that your shape checks and say,
   with the triples of the answer, why your SHACL is right. End your reply with a last line containing
   only KEEP."""
+
+
+def loop1_tests_file(directory, status):
+    """The own examples C+R checks a revision with, or None.
+
+    Self-gate bundle: its Tests.md. Gold-gate path at verifier level 2: the EXAMPLES section of the round
+    the bundle was published from (round<from_round>_examples.md); it uses the same "#### Rule <n> valid"
+    format as Tests.md. No gold knowledge either way: these are the Loop 1 model's own examples.
+    """
+    directory = Path(directory)
+    if (directory / TESTS_FILE).is_file():
+        return directory / TESTS_FILE
+    if status.get("gate", "gold") == "gold" and status.get("verifier_level") == 2 and status.get("from_round"):
+        source = loop1_source_dir(directory, status)
+        examples = source / f"round{status['from_round']}_examples.md" if source else None
+        if examples is not None and examples.is_file():
+            return examples
+    return None
 
 
 def load_shape_modules():
@@ -200,10 +218,12 @@ class RevisionChecker:
     def __init__(self, bundle, case, rules, work_dir, *, client=None, max_gate_rounds=3,
                  temperature=0.2, meta_shacl=True, inference="light", score_vocabulary=None,
                  defer_gold=False):
-        tests_file = bundle.ontology.parent / TESTS_FILE
-        if bundle.status.get("gate") != "self" or not tests_file.is_file():
-            raise ValueError(f"{bundle.ontology.parent}: C+R needs a Loop 1 result of the self-test gate "
-                             f"with {TESTS_FILE}")
+        tests_file = loop1_tests_file(bundle.ontology.parent, bundle.status)
+        if tests_file is None:
+            raise ValueError(f"{bundle.ontology.parent}: C+R needs the Loop 1 model's own examples: a self-test "
+                             f"gate result with {TESTS_FILE}, or a verifier-level-2 result whose "
+                             "round<n>_examples.md is next to its final/ folder")
+        self.tests_file = tests_file
         self.self_gate, self.prompts = load_shape_modules()
         self.difficulty = bundle.status["difficulty"]
         self.naming = bundle.status["naming"]
@@ -347,8 +367,10 @@ class RevisionChecker:
         elif entry["decision"] is None:
             entry["decision"] = "rejected"
 
-        status = {**self.original.status, "verified": entry["accepted"], "outcome": f"revision_{entry['decision']}",
-                  "revision_of": self.original.name, "revision": number, "case": self.case.label}
+        status = {**{k: v for k, v in self.original.status.items() if k != "level3_score"},
+                  "verified": entry["accepted"], "outcome": f"revision_{entry['decision']}",
+                  "revision_of": self.original.name, "revision": number, "case": self.case.label,
+                  "revision_gate": "self"}   # a revision is always checked with the self-test gate
         (directory / "status.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
         if entry["accepted"]:
             self.tests = accepted[1]

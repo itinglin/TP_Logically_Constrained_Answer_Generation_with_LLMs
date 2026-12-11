@@ -21,8 +21,8 @@ from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, 
 from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
 from .problems import PIPELINE, ROOT, VARIANTS, ProblemCase
-from .revision import REVISION_INSTRUCTIONS, TESTS_FILE, RevisionChecker, contains_answer
-from .vocabulary import ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
+from .revision import REVISION_INSTRUCTIONS, RevisionChecker, contains_answer, loop1_tests_file
+from .vocabulary import TRUSTED_SHACL, ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
 
 LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
 LOOP1_SELF = ROOT / "Shape synthesis loop" / "Loop1_output_self"  # Loop 1 with the self-test gate
@@ -130,6 +130,29 @@ def resolve_check(check, gold_in_loop):
     return check
 
 
+def shape_metadata(bundle):
+    """Where the Loop 1 files of a run come from (result.json), so rescoring and summaries can find them."""
+    if is_gold_bundle(bundle):
+        return {"shape_dir": None, "shacl_file": bundle.shacl.name, "trusted_shacl": False}
+    directory = bundle.ontology.parent.resolve()
+    decision_file = directory / "decision.json"
+    decision = json.loads(decision_file.read_text(encoding="utf-8")) if decision_file.is_file() else {}
+    trusted = bundle.shacl.name == TRUSTED_SHACL
+    parts = directory.parts
+    experiment = bundle.status.get("experiment_id")
+    if experiment is None and "results" in parts:   # results/<experiment>/<model>/<level>[/run<n>]/final
+        experiment = parts[len(parts) - 1 - parts[::-1].index("results") + 1]
+    return {
+        "shape_dir": str(directory),
+        "shape_experiment": experiment,
+        "shape_verifier_level": bundle.status.get("verifier_level"),
+        "shacl_file": bundle.shacl.name,
+        "trusted_shacl": trusted,
+        "loop1_decision": decision.get("decision"),
+        "trusted_rules": decision.get("trusted_rules") if trusted else None,
+    }
+
+
 def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client=None, show_shacl=True,
              revisable=False, score_vocabulary=None, defer_gold=False):
     """Run the shared feedback loop and judge its final answer.
@@ -182,6 +205,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
+    run_info.update(shape_metadata(bundle))
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
         system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable),
@@ -270,6 +294,9 @@ def build_parser(check, revisable=False):
     parser.add_argument("--allow-unverified", action="store_true",
                         help="Accept a Loop 1 run that did not pass its gate (use with --shape-run; the decision "
                              "which runs may go to Loop 2 is made before, see loop1_decision.py)")
+    parser.add_argument("--use-trusted", action="store_true",
+                        help="use SHACL_trusted.ttl of the Loop 1 run (a 'partial' run without the shapes of its "
+                             "failed rules, written by loop1_decision.py) instead of SHACL.ttl, if it has one")
     parser.add_argument("--defer-gold", action="store_true",
                         help="no gold score while the run is going on; score afterwards with rescore_loop2.py")
     parser.add_argument("--hide-shacl", action="store_true",
@@ -317,9 +344,13 @@ def prepare(args, parser, check, revisable=False):
         if args.naming == "free":
             bundle_dir /= "free-mapping"
         bundle_dirs = [bundle_dir / level]
-    if revisable and not all((Path(d) / TESTS_FILE).is_file() for d in bundle_dirs):
-        parser.error(f"C+R checks a revision with the Loop 1 self-tests: use --shape-gate self "
-                     f"(Loop 1 results with {TESTS_FILE}).")
+    def tests_of(directory):
+        status_file = Path(directory) / "status.json"
+        status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.is_file() else {}
+        return loop1_tests_file(directory, status)
+    if revisable and not all(tests_of(d) for d in bundle_dirs):
+        parser.error("C+R checks a revision with the Loop 1 model's own examples: use --shape-gate self "
+                     "(Loop 1 results with Tests.md) or --bundle with a verifier-level-2 final/ folder.")
     if args.mapping and not args.mapping.is_file():
         parser.error(f"Mapping not found: {args.mapping}")
     if args.mapping and len(bundle_dirs) > 1:
@@ -335,7 +366,8 @@ def prepare(args, parser, check, revisable=False):
             bundles = [gold_bundle(level)]
         else:
             bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
-                                        require_verified=not args.allow_unverified) for d in bundle_dirs]
+                                        require_verified=not args.allow_unverified,
+                                        use_trusted=args.use_trusted) for d in bundle_dirs]
         score_vocabulary = None
         if own:
             if any(b.status["naming"] != "free" for b in bundles):

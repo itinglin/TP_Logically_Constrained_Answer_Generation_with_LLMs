@@ -47,6 +47,7 @@ Newest first. Details and hand-off notes are in [HANDOFF_loop2_self_gate.md](HAN
 
 | Date | Change |
 |---|---|
+| 2026-12-11 | **Loop 2 on any Loop 1 bundle folder** (branch `loop2/level2-bundles`), e.g. the gold-gate runs at verifier level 2 with prompt v2 (action plan D). `loop1_decision.py --bundle <final dir>` decides from the run's own gate (`status.json` `verified`, else its own gate report), never from `level3_score`. `LOOP1_BUNDLE=<dir> bash run_loop2_self.sh <model>` runs C and C+R on it; `USE_TRUSTED=1` uses `SHACL_trusted.ttl` of a partial run. [run_loop2_action_plan.sh](run_loop2_action_plan.sh) runs every bundle of a tag and summarizes into `analysis_level2/<tag>/`. See [Loop 2 on a Loop 1 bundle folder](#loop-2-on-a-loop-1-bundle-folder-eg-verifier-level-2). |
 | 2026-12-09 | **One TOML for Loop 1, Loop 2 or both** ([run_pipeline.py](run_pipeline.py), example [configs/pipeline.toml](configs/pipeline.toml)). **Check 1, the syntax gate** (`gate = "syntax"`): Loop 1 accepts the shapes once the ontology and the SHACL are well-formed, with no self-tests (output in `Loop1_output_syntax/`). **Loop 2 check options** when Loop 2 runs on its own: the independent Python judge (new `python_check_loop`, variant P), the gold SHACL, or the SHACL of a saved Loop 1 run. With the Python or gold check the prompt shows the gold ontology by default (`--prompt-ontology gold`), so no Loop 1 run is needed. |
 | 2026-12-08 | **Loop 1 self-gate runs, Loop 2 C / C+R, stress test** (merge of `loop2-self-gate-cr`). Loop 1 runs with the self-test gate for 4 models (Hard, fixed and free naming). New decision point [loop1_decision.py](loop1_decision.py). Loop 2 runs variants C and C+R on these shapes with [run_loop2_self.sh](run_loop2_self.sh). Free naming runs in the model's own vocabulary (`--loop-mapping none`). All gold scoring is deferred (`--defer-gold`) and done afterwards with [rescore_loop2.py](rescore_loop2.py). The **stress test** gives Loop 2 shapes that *failed* their own tests. New summaries: [summarize_loop2_self.py](summarize_loop2_self.py), output in `analysis_self/`, `analysis_self_free/` and `analysis_stress_free/`. |
 | 2026-12-08 | **C+R v2 prompts** in `loop_pipeline/answer_loop/revision.py`. The author (call A') sees the answer graph and every violation. It must add an answer that its SHACL wrongly rejects to `Tests.md`, and it must name the rule sentence when it keeps the files (KEEP). Call B may request a revision only with evidence. The runs listed below still used the v1 prompts. |
@@ -87,6 +88,7 @@ run_pipeline.py                 new  one TOML runs Loop 1, Loop 2 or both (confi
 loop1_decision.py               new  decision point: which Loop 1 runs go to Loop 2
 run_loop2_ac.sh                 new  Loop 2 C + A for one model (gold-gate shapes)
 run_loop2_self.sh               new  whole pipeline for one model: decision -> C, C+R -> deferred gold steps
+run_loop2_action_plan.sh        new  Loop 2 C, C+R on many Loop 1 bundle folders (e.g. level 2) -> analysis_level2/<tag>/
 rescore_loop2.py                new  gold score after the run (needs a mapping for free naming)
 summarize_loop2_ac.py           new  -> analysis_ac/
 summarize_loop2_self.py         new  -> analysis_self*/, analysis_stress_free/
@@ -209,6 +211,36 @@ bash run_loop2_ac.sh qwen3.8-27b-short pv1        # one wording
 ```
 
 Single runs and every flag are documented in [loop_pipeline/answer_loop/README.md](loop_pipeline/answer_loop/README.md).
+
+#### Loop 2 on a Loop 1 bundle folder (e.g. verifier level 2)
+
+Any Loop 1 result folder with `Ontology.ttl`, `SHACL.ttl` and `status.json` can be used directly, for
+example a run of the gold-gate path at verifier level 2 with prompt v2
+(`Shape synthesis loop/configs/plan_D_level2_v2.toml`, run by `run_action_plan.sh`):
+`Shape synthesis loop/results/<experiment>/<model>/Hard/run<n>/final/`.
+
+```bash
+B="Shape synthesis loop/results/<experiment>/qwen3.8-27b/Hard/run1/final"
+python loop1_decision.py --bundle "$B"                   # verified / partial / blocked, writes decision.json
+LOOP1_BUNDLE="$B" bash run_loop2_self.sh qwen3.8-27b     # decision -> C, C+R -> gold steps
+LOOP1_BUNDLE="$B" MIN_RULES_OK=6 USE_TRUSTED=1 bash run_loop2_self.sh qwen3.8-27b   # partial run, SHACL_trusted.ttl
+TAG=<action-plan tag> bash run_loop2_action_plan.sh      # every verified condition-D bundle of the tag
+CASES="hard_001 hard_002 hard_003 hard_004 hard_005" MAX_ROUNDS=2 bash run_loop2_action_plan.sh "$B"   # smoke run
+```
+
+- **Decision without gold.** A level-2 bundle has no `Tests.md`. It goes to Loop 2 if `status.json` says
+  `verified` (the level-2 gate: syntax, terms, rule coverage, the model's own examples). An unverified run is
+  `partial` only if the gate report of its published round (`gate_round<n>/report.json`) failed at the last
+  stage (`examples`) and at least `MIN_RULES_OK` rules agree with their examples (7 rules have examples on
+  Hard, so the default 8 means verified only). `level3_score` (the gold battery) is never read.
+- **C+R** checks a revision with the model's own examples: `round<n>_examples.md` next to `final/`.
+- **Output.** Results go to `loop_pipeline/results_level2/<model>/` (`RESULTS_ROOT`; the action-plan
+  script uses `loop_pipeline/results_level2/<tag>/`). `result.json` records `shape_dir`, `shacl_file`,
+  `trusted_shacl` and `trusted_rules`, and `rescore_loop2.py` reads the bundle from `shape_dir`.
+  Summarize with `python summarize_loop2_self.py --root loop_pipeline/results_level2/<tag> --out
+  analysis_level2/<tag> --by-bundle` (`--min-cases 5` for a smoke run).
+- **Cost.** One bundle with the defaults (1 wording, C and C+R, 20 problems, at most 5 rounds) makes
+  40 to 200 answer calls, plus up to 3 Loop 1 calls per C+R revision request.
 
 ### 4. Gold score (after all answers)
 
