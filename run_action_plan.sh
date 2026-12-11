@@ -21,6 +21,11 @@ PY="${PY:-$ROOT/.venv/bin/python}"
 CONDITIONS="${CONDITIONS:-A B C D}"
 MODELS="${MODELS:-maki-chat qwen3.8-27b qwen3.8-27b-short qwen3.8-27b-thinking}"
 TAG="${TAG:-plan_$(date +%Y%m%d_%H%M)}"
+NAMING="${NAMING:-}"               # "free" to override the configs' fixed naming
+DIFFICULTIES="${DIFFICULTIES:-}"   # e.g. "Easy Medium" to override the configs' Hard
+EXTRA=()
+[ -n "$NAMING" ] && EXTRA+=(--naming "$NAMING")
+[ -n "$DIFFICULTIES" ] && EXTRA+=(--difficulties $DIFFICULTIES)
 LOGS="$ROOT/logs/action_plan/$TAG"
 mkdir -p "$LOGS"
 
@@ -39,7 +44,7 @@ if [ -z "${SCORE_ONLY:-}" ]; then
     pids=()
     for m in $MODELS; do
       (cd "$SHAPES" && "$PY" shape_loop.py "$cfg" --models "$m" --tag "${TAG}_${c}_${m}" \
-        --note "action plan condition $c" > "$LOGS/${c}_${m}.log" 2>&1) &
+        --note "action plan condition $c" ${EXTRA[@]+"${EXTRA[@]}"} > "$LOGS/${c}_${m}.log" 2>&1) &
       pids+=($!)
     done
     for p in "${pids[@]}"; do wait "$p" || echo "a model run of condition $c failed (see $LOGS)"; done
@@ -52,7 +57,11 @@ for c in $CONDITIONS; do
     [ -d "$exp" ] || continue
     find "$exp" -type d -name final | while read -r bundle; do
       [ -f "$bundle/evaluation/evaluation.json" ] && continue
-      "$PY" "$SHAPES/evaluate_shapes.py" --bundle "$bundle" >> "$LOGS/score.log" 2>&1 \
+      MAP=()   # free naming: score through call A's own mapping (gold term -> its term)
+      if grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null && [ -f "$bundle/mapping.json" ]; then
+        MAP=(--mapping "$bundle/mapping.json")
+      fi
+      "$PY" "$SHAPES/evaluate_shapes.py" --bundle "$bundle" ${MAP[@]+"${MAP[@]}"} >> "$LOGS/score.log" 2>&1 \
         || echo "scoring failed: $bundle" >> "$LOGS/score.log"
     done
   done

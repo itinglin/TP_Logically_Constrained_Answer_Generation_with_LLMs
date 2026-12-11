@@ -19,11 +19,13 @@ SYNTAX_STAGES = {"format", "ontology_syntax", "shacl_syntax", "sparql_syntax", "
 # Gold failure kinds that are about the "Properties" part (type, cardinality, allowed values), not rule logic
 STRUCTURAL = re.compile(r"(literal|as_string|missing_capacity|two_|invalid_|not_boolean|negative_capacity)")
 CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",
-              "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2"}
+              "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2",
+              "E": "level 2, OWL axioms + owl2shacl", "F": "level 2, JSON spec + compiler",
+              "G": "level 2, spec + templates", "H": "level 2, v2 + own mutations + dual encoding"}
 
 
 def runs(tag):
-    pattern = re.compile(rf"_{re.escape(tag)}_([A-D])_(.+)$")
+    pattern = re.compile(rf"_{re.escape(tag)}_([A-Z])_(.+)$")
     for exp in sorted(RESULTS.glob(f"*_{tag}_*")):
         m = pattern.search(exp.name)
         if not m:
@@ -39,7 +41,8 @@ def runs(tag):
                 if (final / "evaluation" / "failures").is_dir() else set()
             repeat = int(final.parent.name[3:]) if re.fullmatch(r"run\d+", final.parent.name) else 1
             rows = [r for r in stats if r.get("type") != "audit" and (r.get("repeat") or 1) == repeat]
-            yield {"condition": m.group(1), "model": m.group(2), "verified": status.get("verified"),
+            yield {"condition": m.group(1), "model": m.group(2), "difficulty": status.get("difficulty", "?"),
+                   "naming": status.get("naming", "?"), "rules_total": (ev or {}).get("rules_total"), "verified": status.get("verified"),
                    "rounds": status.get("rounds"), "gold": ev,
                    "structural": sorted(k for k in kinds if STRUCTURAL.search(k)),
                    "logic": sorted(k for k in kinds if not STRUCTURAL.search(k)),
@@ -58,17 +61,18 @@ def main():
     a = ap.parse_args()
     groups = {}
     for r in runs(a.tag):
-        groups.setdefault((r["condition"], r["model"]), []).append(r)
+        groups.setdefault((r["condition"], r["difficulty"], r["naming"], r["model"]), []).append(r)
     out = [f"# Loop 1 action plan, tag {a.tag}", "",
            "Gold score: evaluate_shapes.py on held-out seeds 9000-9009, never sent to the LLM. "
-           "Rules OK out of 8 (Hard). Structural / logic = distinct gold failure kinds per run.", "",
-           "| condition | model | runs | passed own gate | gold rules OK (mean) | gold passed | rounds (mean) "
+           "Rules OK out of the level's rule count (Hard 8). Structural / logic = distinct gold failure kinds per run.", "",
+           "| condition | level | naming | model | runs | passed own gate | gold rules OK (mean) | gold passed | rounds (mean) "
            "| syntax-failed rounds (mean) | structural kinds (mean) | logic kinds (mean) |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
-    for (c, model), rs in sorted(groups.items()):
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for (c, level, naming, model), rs in sorted(groups.items()):
         golds = [r["gold"] for r in rs if r["gold"]]
-        out.append(f"| {c} ({CONDITIONS[c]}) | {model} | {len(rs)} | {sum(bool(r['verified']) for r in rs)} | "
-                   f"{mean([g.get('rules_ok') for g in golds])} | {sum(bool(g.get('gold_gate_passed')) for g in golds)} | "
+        total = next((r["rules_total"] for r in rs if r["rules_total"]), "?")
+        out.append(f"| {c} ({CONDITIONS.get(c, '?')}) | {level} | {naming} | {model} | {len(rs)} | {sum(bool(r['verified']) for r in rs)} | "
+                   f"{mean([g.get('rules_ok') for g in golds])} of {total} | {sum(bool(g.get('gold_gate_passed')) for g in golds)} | "
                    f"{mean([r['rounds'] for r in rs])} | {mean([r['syntax_rounds'] for r in rs])} | "
                    f"{mean([len(r['structural']) for r in rs if r['gold']])} | {mean([len(r['logic']) for r in rs if r['gold']])} |")
     text = "\n".join(out) + "\n"
