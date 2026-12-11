@@ -124,3 +124,15 @@ def test_focus_check_accepts_one_line_queries_with_a_hash_iri():
     no_this = shacl.replace("$this :capacity", "?s :capacity").replace("SELECT $this", "SELECT ?s")
     problems = run_gate.sparql_focus_problems(Graph().parse(data=no_this, format="turtle"), "http://example.org/bookshelf#")
     assert [p["kind"] for p in problems] == ["no_this"]
+
+
+def test_self_gate_rejects_a_misspelled_standard_prefix():
+    assert self_gate.wrong_standard_prefixes("@prefix rdf: <http://www.w3.org/1999-02-22-rdf-syntax-ns#> .", "ontology")
+    assert not self_gate.wrong_standard_prefixes("@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .", "x")
+
+
+def test_self_gate_finds_sh_paths_the_ontology_does_not_declare():
+    from rdflib import Graph
+    ontology = Graph().parse(data=ONTOLOGY.replace(":storedOn a owl:ObjectProperty ;", ":storedOn"), format="turtle")
+    shapes = Graph().parse(data=STRICT, format="turtle")
+    assert self_gate.undeclared_paths(shapes, ontology, "http://example.org/bookshelf#") == ["storedOn"]

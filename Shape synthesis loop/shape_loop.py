@@ -89,7 +89,7 @@ def load_config(path):
     run.setdefault("fact_rules", True)
     run.setdefault("history", "last")
     run.setdefault("unstick_temperature", 0.8)
-    run.setdefault("prompt_version", "v1")   # "v2": checklist, clauses, plan, worked example (prompts.PROMPT_V2)
+    run.setdefault("prompt_version", "v2")   # "v2": checklist, clauses, plan, worked example (prompts.PROMPT_V2)
     if run["prompt_version"] not in ("v1", "v2"):
         raise ValueError(f"{path}: [run] prompt_version must be \"v1\" or \"v2\"")
     g.setdefault("seeds", 2)

@@ -754,6 +754,9 @@ def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, s
         _, _, problems = check_onto(str(ontology_path), concepts, variant.terms)
     except Exception as e:
         problems = [("SYNTAX", f"the ontology is not valid Turtle: {' '.join(str(e).split())[:300]}")]
+    from self_gate import wrong_standard_prefixes   # e.g. rdf: bound to a misspelled IRI
+    problems = list(problems) + [("PREFIX", m) for m in wrong_standard_prefixes(onto_text, "ontology")
+                                 + wrong_standard_prefixes(shacl_text, "SHACL")]
     report["ontology_problems"] = problems
     log(f"[1] ontology check: {'OK' if not problems else str(len(problems)) + ' problem(s)'}")
     for kind, msg in problems:

@@ -119,6 +119,38 @@ def parse_tests(text, difficulty):
 
 # ------------------------------------------------------------------ the gate
 
+STANDARD_PREFIXES = {"rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+                     "owl": "http://www.w3.org/2002/07/owl#",
+                     "xsd": "http://www.w3.org/2001/XMLSchema#",
+                     "sh": "http://www.w3.org/ns/shacl#"}
+_PREFIX_DECL = re.compile(r"@?prefix\s+([A-Za-z][\w\-]*)\s*:\s*<([^>]*)>", re.IGNORECASE)
+
+
+def wrong_standard_prefixes(text, where):
+    """Standard prefixes bound to a wrong IRI (e.g. rdf: <...1999-02-22-rdf-syntax-ns#>): every rdf:type
+    and rdfs:domain written with them is silently a different term."""
+    return [f"In the {where}, the prefix {p}: is bound to <{iri}>; it must be <{STANDARD_PREFIXES[p]}>."
+            for p, iri in _PREFIX_DECL.findall(text or "")
+            if p in STANDARD_PREFIXES and iri != STANDARD_PREFIXES[p]]
+
+
+def undeclared_paths(shapes, ontology, ns):
+    """Properties of the ontology's namespace used in sh:path that the ontology does not declare as a property."""
+    declared = {s for t in (OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property)
+                for s in ontology.subjects(RDF.type, t)}
+    used = set()
+    for path in shapes.objects(None, SH.path):
+        stack = [path]
+        while stack:   # simple, inverse and sequence paths
+            node = stack.pop()
+            if isinstance(node, URIRef):
+                used.add(node)
+            else:
+                stack += [o for o in shapes.objects(node, None) if o != RDF.nil]
+    return sorted(str(u)[len(ns):] for u in used if str(u).startswith(ns) and u not in declared)
+
+
 def ontology_namespace(graph):
     for prefix, namespace in graph.namespaces():
         if prefix == "":
@@ -170,6 +202,9 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
 
     # 1. ontology
     ontology_text = Path(ontology_path).read_text(encoding="utf-8")
+    bad_prefixes = wrong_standard_prefixes(ontology_text, "ontology") + wrong_standard_prefixes(shacl_text, "SHACL")
+    if bad_prefixes:
+        return finish("ontology", bad_prefixes)
     try:
         ontology = Graph().parse(data=ontology_text, format="turtle")
     except Exception as e:
@@ -193,6 +228,11 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         info = explain(shacl_text, e)
         return finish("shacl_syntax", [f"The SHACL is not valid Turtle (line {info['line']}): {info['reason']}. "
                                        + (info["hint"] or "")])
+    undeclared = undeclared_paths(shapes, ontology, ns)
+    if undeclared:
+        return finish("shacl_terms", ["Your SHACL constrains these properties, but your ontology does not declare them as "
+                                      "owl:ObjectProperty or owl:DatatypeProperty: "
+                                      + ", ".join(":" + u for u in undeclared) + "."])
     unknown = shacl_terms_check(shapes, ontology, ns)
     if unknown:
         return finish("shacl_terms", ["The SHACL uses terms your ontology does not define: "
