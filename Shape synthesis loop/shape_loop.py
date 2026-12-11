@@ -69,6 +69,7 @@ import self_gate  # noqa: E402
 DEFAULT_CONFIG = BASE_DIR / "configs" / "shape_loop.toml"
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 GATES = ("gold", "self", "syntax")
+GENERATIONS = ("full", "owl2shacl")   # [run] generation; "owl2shacl": structural shapes derived from OWL axioms
 
 
 # ---------------------------------------------------------------- config
@@ -92,6 +93,9 @@ def load_config(path):
     run.setdefault("prompt_version", "v2")   # "v2": checklist, clauses, plan, worked example (prompts.PROMPT_V2)
     if run["prompt_version"] not in ("v1", "v2"):
         raise ValueError(f"{path}: [run] prompt_version must be \"v1\" or \"v2\"")
+    run.setdefault("generation", "full")
+    if run["generation"] not in GENERATIONS:
+        raise ValueError(f"{path}: [run] generation must be one of {', '.join(repr(x) for x in GENERATIONS)}")
     g.setdefault("seeds", 2)
     g.setdefault("inference", "light")
     g.setdefault("jobs", 0)
@@ -200,13 +204,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1")),
                                     output=self_gate.output_format(difficulty), rule9_shape=True,
-                                    prompt_version=run.get("prompt_version", "v1"))
+                                    prompt_version=run.get("prompt_version", "v1"), generation=run.get("generation", "full"))
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
-                                    rule9_shape=True, prompt_version=run.get("prompt_version", "v1"))
+                                    rule9_shape=True, prompt_version=run.get("prompt_version", "v1"),
+                                    generation=run.get("generation", "full"))
     else:
         system, user = build_prompt(rules_text, concepts, run["naming"], run["fact_rules"], difficulty, g.get("level", 3),
-                                    prompt_version=run.get("prompt_version", "v1"))
+                                    prompt_version=run.get("prompt_version", "v1"), generation=run.get("generation", "full"))
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
 
@@ -261,6 +266,11 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             onto_path = out_dir / f"round{round_no}_ontology.ttl"
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
             onto_path.write_text(sections["ontology"], encoding="utf-8")
+            if run.get("generation", "full") == "owl2shacl":   # method 4: + shapes derived from the OWL axioms
+                import owl2shacl_gen
+                sections["shacl"] = owl2shacl_gen.derive_and_merge(
+                    sections["ontology"], sections["shacl"], out_dir / f"round{round_no}_llm_shacl.ttl",
+                    out_dir / f"round{round_no}_derived_shacl.ttl")
             shacl_path.write_text(sections["shacl"], encoding="utf-8")
             if sections["mapping"] is not None:
                 (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
@@ -309,6 +319,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 fb = report["feedback"]
             else:
                 fb = build_feedback(report, variant, rules_text)
+            if fb and run.get("generation", "full") == "owl2shacl":
+                import owl2shacl_gen
+                fb = owl2shacl_gen.feedback_note(fb)
             verdicts = {r: v if isinstance(v, str) else v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
             record.update(format_ok=True, failed_stage=report["failed_stage"], passed=report["passed"],
                           verdicts=verdicts, rules_not_ok=[r for r, v in verdicts.items() if v != "OK"],
@@ -366,6 +379,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     status = {"model": model, "difficulty": difficulty, "verified": outcome == "verified", "outcome": outcome,
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
+              "generation": run.get("generation", "full"),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
               "published": "best round" if best_files else "last round"}
     if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
@@ -572,6 +586,7 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
         "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
         "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"], "results": [],
+        "generation": run.get("generation", "full"),
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")

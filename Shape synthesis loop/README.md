@@ -74,10 +74,25 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 | `[run] repeats` | independent runs per model and difficulty (self gate: each kept in its own folder) |
 | `[run] naming` | `"fixed"`: the prompt lists our names; `"free"`: own names + a mapping (from call A with the gold gate; with the self gate call B writes it in Loop 2) |
 | `[run] fact_rules` | `false` (recommended): only rule shapes; the `problem:` shapes are added in Loop 2 |
+| `[run] generation` | `"full"` (default): the LLM writes all SHACL; `"owl2shacl"`: method 4, see below |
 | `[run] unstick_temperature` | Temperature after the LLM repeats its previous reply, kept until the gate result changes |
 | `[gate] level` | Verifier level 1, 2 or 3 (default 3), see below |
 | `[gate] audit_level3` | Level 1 only: score the final files once with the full test battery |
 | `[gate] seeds` | Random worlds per round (about 20-45 tests each) |
+
+## Method 4: OWL axioms + owl2shacl (`[run] generation = "owl2shacl"`)
+
+The LLM states every constraint of the "Properties" part as OWL axioms in its ontology (cardinality
+restrictions or `owl:FunctionalProperty`, `rdfs:range` with xsd types, `owl:oneOf` for enumerations, a
+datatype restriction for "non-negative") and writes SHACL only for the numbered rules
+(`prompts.PROMPT_OWL2SHACL`). `owl2shacl_gen.py` derives the structural shapes from the axioms with
+[owl2shacl](https://github.com/sparna-git/owl2shacl) (LGPL-3.0, vendored in `third_party/owl2shacl/`, run
+with pySHACL's SHACL-AF rules) plus our supplement `owl2shacl_extra.py`, and appends them to the LLM's
+SHACL. The gate, the feedback and the published `SHACL.ttl` use the merged file; the LLM's own SHACL is
+kept in `round{n}_llm_shacl.ttl` and the derived shapes in `round{n}_derived_shacl.ttl`. Derived shapes
+say "derived from the ontology" in their messages, and the feedback then asks the LLM to fix the OWL
+axiom. Works with every gate, level and naming. Condition E: `configs/plan_E_owl2shacl.toml`
+(published to `Loop1_output_owl2shacl/`).
 
 ## One round of Loop 1
 
@@ -173,6 +188,7 @@ Loop1_output/{model}/verifier_level{n}/{level}/   final ontology + SHACL (+ stat
 | `prompts.py`, `feedback.py` | the prompt and reading the reply; the feedback text |
 | `run_gate.py` | the gate |
 | `check_ontology.py` | gate step 1 |
+| `owl2shacl_gen.py`, `owl2shacl_extra.py`, `third_party/owl2shacl/` | method 4: shapes derived from the OWL axioms |
 | `scenario.py`, `mutations.py`, `checker.py` | random worlds, test answers, the independent judge |
 | `render.py` | translates tests into the LLM's names |
 | `concepts_*.json`, `rules/` | what each level needs; the rules text |

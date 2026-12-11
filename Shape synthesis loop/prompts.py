@@ -125,6 +125,87 @@ ex:LoanLimitShape a sh:NodeShape ;
 ```
 """
 
+# Method 4 ([run] generation = "owl2shacl", see owl2shacl_gen.py): the "Properties" part goes into the
+# ontology as OWL axioms and its SHACL shapes are derived from them; the LLM writes SHACL only for the
+# numbered rules. OWL2SHACL_ONTOLOGY replaces the "No owl:Restriction and no cardinalities" line,
+# PROMPT_OWL2SHACL replaces PROMPT_V2 (with prompt v2 it keeps a plan section). Generic, like PROMPT_V2.
+OWL2SHACL_ONTOLOGY = """- State every constraint of the "Properties" part as OWL axioms in the ontology (see
+  "Properties as OWL axioms" below). The SHACL shapes for these constraints are derived from your
+  ontology automatically and added to your SHACL."""
+
+PROMPT_OWL2SHACL = """
+## Properties as OWL axioms (their shapes are derived for you)
+The "Properties" part says which values each book and shelf must or may have. For EVERY property
+answer four questions and write an OWL axiom for each answer (:C is the class, :p the property):
+  1. Required?            -> :C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+                                                   owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+                             (leave it out for an optional property)
+  2. At most one value?   -> :p a owl:FunctionalProperty .
+  3. Which kind of value? -> :p a owl:ObjectProperty with rdfs:range <the class>, or
+                             :p a owl:DatatypeProperty with rdfs:range <the xsd type>; for a
+                             "non-negative" number keep the xsd range and add
+                             :C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+                                 owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+                                                     owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+  4. Only listed values?  -> the range class lists its individuals:
+                             :R owl:equivalentClass [ a owl:Class ; owl:oneOf ( :value1 :value2 ) ] .
+Start the rdfs:comment of every property with the rule that uses it, e.g. "Rule 4: the capacity
+of a shelf". The derived shapes become sh:minCount, sh:maxCount, sh:class with sh:nodeKind sh:IRI,
+sh:datatype, sh:minInclusive and sh:in, with that rule in sh:description ("Properties" if the comment
+names no rule). They are added after your own shapes; when one of them fails, fix the OWL axiom in the
+ontology. Do not repeat these constraints in your SHACL.
+
+## The numbered rules (your SHACL)
+Write SHACL only for the numbered rules: split each rule into its bullet points (clauses). Write at
+least one shape per clause and name it, e.g. sh:description "Rule 7, clause 2". A clause that only
+repeats a "Properties" constraint (e.g. "exactly one topic") is covered by the derived shapes when the
+property's rdfs:comment names that rule; do not write it again. A missing optional value has the
+default meaning the rule states:
+handle it with FILTER NOT EXISTS or OPTIONAL in the query, never by requiring the value.
+{plan}
+## Worked example (another domain; do not copy its names)
+Rule: "A member may borrow at most as many books as their loan limit. A member without a
+loan limit has a limit of 3." Every member has at most one non-negative integer loanLimit.
+Ontology:
+```turtle
+ex:loanLimit a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Member ; rdfs:range xsd:integer ;
+    rdfs:label "loan limit" ; rdfs:comment "Rule 2: how many books a member may borrow" .
+ex:Member rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:loanLimit ;
+    owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+                        owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+```
+SHACL (the maxCount, datatype and minInclusive shapes are derived from the ontology):
+```turtle
+ex:LoanLimitShape a sh:NodeShape ;
+    sh:targetClass ex:Member ;
+    sh:description "Rule 2, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 2, clause 1" ;
+        sh:message "The member borrows more books than the loan limit." ;
+        sh:select \"\"\"
+            PREFIX ex: <http://example.org/library#>
+            SELECT $this WHERE {{
+                {{ SELECT ?m (COUNT(?b) AS ?n) WHERE {{ ?b ex:borrowedBy ?m }} GROUP BY ?m }}
+                FILTER (?m = $this)
+                OPTIONAL {{ $this ex:loanLimit ?given }}
+                BIND (COALESCE(?given, 3) AS ?limit)
+                FILTER (?n > ?limit)
+            }}
+        \"\"\" ;
+    ] .
+```
+"""
+
+OWL2SHACL_PLAN = """
+## Plan first
+Before the ontology, write a short plan as a section "### PLAN": a Markdown table with one
+row per property and per clause, and the columns: rule / clause, focus class, constraint
+(OWL axiom for a property: minCardinality, FunctionalProperty, range, oneOf, datatype restriction;
+SPARQL for a clause), default for a missing value.
+"""
+
 PLAN_OUTPUT = """### PLAN
 | rule / clause | focus class | constraint | default |
 |---|---|---|---|
@@ -133,7 +214,8 @@ PLAN_OUTPUT = """### PLAN
 
 
 def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficulty="Hard", verifier_level=3,
-                 with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1"):
+                 with_mapping=True, extra="", output=None, rule9_shape=False, prompt_version="v1",
+                 generation="full"):
     """(system_prompt, user_message) for LLM call A.
 
     verifier_level 2 also asks for a valid and an invalid example answer per rule.
@@ -143,6 +225,8 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
     extra         text added before the output format (e.g. the self-test instructions of self_gate.py)
     output        replaces the output format section
     prompt_version "v2" adds PROMPT_V2 (checklist, clauses, plan, worked example) and a ### PLAN section
+    generation    "owl2shacl": the Properties constraints as OWL axioms (PROMPT_OWL2SHACL), SHACL only
+                  for the numbered rules; "full" (default): everything in SHACL
     rule9_shape   True: Rule 9 needs a shape of its own (the self gate of self_gate.py checks a
                   "Rule 9" shape and Rule 9 self-tests); False: Rule 3's shapes use the hierarchy
     """
@@ -201,6 +285,10 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
                                 "Reply with exactly these sections and nothing else:\n" + PLAN_OUTPUT + "### ONTOLOGY")
     elif prompt_version != "v1":
         raise ValueError(f"prompt_version must be 'v1' or 'v2', not {prompt_version!r}")
+    no_axioms = "- No owl:Restriction and no cardinalities: every rule belongs in SHACL."
+    if generation == "owl2shacl":   # method 4: OWL axioms for the Properties part, shapes derived from them
+        v2 = PROMPT_OWL2SHACL.format(plan=OWL2SHACL_PLAN if prompt_version == "v2" else "")
+        no_axioms = OWL2SHACL_ONTOLOGY
     rule9 = "" if rule9_shape else (" and Rule 9 (it only lists the topic hierarchy; the shapes for Rule 3 use it, so Rule 9 needs\n"
              "  no shape of its own)") if difficulty == "Hard" else ""
     system = f"""You are a knowledge engineer. Model the book-assignment problem defined by the
@@ -214,7 +302,7 @@ rules below as an OWL ontology, and write SHACL shapes that check whether an ans
 - Only define vocabulary: classes, object properties, datatype properties, and the
   named individuals for the allowed values the rules list (sizes, collections). Give
   each term rdfs:label and rdfs:comment, and each property rdfs:domain and rdfs:range.
-- No owl:Restriction and no cardinalities: every rule belongs in SHACL.
+{no_axioms}
 - Declare every prefix you use, including rdf:, rdfs: and xsd:.
 - Do not declare books, shelves, topics or series: they belong to the answers.
 {vocabulary}
