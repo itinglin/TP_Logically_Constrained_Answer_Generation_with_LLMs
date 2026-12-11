@@ -35,6 +35,16 @@ Everything below is checked against files, not memory. Numbers come from `compar
   expected verdict (the value might be required), so the "value left out" examples written by the model
   replace it.
 
+## Not on the VPS yet: ?this fix
+
+- The SPARQL focus check (PR #38, `run_gate.sparql_focus_problems`) rejected a query that uses `?this` but
+  not `$this`. Both are the same SPARQL variable and pySHACL binds either (checked: a `SELECT ?this` shape
+  reports the right focus node). The fix accepts both; it is on the branch after `c4447bb3`, but was NOT
+  pulled on the VPS on purpose, so tonight's runs keep one code version. Impact before the fix: of all
+  rounds that failed this check (B 19, D 7, E 6, G 10, H 1; B's were the `#`-in-IRI bug), only 2 (in E)
+  contained `?this` at all, and none used `?this` alone in the whole file. Pull it before the next runs:
+  `cd ~/TP_loop1_action_plan && git pull --ff-only`.
+
 ## Overnight job on the VPS
 
 - Host: ssh `Hetzner_website`, clone `~/TP_loop1_action_plan` (on the branch above), MAKI key in

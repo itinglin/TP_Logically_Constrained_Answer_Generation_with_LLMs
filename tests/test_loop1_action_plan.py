@@ -144,3 +144,15 @@ def test_level2_examples_without_rule_9_parse_with_an_explicit_rule_list():
     tests, problems = self_gate.parse_tests(text, "Hard", rules=[1, 2, 3, 4, 5, 6, 7])
     assert not problems and len(tests) == 14
     assert "Rule 9" not in self_gate.output_format("Hard", rules=[1, 2, 3, 4, 5, 6, 7])
+
+
+def test_focus_check_accepts_question_mark_this():
+    """?this and $this are the same SPARQL variable; pySHACL binds it either way."""
+    import run_gate
+    from rdflib import Graph
+    shacl = '''@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+:S a sh:NodeShape ; sh:targetClass :Shelf ; sh:description "Rule 4" ;
+    sh:sparql [ a sh:SPARQLConstraint ; sh:select "PREFIX : <http://example.org/bookshelf#> SELECT ?this WHERE { ?this :capacity ?c . FILTER(?c < 0) }" ] .
+'''
+    assert run_gate.sparql_focus_problems(Graph().parse(data=shacl, format="turtle"), "http://example.org/bookshelf#") == []

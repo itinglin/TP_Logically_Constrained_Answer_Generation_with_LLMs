@@ -225,7 +225,7 @@ def sparql_focus_problems(shapes, ns):
                             for h in (constraint, shape) for o in shapes.objects(h, p) if isinstance(o, Literal))
             rule = (re.search(r"\bRule\s*(\d+)", desc, re.IGNORECASE) or [None, None])[1]
             base = {"shape": name, "rule": rule, "query": str(q)}
-            if "$this" not in text:
+            if not re.search(r"[?$]this\b", text):   # ?this and $this are the same SPARQL variable
                 found.append({**base, "kind": "no_this",
                               "problem": "the query never uses $this, the node being checked, so it reports nothing"})
                 continue
