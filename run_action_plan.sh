@@ -11,6 +11,7 @@
 #   bash run_action_plan.sh                    # all conditions, then scoring + summary
 #   CONDITIONS="A C" bash run_action_plan.sh   # a subset
 #   SCORE_ONLY=1 TAG=<tag> bash run_action_plan.sh   # only score the runs of an earlier tag
+#   nohup bash run_action_plan.sh > logs/action_plan.out 2>&1 &   # on a server, detached
 # Each model runs in its own process; the conditions run one after another.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +24,8 @@ TAG="${TAG:-plan_$(date +%Y%m%d_%H%M)}"
 LOGS="$ROOT/logs/action_plan/$TAG"
 mkdir -p "$LOGS"
 
+# The key may live in ~/.maki_env (one line: export MAKI_API_KEY=...; chmod 600), never in the repo.
+if [ -z "${MAKI_API_KEY:-}" ] && [ -f "$HOME/.maki_env" ]; then . "$HOME/.maki_env"; fi
 if [ -z "${MAKI_API_KEY:-}" ] && [ -z "${SCORE_ONLY:-}" ]; then
   echo "Set MAKI_API_KEY first." >&2; exit 1
 fi
