@@ -45,7 +45,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from feedback import build_feedback, format_feedback  # noqa: E402
+from feedback import build_feedback, format_feedback, rephrase_feedback  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
@@ -129,6 +129,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     """Generate -> gate -> feedback rounds for one model and one difficulty. Returns a summary dict."""
     run, g, llm = cfg["run"], cfg["gate"], cfg["llm"]
     llm["current_model"] = model
+    nl_feedback = run.get("nl_feedback", False)
     out_dir.mkdir(parents=True, exist_ok=True)
     rules_text = cfg["input"]["rules_files"][difficulty].read_text(encoding="utf-8")
     concepts = json.loads((BASE_DIR / f"concepts_{difficulty.lower()}.json").read_text(encoding="utf-8"))
@@ -202,6 +203,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             finally:
                 gate_log.close()
             fb = build_feedback(report, variant, rules_text) if not report["passed"] else None
+            if fb and nl_feedback:
+                fb = rephrase_feedback(fb, client, llm)
             verdicts = {r: v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
             record.update(format_ok=True, failed_stage=report["failed_stage"], passed=report["passed"],
                           verdicts=verdicts, rules_not_ok=[r for r, v in verdicts.items() if v != "OK"],
@@ -323,6 +326,7 @@ def main():
     ap.add_argument("--naming", choices=["fixed", "free"], help="override [run] naming")
     ap.add_argument("--tag", default="shapes", help="short name of the experiment, used in the folder name")
     ap.add_argument("--note", default="", help="free text stored in experiment.json")
+    ap.add_argument("--nl-feedback", action="store_true", help="rephrase gate feedback as plain English before sending to the LLM")
     a = ap.parse_args()
 
     cfg = load_config(a.config)
@@ -335,6 +339,8 @@ def main():
         run["max_rounds"] = a.max_rounds
     if a.naming:
         run["naming"] = a.naming
+    if a.nl_feedback:
+        run["nl_feedback"] = True
     if "MAKI_API_KEY" not in os.environ:
         raise SystemExit("Set the environment variable MAKI_API_KEY first.")
 

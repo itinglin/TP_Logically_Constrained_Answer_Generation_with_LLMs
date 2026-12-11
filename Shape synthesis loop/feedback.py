@@ -3,6 +3,11 @@
 The feedback says what is wrong, quotes the rule, and shows one small counterexample
 in the LLM's own names. It never shows the reference SHACL or how to fix a shape.
 The next round uses new random tests, so a fix aimed only at the example does not pass.
+
+Optional: rephrase_feedback() translates the structured feedback into plain natural
+language via a second LLM call (--nl-feedback flag in shape_loop.py). Inspired by
+SHACL-in-the-Loop (Jensen et al., ETFA 2026) which showed that human-readable repair
+instructions reduce inconsistencies from 24 to 5 on 499 documents.
 """
 import re
 
@@ -299,3 +304,33 @@ def build_feedback(report, variant, rules_text, max_rules=3):
     if stage == "meta_shacl":
         return f"{HEADER}\nThe shapes are not well-formed SHACL:\n{report['meta_shacl_error']}\n{FOOTER}"
     return f"{HEADER}\n{behaviour_body(report, variant, rules_text, max_rules)}\n{FOOTER}"
+
+
+NL_SYSTEM = (
+    "You are a concise teaching assistant. You will receive a structured validation report "
+    "about an OWL ontology and SHACL shapes that failed checks. "
+    "Rewrite it as short, plain English repair instructions (3-6 bullet points). "
+    "Keep rule numbers. Do not include any RDF, Turtle, or SPARQL syntax. "
+    "End with: 'Return all sections complete in the same format as before.'"
+)
+
+
+def rephrase_feedback(fb_text, client, llm):
+    """Translate structured feedback into plain English via a second LLM call.
+
+    Falls back to the original feedback if the LLM call fails, so the pipeline
+    is never blocked by a rephrasing error.
+    """
+    try:
+        response = client.chat.completions.create(
+            model=llm["current_model"],
+            messages=[
+                {"role": "system", "content": NL_SYSTEM},
+                {"role": "user", "content": fb_text},
+            ],
+            temperature=0.2,
+            max_tokens=512,
+        )
+        return response.choices[0].message.content.strip()
+    except Exception:
+        return fb_text

@@ -1,0 +1,234 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Rule1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:description "Rule 1"
+    ] .
+
+:Rule2Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this ?book1 ?book2 WHERE {
+                ?this a :Shelf .
+                ?book1 :storedOn ?this .
+                ?book2 :storedOn ?this .
+                ?book1 :bookTopic ?topic1 .
+                ?book2 :bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                # Incompatible if:
+                # 1. topic1 != topic2
+                # 2. NOT (topic1 ParentTopic* topic2)
+                # 3. NOT (topic2 ParentTopic* topic1)
+                # 4. NOT (EXISTS ?p1 ?p2 WHERE { topic1 ParentTopic ?p1 . topic2 ParentTopic ?p2 . ?p1 = ?p2 })
+                FILTER(?topic1 != ?topic2)
+                FILTER NOT EXISTS { ?topic1 :ParentTopic* ?topic2 . }
+                FILTER NOT EXISTS { ?topic2 :ParentTopic* ?topic1 . }
+                FILTER NOT EXISTS {
+                    ?topic1 :ParentTopic ?p1 .
+                    ?topic2 :ParentTopic ?p2 .
+                    FILTER(?p1 = ?p2)
+                }
+            }
+        """
+    ] ;
+    sh:description "Rule 3" .
+
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:property [
+        sh:path :capacity ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:min 0 ;
+        sh:description "Rule 4"
+    ] .
+
+:Rule4CapacityCheck a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                ?this :capacity ?cap .
+                {
+                    SELECT (COUNT(?b) AS ?count) WHERE {
+                        ?b :storedOn ?this .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:description "Rule 4" .
+
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :bookSize ;
+        sh:maxCount 1 ;
+        sh:in (:Normal :Large) ;
+        sh:description "Rule 5"
+    ] .
+
+:Rule5ShelfShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:property [
+        sh:path :shelfSize ;
+        sh:maxCount 1 ;
+        sh:in (:Normal :Oversized) ;
+        sh:description "Rule 5"
+    ] .
+
+:Rule5LargeConstraint a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :bookSize :Large .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """
+    ] ;
+    sh:description "Rule 5" .
+
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :isRare ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:description "Rule 6"
+    ] .
+
+:Rule6ShelfShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:property [
+        sh:path :collection ;
+        sh:maxCount 1 ;
+        sh:in (:General :Special) ;
+        sh:description "Rule 6"
+    ] .
+
+:Rule6RareConstraint a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this WHERE {
+                ?this a :Book .
+                ?this :isRare true .
+                ?this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """
+    ] ;
+    sh:description "Rule 6" .
+
+:Rule7Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :series ;
+        sh:maxCount 1 ;
+        sh:class :Series ;
+        sh:description "Rule 7"
+    ] .
+
+:Rule7ShelfConstraint a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                # Part 1: A shelf that holds a book of a series may only hold books that belong to a series.
+                ?b1 :storedOn ?this .
+                ?b1 :series ?s1 .
+                ?b2 :storedOn ?this .
+                FILTER NOT EXISTS { ?b2 :series ?s2 . }
+                FILTER(?b1 != ?b2)
+            }
+        """
+    ] ;
+    sh:description "Rule 7" .
+
+:Rule7bShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            PREFIX sh: <http://www.w3.org/ns/shacl#>
+            PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+            PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+            SELECT ?this WHERE {
+                ?this a :Shelf .
+                # Part 2: All books of a series must be stored on the same shelf.
+                # If a book of series S is on shelf ?this, no other book of series S may be on a different shelf.
+                ?b1 :storedOn ?this .
+                ?b1 :series ?s .
+                ?b2 :series ?s .
+                ?b2 :storedOn ?otherShelf .
+                FILTER(?otherShelf != ?this)
+            }
+        """
+    ] ;
+    sh:description "Rule 7" .
+
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:property [
+        sh:path :ParentTopic ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:description "Rule 9"
+    ] .
