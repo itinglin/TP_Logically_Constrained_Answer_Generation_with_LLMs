@@ -216,7 +216,8 @@ def sparql_focus_problems(shapes, ns):
     found = []
     for pred in (SH.select, SH.ask):
         for constraint, q in shapes.subject_objects(pred):
-            text = re.sub(r"#[^\n]*", "", str(q))     # ignore comments
+            # ignore comments; full IRIs first, so the '#' of <http://...#> does not start a "comment"
+            text = re.sub(r"#[^\n]*", "", re.sub(r"<[^>\s]*>", "<>", str(q)))
             shape = next(iter(shapes.subjects(SH.sparql, constraint)), constraint)
             name = str(shape)
             name = ":" + name[len(ns):] if isinstance(shape, URIRef) and name.startswith(ns) else "a shape"

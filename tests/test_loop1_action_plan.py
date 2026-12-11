@@ -108,3 +108,19 @@ def test_self_gate_with_own_mutations_still_passes_good_easy_shapes():
 def test_trusted_shacl_drops_only_the_failed_rules_shapes():
     text = loop1_decision.trusted_shacl(STRICT, {4})
     assert "ShelfShape" not in text and "BookShape" in text and "capacity" not in text
+
+
+def test_focus_check_accepts_one_line_queries_with_a_hash_iri():
+    """A one-line query whose PREFIX IRI ends in '#' uses $this; the '#' is not a comment."""
+    import run_gate
+    from rdflib import Graph
+    shacl = '''@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+:S a sh:NodeShape ; sh:targetClass :Shelf ; sh:description "Rule 4" ;
+    sh:sparql [ a sh:SPARQLConstraint ; sh:select "PREFIX : <http://example.org/bookshelf#> SELECT $this WHERE { $this :capacity ?c . FILTER(?c < 0) }" ] .
+'''
+    g = Graph().parse(data=shacl, format="turtle")
+    assert run_gate.sparql_focus_problems(g, "http://example.org/bookshelf#") == []
+    no_this = shacl.replace("$this :capacity", "?s :capacity").replace("SELECT $this", "SELECT ?s")
+    problems = run_gate.sparql_focus_problems(Graph().parse(data=no_this, format="turtle"), "http://example.org/bookshelf#")
+    assert [p["kind"] for p in problems] == ["no_this"]

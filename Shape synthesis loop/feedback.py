@@ -319,7 +319,7 @@ _SPARQL_WORDS = {"a", "as", "in", "not", "exists", "filter", "optional", "union"
 
 def bare_words(query):
     """Words used as a predicate in a triple pattern without a prefix (e.g. `?t1 sameAs ?t2`)."""
-    q = re.sub(r"#[^\n]*", "", query)
+    q = re.sub(r"#[^\n]*", "", re.sub(r"<[^>\s]*>", "<>", query))   # IRIs first: their '#' is no comment
     q = re.sub(r'"[^"\n]*"|<[^>\s]*>', " ", q)
     found = []
     for m in re.finditer(r"[?$]\w+\s+([A-Za-z_]\w*)\s+(?=[?$:<\"\w])", q):
