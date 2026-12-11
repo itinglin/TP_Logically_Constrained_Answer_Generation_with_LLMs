@@ -11,7 +11,7 @@
 | Q4. Does own SHACL agree with gold on final answers? | Report a 2x2 verdict table, false-alarm rate and false-accept rate on paired, checkable RDF finals. Also use equivalent trusted facts when attributing errors to SHACL. | The table reveals mistaken acceptance and rejection. Controlled checks separate SHACL defects from differences in the facts restated by the answer model. |
 | Q5. Is revision more useful when the schema is unknown? | Report Q3 metrics separately for free/fixed naming. Compare the C-to-C+R change in H_answer and cost within each setting, then compare those changes. | This compares the added value of revision, rather than groups with different starting quality. Missing comparison arms make this conclusion unavailable. |
 
-### Quantitative answer score: harmonic mean
+### Quantitative answer score: harmonic mean 
 
 Use the framework's answer-quality score as the headline result:
 

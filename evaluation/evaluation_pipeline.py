@@ -21,6 +21,7 @@ from rdflib import Graph, URIRef
 from evaluation.call_c import PROMPT, PROTOCOL, inventory, run as call_c, validate_response, write_json
 from evaluation.mapping_generator import ROOT, load_llm_config
 from evaluation.rdf_placements import STORED_ON, construct_placements
+from evaluation.anonymous_books import construct_profile, reviewed_profile
 from evaluation.rule_violation_analysis import GoldAdapter, encode_rules, rule_ids, write_csv
 
 DEFAULT_ROOTS = ("loop_pipeline/results_self", "loop_pipeline/results_self_free", "loop_pipeline/results_stress_free")
@@ -205,9 +206,6 @@ class Evaluator:
                           task_correct=not case.expected_solvable, rule8_error=case.expected_solvable)
             return result
         result["rule8_error"] = not case.expected_solvable
-        if meta["variant"] == "pv2c":
-            result.update(validation_status="anonymous_identity_mapping_pending", task_correct=None)
-            return result
         if bundle is None:
             raise ValueError("RDF answer has no known originating bundle")
         namespace = self.gold.vocabulary.ontology_namespace(bundle / "Ontology.ttl")
@@ -243,7 +241,33 @@ class Evaluator:
         else:
             result.update(validation_status="unsupported_mapping_condition", task_correct=None)
             return result
-        books = {namespace[b]: self.gold.lc.EX[b] for b in case.facts["books"]}
+        facts = case.facts
+        if meta["variant"] == "pv2c":
+            review = None
+            if meta["naming"] != "fixed":
+                review = reviewed_profile(mapping, bundle / "Ontology.ttl", self.registry.reference)
+                if review is None:
+                    result.update(validation_status="anonymous_profile_mapping_pending", task_correct=None)
+                    return result
+                record["anonymous_profile_review"] = review
+            try:
+                profile = construct_profile(graph, mapping, namespace, facts, fixed=meta["naming"] == "fixed")
+            except ValueError as exc:
+                result.update(validation_status="anonymous_profile_mapping_pending", task_correct=None, error=str(exc))
+                return result
+            facts, issues = self.gold.checking.anonymous_book_facts(profile, facts)
+            folder = self.artifacts / artifact_id
+            folder.mkdir(parents=True, exist_ok=True)
+            profile.serialize(destination=folder / "identity_profile.ttl", format="turtle")
+            write_json(folder / "identity_alignment.json", {
+                "method": "existing_anonymous_book_facts", "profile_review": review,
+                "matched_books": facts["books"], "issues": issues,
+                "note": "Attributes identify anonymous books; trusted values still come from the problem."})
+            result["artifact_path"] = folder.relative_to(self.artifacts.parent).as_posix()
+            if issues:
+                result.update(validation_status="identity_failure", details={"identity_stage": "anonymous_profile", "issues": issues})
+                return result
+        books = {namespace[b]: self.gold.lc.EX[b] for b in facts["books"]}
         shelves = {namespace[s]: self.gold.lc.EX[s] for s in case.facts["shelves"]}
         try:
             placements = construct_placements(graph, mapping, books, shelves)
@@ -251,8 +275,8 @@ class Evaluator:
             result.update(validation_status="identity_failure", error=str(exc))
             return result
         decisions = [(str(b)[len(self.gold.lc.EX):], str(s)[len(self.gold.lc.EX):]) for b, _, s in placements]
-        trusted = self.gold.checking.trusted_graph(case.facts, decisions)
-        data = trusted + self.gold.checking.build_expected_graph(case.facts)
+        trusted = self.gold.checking.trusted_graph(facts, decisions)
+        data = trusted + self.gold.checking.build_expected_graph(facts)
         cache_key = frozenset(data)
         if cache_key not in self.gold_cache:
             try:
@@ -418,9 +442,9 @@ def write_report(output, finals, summaries, choices, revisions, registry):
               "S/U use checked solvable/unsolvable finals. H = 2SU/(S+U). Pending mappings are not "
               "silently scored as wrong answers. Parse/identity/missing-answer failures are unsuccessful "
               "responses, not ordinary Gold RDF rule violations. Read coverage alongside success.", "",
-              "| Dataset | Model | Variant | Attempts | Checked | S | U | H | RDF Gold checked |",
-              "|---|---|---|---:|---:|---:|---:|---:|---:|"]
-    lines += [f"| {r['dataset']} | {r['model']} | {r['variant']} | {r['attempts']} | {r['task_checked']} | "
+              "| Dataset | Model | Variant | Wording | Shape run | Attempts | Checked | S | U | H (checked) | RDF Gold checked |",
+              "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|"]
+    lines += [f"| {r['dataset']} | {r['model']} | {r['variant']} | {r['wording']} | {r['shape_run']} | {r['attempts']} | {r['task_checked']} | "
               f"{fmt(r['S'])} | {fmt(r['U'])} | {fmt(r['H'])} | {r['gold_rdf_checked']} |" for r in summaries]
     choice_counts = Counter(c["judgement"] for c in choices)
     decisions = Counter(r["decision"] for r in revisions)
@@ -439,9 +463,12 @@ def write_report(output, finals, summaries, choices, revisions, registry):
               "without a scoped review are explicitly marked unreviewed: their Gold scores remain conditional on mapping correctness.", "",
               "## Scope and outputs", "",
               "Verified fixed naming, verified free naming and unverified stress results remain separate by dataset/condition. "
-              "Repeated runs are retained; the current snapshot is Hard/pv1 with 20 underlying problems. Model comparisons "
-              "also differ in the generated shapes and are descriptive. Anonymous-book identity mapping and the older "
-              "call-B mapping condition are explicitly pending/unsupported rather than guessed.", "",
+              f"Repeated runs are retained. Difficulties: {', '.join(sorted({r['difficulty'] for r in finals}))}; "
+              f"wordings: {', '.join(sorted({r['wording'] for r in finals}))}; "
+              f"underlying problems: {len({r['problem_id'] for r in finals})}. Model comparisons "
+              "also differ in the generated shapes and are descriptive. PV2c uses the existing anonymous-book "
+              "profile/count matcher; free naming requires a separate scoped profile review. Missing "
+              "correspondences remain pending. The older call-B mapping condition remains unsupported.", "",
               "per_answer_results.csv includes replies and final selections; use per_final_results.csv for final metrics. "
               "gold_details.jsonl preserves reports/failures. summary.csv, choice_results.csv, revision_results.csv and "
               "mapping_registry.json preserve denominators, decisions and exact cache provenance. answers/ contains placements.ttl "
