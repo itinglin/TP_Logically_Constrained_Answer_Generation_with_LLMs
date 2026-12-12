@@ -98,7 +98,7 @@ def rule_quote(rule, rules_text):
     lines = [m.group(1).strip()] + [l.strip() for l in m.group(2).strip().splitlines() if l.strip()]
     head = rules_text.split("## The Rules")[0]
     for term in RULE_PROPERTY_TERMS.get(rule, []):
-        lines += [l.strip() for l in head.splitlines() if f"`:{term}`" in l]
+        lines += [l.strip() for l in head.splitlines() if f":`{term}`" in l]
     return "\n".join("   > " + l for l in lines)
 
 
@@ -369,10 +369,10 @@ def build_feedback(report, variant, rules_text, max_rules=3):
                              f"Start the query (inside the \"\"\" string, as its first lines) with:\n{decl}\n"
                              f"Write it exactly like this inside the query; do not add an sh:prefixes line for it.")
                 continue
-            lines = b["query"].splitlines()   # numbered as the parser counts them (from the opening """)
+            lines = b["query"].splitlines()   # numbered as the parser counts them (from the opening \"\"\")
             first = next((k for k, l in enumerate(lines) if l.strip()), 0)
             last = max((k for k, l in enumerate(lines) if l.strip()), default=len(lines) - 1)
-            numbered = "\n".join(f"{'>>' if b['line'] and k + 1 == b['line'] else '  '} {k + 1:3d} | {lines[k]}"
+            numbered = "\n".join(f"{'>>\'' if b['line'] and k + 1 == b['line'] else '  '} {k + 1:3d} | {lines[k]}"
                                   for k in range(first, last + 1))
             parts.append(f"The SPARQL query in {b['shape']} is not valid SPARQL: {b['error']}\n"
                          f"(line numbers of the query)\n{numbered}")
@@ -444,9 +444,13 @@ NL_SYSTEM = (
 def rephrase_feedback(fb_text, client, llm):
     """Translate structured feedback into plain English via a second LLM call.
 
-    Falls back to the original feedback if the LLM call fails, so the pipeline
-    is never blocked by a rephrasing error.
+    Returns (rephrased_text, stats) where stats is a dict with:
+      - nl_tokens: total tokens used by the rephraser (None on failure)
+      - nl_seconds: wall-clock time of the rephraser call
+      - nl_fallback: True if the call failed and raw feedback was returned unchanged
     """
+    import time as _time
+    start = _time.perf_counter()
     try:
         response = client.chat.completions.create(
             model=llm["current_model"],
@@ -457,6 +461,13 @@ def rephrase_feedback(fb_text, client, llm):
             temperature=0.2,
             max_tokens=512,
         )
-        return response.choices[0].message.content.strip()
+        elapsed = round(_time.perf_counter() - start, 2)
+        usage = response.usage
+        return response.choices[0].message.content.strip(), {
+            "nl_tokens": usage.total_tokens if usage else None,
+            "nl_seconds": elapsed,
+            "nl_fallback": False,
+        }
     except Exception:
-        return fb_text
+        elapsed = round(_time.perf_counter() - start, 2)
+        return fb_text, {"nl_tokens": None, "nl_seconds": elapsed, "nl_fallback": True}
