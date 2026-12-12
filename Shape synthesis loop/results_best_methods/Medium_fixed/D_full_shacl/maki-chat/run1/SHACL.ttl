@@ -1,0 +1,204 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:BookTopicShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [
+        sh:path :bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 1"
+    ] .
+
+:BookStoredOnShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 2"
+    ] .
+
+:ShelfSingleTopicShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3" ;
+        sh:message "A shelf contains books of more than one topic." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(DISTINCT ?topic) AS ?topicCount) WHERE {
+                    ?book :storedOn $this .
+                    ?book :bookTopic ?topic .
+                } GROUP BY $this }
+                FILTER (?topicCount > 1)
+            }
+        """
+    ] .
+
+:ShelfCapacityShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:property [
+        sh:path :capacity ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:description "Rule 4"
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4" ;
+        sh:message "The number of books on a shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?book) AS ?bookCount) WHERE {
+                    ?book :storedOn $this .
+                } GROUP BY $this }
+                ?shelf :capacity ?cap .
+                FILTER (?shelf = $this)
+                FILTER (?bookCount > ?cap)
+            }
+        """
+    ] .
+
+:BookSizeShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:property [
+        sh:path :bookSize ;
+        sh:maxCount 1 ;
+        sh:class :BookSize ;
+        sh:nodeKind sh:IRI ;
+        sh:in (:Normal :Large) ;
+        sh:description "Rule 5"
+    ] .
+
+:ShelfSizeShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 5" ;
+    sh:property [
+        sh:path :shelfSize ;
+        sh:maxCount 1 ;
+        sh:class :ShelfSize ;
+        sh:nodeKind sh:IRI ;
+        sh:in (:Normal :Oversized) ;
+        sh:description "Rule 5"
+    ] .
+
+:LargeBookOversizedShelfShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5" ;
+        sh:message "A large book is not stored on an oversized shelf." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :bookSize :Large .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :shelfSize :Oversized }
+            }
+        """
+    ] .
+
+:BookIsRareShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:property [
+        sh:path :isRare ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:description "Rule 6"
+    ] .
+
+:ShelfCollectionShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 6" ;
+    sh:property [
+        sh:path :collection ;
+        sh:maxCount 1 ;
+        sh:class :Collection ;
+        sh:nodeKind sh:IRI ;
+        sh:in (:General :Special) ;
+        sh:description "Rule 6"
+    ] .
+
+:RareBookSpecialShelfShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6" ;
+        sh:message "A rare book is not stored on a special collection shelf." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :isRare true .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf :collection :Special }
+            }
+        """
+    ] .
+
+:BookSeriesShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:property [
+        sh:path :series ;
+        sh:maxCount 1 ;
+        sh:class :Series ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 7"
+    ] .
+
+:SeriesSameShelfShape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series are not stored on the same shelf." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :series ?series .
+                ?otherBook :series ?series .
+                ?otherBook :storedOn ?otherShelf .
+                $this :storedOn ?thisShelf .
+                FILTER (?otherShelf != ?thisShelf)
+            }
+        """
+    ] .
+
+:ShelfSeriesConsistencyShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a series book also holds a non-series book." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?seriesBook :storedOn $this .
+                ?seriesBook :series ?s .
+                ?nonSeriesBook :storedOn $this .
+                FILTER NOT EXISTS { ?nonSeriesBook :series ?ns }
+            }
+        """
+    ] .
