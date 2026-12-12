@@ -1,3 +1,26 @@
+# Update 12 Dec 2026, 09:50 local: audit fixes applied, rerun running
+
+- Commit `efe69e1b` applies `audit_gates/gate_fixes.patch` (from the "Audit gates for hidden check bugs" thread)
+  on top of the `?this` fix `cb8af007`. Before patching, the audit's `repro.py` confirmed all four bugs on this
+  branch; after patching, the three that are in code paths it calls are fixed (item 2 is fixed inside
+  `examples_check`, which repro.py does not call; a test covers it). Full suite: 507 passed (2 known files
+  deselected).
+  1. `evaluate_shapes.py` scored with strict query prefixes: even the gold `reference.ttl` failed at
+     `sparql_syntax` (0 rules). Now `require_query_prefixes="file"`, as Loop 1. **Every held-out score before
+     `efe69e1b` used strict mode**, so earlier tables can under-count runs whose queries rely on `@prefix`.
+  2. A clause example that is not valid Turtle raised in `examples_check` and ended the run as `gate_error`;
+     such runs have no `final/` and dropped out of the tables.
+  3. `parse_reply` treated `# SHACL ...` comment lines inside code blocks as section headings (all methods).
+  4. A clause label "missing topic" was counted as a "value left out" example.
+- Old tables kept: `logs/compare_methods_strict_scoring.md` (= the overnight table), `logs/compare_methods_before_night.md`.
+- Running on the VPS since 08:49 UTC: `nohup bash run_rerun_fixed.sh > logs/rerun_fixed.out 2>&1 &`
+  1. moved all 279 old `final/evaluation` dirs to `final/evaluation_strict`;
+  2. reruns D, E, I, J under the fixed code: tags `fixed_DEIJ` (Hard fixed), `fixed_DEIJ_free`, `fixed_DEIJ_med`;
+  3. re-scores the old A, B, C (`plan_20261211`), B thinking (`plan_20261211_Bfix`), F, G, H (`final_EFGH`) with
+     the fixed scorer only (their loops still ran with the old section parser);
+  4. writes `logs/compare_methods_fixed.md`. Old D, E, I, J runs stay unscored, so they are not in it.
+- Expected to take about 10 hours (the 6-cell overnight job took 4.5 h).
+
 # Handoff: Loop 1 action plan (SHACL generation methods), 11 Dec 2026
 
 Everything below is checked against files, not memory. Numbers come from `compare_methods.py`
