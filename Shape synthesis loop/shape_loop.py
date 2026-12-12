@@ -141,6 +141,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     run, g, llm = cfg["run"], cfg["gate"], cfg["llm"]
     llm["current_model"] = model
     nl_feedback = run.get("nl_feedback", False)
+    rephraser_model = run.get("rephraser_model")   # None = same model as main LLM
     out_dir.mkdir(parents=True, exist_ok=True)
     rules_text = cfg["input"]["rules_files"][difficulty].read_text(encoding="utf-8")
     concepts = json.loads((BASE_DIR / f"concepts_{difficulty.lower()}.json").read_text(encoding="utf-8"))
@@ -220,7 +221,17 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 gate_log.close()
             fb = build_feedback(report, variant, rules_text) if not report["passed"] else None
             if fb and nl_feedback:
-                fb = rephrase_feedback(fb, client, llm)
+                fb_raw = fb
+                # use a dedicated rephraser model if specified, otherwise same as main LLM
+                rephrase_llm = dict(llm)
+                if rephraser_model:
+                    rephrase_llm = {**llm, "current_model": rephraser_model}
+                fb, nl_stats = rephrase_feedback(fb, client, rephrase_llm)
+                record.update(nl_stats, nl_rephraser_model=rephrase_llm["current_model"])
+                # save both versions so examples can be inspected later
+                (out_dir / f"round{round_no}_feedback_raw.txt").write_text(fb_raw, encoding="utf-8")
+            elif not nl_feedback and fb:
+                record.update(nl_tokens=None, nl_seconds=None, nl_fallback=None, nl_rephraser_model=None)
             verdicts = {r: v["verdict"] for r, v in (report.get("verdicts") or {}).items()}
             record.update(format_ok=True, failed_stage=report["failed_stage"], passed=report["passed"],
                           verdicts=verdicts, rules_not_ok=[r for r, v in verdicts.items() if v != "OK"],
@@ -280,7 +291,33 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     print(f"\n>>> {model} / {difficulty}: {outcome} after {rounds_used} round(s) -> {final_dir}")
     if last_files:
         publish(cfg, model, difficulty, final_dir, {**status, "experiment_id": run_info.get("experiment_id")})
-    return {"model": model, "difficulty": difficulty, "outcome": outcome, "rounds": rounds_used}
+
+    # aggregate token counts across all rounds for this model/difficulty
+    all_records = []
+    if log_file.is_file():
+        for line in log_file.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if r.get("model") == model and r.get("difficulty") == difficulty and r.get("type") != "audit":
+                all_records.append(r)
+    total_llm_tokens   = sum(r.get("total_tokens") or 0 for r in all_records)
+    total_nl_tokens    = sum(r.get("nl_tokens") or 0 for r in all_records)
+    total_llm_seconds  = round(sum(r.get("seconds") or 0 for r in all_records), 2)
+    total_nl_seconds   = round(sum(r.get("nl_seconds") or 0 for r in all_records), 2)
+    nl_fallback_rounds = [r["round"] for r in all_records if r.get("nl_fallback")]
+    stage_sequence     = [r.get("failed_stage") or ("PASS" if r.get("passed") else None)
+                          for r in all_records if r.get("type") != "audit"]
+
+    return {
+        "model": model, "difficulty": difficulty, "outcome": outcome, "rounds": rounds_used,
+        "total_llm_tokens": total_llm_tokens,
+        "total_nl_tokens": total_nl_tokens if nl_feedback else None,
+        "total_llm_seconds": total_llm_seconds,
+        "total_nl_seconds": total_nl_seconds if nl_feedback else None,
+        "nl_fallback_rounds": nl_fallback_rounds if nl_feedback else None,
+        "stage_sequence": stage_sequence,
+    }
 
 
 def audit(cfg, final_dir, concepts, difficulty, jobs):
@@ -405,6 +442,8 @@ def main():
     ap.add_argument("--tag", default="shapes", help="short name of the experiment, used in the folder name")
     ap.add_argument("--note", default="", help="free text stored in experiment.json")
     ap.add_argument("--nl-feedback", action="store_true", help="rephrase gate feedback as plain English before sending to the LLM")
+    ap.add_argument("--rephraser-model", default=None, help="model to use for NL rephrasing (default: same as main model)")
+    ap.add_argument("--history", choices=["last", "full"], help="override [run] history (last=only last round, full=all rounds in context)")
     a = ap.parse_args()
 
     cfg = load_config(a.config)
@@ -419,6 +458,10 @@ def main():
         run["naming"] = a.naming
     if a.nl_feedback:
         run["nl_feedback"] = True
+    if a.rephraser_model:
+        run["rephraser_model"] = a.rephraser_model
+    if a.history:
+        run["history"] = a.history
     if a.level:
         cfg["gate"]["level"] = a.level
     if a.audit_level3:
@@ -439,7 +482,10 @@ def main():
         "finished": None, "config": Path(a.config).name, "models": llm["model"],
         "difficulties": run["difficulties"], "max_rounds": run["max_rounds"], "naming": run["naming"],
         "fact_rules": run["fact_rules"], "history": run["history"], "temperature": llm["temperature"],
-        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"]["level"], "gate_inference": cfg["gate"]["inference"], "results": [],
+        "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"]["level"],
+        "gate_inference": cfg["gate"]["inference"], "nl_feedback": bool(run.get("nl_feedback")),
+        "rephraser_model": run.get("rephraser_model"),
+        "results": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
