@@ -682,7 +682,10 @@ def examples_check(report, finish, log, shacl_text, ontology_path, variant, rule
         r = f"R{n}"
         if r not in verdicts:
             continue
-        conforms, sigs, msgs = validator(text)
+        try:
+            conforms, sigs, msgs = validator(text)
+        except Exception:   # not valid Turtle: ShaclValidator parses outside its try, so this used to end the run
+            conforms = None
         if conforms is None:
             continue   # not valid Turtle or pySHACL failed: the base examples already decide
         good = conforms if kind == "valid" else not conforms

@@ -103,13 +103,13 @@ def clause_example_problems(examples, rules_text, rule_numbers):
         # a bullet that can be broken on its own states an obligation; "may" bullets and definitions cannot
         required = sum(1 for b in bullets if _OBLIGATION.search(b))
         invalid = 1 + sum(1 for r, kind, label, _ in extra if r == n and kind == "invalid"
-                          and not re.search(r"left out|missing|default", label, re.I))
+                          and not re.search(r"left out|default|missing value|value missing|no value", label, re.I))   # "missing topic" is a clause
         if invalid < required:
             problems.append(f"Rule {n} has {required} bullet points that can be broken but only {invalid} invalid "
                             f"example(s): write one invalid example per such bullet point "
                             f"(#### Rule {n} invalid (clause k)).")
         if any(re.search(r"\bwithout\b", b, re.IGNORECASE) for b in bullets):
-            left_out = {kind for r, kind, label, _ in extra if r == n and re.search(r"left out|missing|default", label, re.I)}
+            left_out = {kind for r, kind, label, _ in extra if r == n and re.search(r"left out|default|missing value|value missing|no value", label, re.I)}
             for kind in ("valid", "invalid"):
                 if kind not in left_out:
                     problems.append(f"Rule {n} says what a missing value means: write {'a valid' if kind == 'valid' else 'an invalid'} example that leaves the "
@@ -634,7 +634,10 @@ def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", nee
     """
     text = _THINK.sub("", text or "")
     problems, sections = [], {}
-    heads = list((_SECTION if generation not in SPEC_GENERATIONS else _SECTION_SPEC).finditer(text))
+    # headings inside ``` blocks are Turtle comments ("# SHACL shapes ..."), not section headings
+    fenced = [m.span() for m in re.finditer(r"```.*?```", text, re.DOTALL)]
+    heads = [h for h in (_SECTION if generation not in SPEC_GENERATIONS else _SECTION_SPEC).finditer(text)
+             if not any(a < h.start() < b for a, b in fenced)]
     for i, h in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
         body = text[h.end():end]

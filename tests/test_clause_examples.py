@@ -56,3 +56,29 @@ def test_an_extra_invalid_example_the_shacl_accepts_fails_its_rule(tmp_path):
     text = build_feedback(report, None, RULES_EASY)
     assert "invalid example (clause 1)" in text and "-1" in text
     assert level2(STRICT, tmp_path / "y", examples=with_extra((4, "invalid", "clause 1", NEGATIVE)))["passed"]
+
+
+# ---------------------------------------------------------------- audit fixes (12 Dec 2026)
+
+def test_a_clause_label_with_missing_is_still_a_clause_example():
+    base = Examples({(n, k): "X" for n in RULE_NUMBERS["Hard"] for k in ("valid", "invalid")})
+    base.extra = [(1, "invalid", "missing topic", "X")]
+    assert not [p for p in clause_example_problems(base, RULES_HARD, RULE_NUMBERS["Hard"]) if p.startswith("Rule 1 ")]
+
+
+def test_headings_inside_code_blocks_are_not_sections():
+    from prompts import parse_reply
+    reply = ("### ONTOLOGY\n```turtle\n# Ontology\n@prefix : <http://example.org/bookshelf#> .\n```\n"
+             "### SHACL\n```turtle\n# SHACL shapes\n@prefix sh: <http://www.w3.org/ns/shacl#> .\n```\n")
+    sections, _ = parse_reply(reply, "fixed", CONCEPTS, 3)
+    assert sections["ontology"].endswith("bookshelf#> .") and sections["shacl"].startswith("# SHACL shapes")
+
+
+def test_an_extra_example_that_is_not_turtle_does_not_end_the_run(tmp_path):
+    report = level2(STRICT, tmp_path, examples=with_extra((4, "invalid", "clause 1", ":S1 a :Shelf ; :capacity")))
+    assert report["passed"]
+
+
+def test_the_held_out_scorer_reads_query_prefixes_like_loop_1():
+    text = (SHAPES / "evaluate_shapes.py").read_text(encoding="utf-8")
+    assert 'require_query_prefixes="file"' in text
