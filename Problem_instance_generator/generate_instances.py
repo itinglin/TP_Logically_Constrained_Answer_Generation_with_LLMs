@@ -4,6 +4,7 @@ Three difficulty levels, matching loop_pipeline/pipeline_input/rules_{easy,mediu
     Easy    Rules 1-4, 8     books: topic                     shelves: capacity
     Medium  Rules 1-8        + book size, rare, series         + shelf size, collection
     Hard    Rules 1-9        + sub-topics (topic hierarchy, Rule 9)
+    Harder  Rules 1-9        held-out tier only (generate_heldout_set.py): more books / shelves / series
 
 Changes compared with Xi's version:
 - shelves have no topic any more (rules without :shelfTopic), but a capacity;
@@ -48,7 +49,13 @@ SETTINGS = {
     "Easy":   {"books": (6, 9),   "shelves": (3, 4), "slack": (0, 2), "attributes": False},
     "Medium": {"books": (8, 11),  "shelves": (4, 5), "slack": (0, 3), "attributes": True},
     "Hard":   {"books": (11, 14), "shelves": (5, 6), "slack": (0, 3), "attributes": True},
+    # Held-out tier above Hard: same rules (Rules 1-9), more books / shelves, more series, less slack.
+    # Not part of DIFFICULTIES, so the default run still writes only Easy / Medium / Hard.
+    "Harder": {"books": (15, 18), "shelves": (6, 8), "slack": (0, 1), "attributes": True,
+               "series_counts": [1, 2, 2, 3], "min_subtopics": 2},
 }
+SERIES_COUNTS = [0, 1, 1, 2]           # number of series per instance (default for every level)
+HIERARCHY_LEVELS = ("Hard", "Harder")  # levels that use the topic hierarchy (Rule 9)
 P_LARGE, P_RARE = 0.3, 0.3             # book is Large / rare
 P_OVERSIZED, P_SPECIAL = 0.5, 0.5      # shelf is Oversized / Special
 P_UNSPECIFIED = 0.2                    # optional attribute left out (rule defaults apply)
@@ -70,7 +77,7 @@ def maybe(rng, value):
 
 def generate_books(rng, difficulty):
     settings = SETTINGS[difficulty]
-    topics = PARENT_TOPICS + list(TOPIC_HIERARCHY) if difficulty == "Hard" else PARENT_TOPICS
+    topics = PARENT_TOPICS + list(TOPIC_HIERARCHY) if difficulty in HIERARCHY_LEVELS else PARENT_TOPICS
     books = []
     for i in range(rng.randint(*settings["books"])):
         book = {"id": f"B{i + 1}", "topic": rng.choice(topics), "size": None, "isRare": None, "series": None}
@@ -81,15 +88,18 @@ def generate_books(rng, difficulty):
 
     if difficulty == "Hard" and not any(b["topic"] in TOPIC_HIERARCHY for b in books):
         rng.choice(books)["topic"] = rng.choice(list(TOPIC_HIERARCHY))  # make sure Rule 9 is used
+    minimum = settings.get("min_subtopics", 0)
+    while sum(b["topic"] in TOPIC_HIERARCHY for b in books) < minimum:  # Harder: Rule 9 used several times
+        rng.choice([b for b in books if b["topic"] not in TOPIC_HIERARCHY])["topic"] = rng.choice(list(TOPIC_HIERARCHY))
 
     if settings["attributes"]:
-        add_series(rng, books)
+        add_series(rng, books, settings.get("series_counts", SERIES_COUNTS))
     return books
 
 
-def add_series(rng, books):
-    """0-2 series of 2-3 books. Usually within one top-level topic; sometimes mixed (never fits, Rule 3)."""
-    for number in range(1, rng.choice([0, 1, 1, 2]) + 1):
+def add_series(rng, books, series_counts=SERIES_COUNTS):
+    """0-2 series (Harder: 1-3) of 2-3 books. Usually within one top-level topic; sometimes mixed (never fits, Rule 3)."""
+    for number in range(1, rng.choice(series_counts) + 1):
         free = [b for b in books if b["series"] is None]
         size = rng.randint(2, 3)
         if rng.random() < P_SAME_TOPIC_SERIES:
@@ -142,7 +152,7 @@ def generate_instance(difficulty, seed=None):
         "seed": seed,
         "books": books,
         "shelves": shelves,
-        "topic_hierarchy": dict(TOPIC_HIERARCHY) if difficulty == "Hard" else {},
+        "topic_hierarchy": dict(TOPIC_HIERARCHY) if difficulty in HIERARCHY_LEVELS else {},
     }
 
 

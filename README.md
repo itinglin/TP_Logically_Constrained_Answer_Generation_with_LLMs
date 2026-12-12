@@ -60,6 +60,7 @@ Sprint 2 additions are marked **new**.
 ```
 Problem_instance_generator/     instance generator, exact solver, problem-set validation
 Problem Sets/                   new  6 wordings (PV1, PV2a/b/c, PV3a/b) of the same 20 Hard instances = 120 prompts
+Problem Sets Heldout/           new  held-out set: 50 new problems (26 Hard + 24 Harder) x PV1, PV2a, PV3b = 150 prompts
 Shape synthesis loop/           Loop 1 (call A): the LLM writes ontology + SHACL (+ Tests.md)
   shape_loop.py                 the loop; --gate gold|self, --naming fixed|free
   self_gate.py                  new  self-test gate: syntax, terms, SPARQL, meta-SHACL, one shape per rule, own examples;
@@ -627,6 +628,23 @@ CSV columns: `case_id`, `difficulty`, `seed`, `solvable`, `passes_precheck`, `n_
 | `P_OVERSIZED`, `P_SPECIAL` (in code) | 0.5, 0.5 | Probability a shelf is Oversized / Special |
 | `P_UNSPECIFIED` (in code) | 0.2 | Probability an optional attribute is left out (defaults apply) |
 | `P_SAME_TOPIC_SERIES` (in code) | 0.8 | Probability a series shares one top-level topic (otherwise it can never be placed) |
+
+### Held-out problem set
+
+```bash
+python Problem_instance_generator/generate_heldout_set.py --hard 26 --harder 24 --seed 3001
+python Problem_instance_generator/render_problem_texts.py
+python Problem_instance_generator/validate_problem_sets.py --dataset heldout
+```
+
+`generate_heldout_set.py` writes `generated_data/heldout_instances.csv` (`ho_001` … `ho_050`, extra
+column `tier`): a Hard tier with the current Hard settings and a Harder tier (`SETTINGS["Harder"]`:
+15–18 books, 6–8 shelves, 1–3 series, slack 0–1, at least 2 sub-topic books), each half solvable.
+No seed or content of an earlier instance CSV (including the E4-H hold-out) is reused.
+`render_problem_texts.py` writes the wordings PV1, PV2a and PV3b to `Problem Sets Heldout/`, and
+`validate_problem_sets.py --dataset heldout` audits them. Loop 2 reads the set with
+`dataset = "heldout"` in `[loop2]` (or `--dataset heldout`). The 20 Hard problems remain the dev
+set. Details: [`Problem Sets Heldout/README.md`](Problem%20Sets%20Heldout/README.md).
 
 `solver.py` provides `solve(problem)` (exact backtracking; an assignment or `None`),
 `check_assignment(problem, assignment)` (independent rule check) and `passes_precheck(problem)`

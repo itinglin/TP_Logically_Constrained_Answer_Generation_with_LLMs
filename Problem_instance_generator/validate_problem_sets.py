@@ -29,6 +29,15 @@ VARIANTS = {
     "pv3b": "Problem Set Variant 3b",
 }
 SOURCE = ROOT / "Problem_instance_generator/generated_data/hard_instances.csv"
+# Problem sets that Loop 2 can read: source CSV (facts and gold), text folder and available wordings.
+#   dev     : the 20 Hard problems used while building the pipeline (six hand-written wordings)
+#   heldout : new problems for the final evaluation (generate_heldout_set.py, render_problem_texts.py)
+DATASETS = {
+    "dev": {"source": SOURCE, "problem_sets": ROOT / "Problem Sets", "variants": tuple(VARIANTS)},
+    "heldout": {"source": ROOT / "Problem_instance_generator/generated_data/heldout_instances.csv",
+                "problem_sets": ROOT / "Problem Sets Heldout", "variants": ("pv1", "pv2a", "pv3b")},
+}
+CASE_ID = r"(?:hard|ho)_\d{3}"
 
 
 def require(condition, message):
@@ -151,6 +160,10 @@ def parenthetical_books(text, shared):
 
 def parse_natural_books(line):
     """Read the finite sentence patterns used in the committed PV3b files."""
+    if " — " not in line and " is a large" not in line:
+        # One series book that is neither large nor rare (render_problem_texts.py)
+        item_id, topic, series = match(r"(B\d+) is an? (\w+) book in (Series\d+)\.", line).groups()
+        return {item_id: {"topic": topic, "series": series}}
     if " — " not in line:
         item_id, rare, topic, series = match(
             r"(B\d+) is a large(, rare)? (\w+) book(?: in (Series\d+))?\.", line
@@ -160,6 +173,9 @@ def parse_natural_books(line):
             attributes["series"] = series
         return {item_id: attributes}
 
+    if line.startswith("The remaining book — "):
+        body = match(r"The remaining book — (B\d+ \(\w+\)) — is standard\.", line).group(1)
+        return parenthetical_books(body, {})
     if line.startswith("The remaining books — "):
         body = match(r"The remaining books — (.+) — are standard\.", line).group(1)
         return parenthetical_books(body, {})
@@ -177,7 +193,7 @@ def parse_natural_books(line):
     if rare_group:
         listed_ids, series = rare_group.groups()
         books = {}
-        for part in right.split(" and "):
+        for part in re.split(r",? and |, ", right):
             item_id, topic = match(r"(B\d+) covers (\w+)", part).groups()
             attributes = {"topic": topic, "rare": True}
             if series:
@@ -255,8 +271,8 @@ def validate_text(text, variant, expected):
     return parsed
 
 
-def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE):
-    """Validate file coverage, semantic equivalence and solver ground truth."""
+def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE, variants=tuple(VARIANTS)):
+    """Validate file coverage, semantic equivalence and solver ground truth for the given wordings."""
     problem_sets, source = Path(problem_sets), Path(source)
     rows = load_csv(source)
     require(bool(rows), "The source dataset is empty")
@@ -268,7 +284,7 @@ def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE):
               "source_labels_checked": 0, "source_errors": [], "variants": {}, "passed": False}
     for row in rows:
         try:
-            match(r"hard_\d{3}", row["case_id"])
+            match(CASE_ID, row["case_id"])
             expected = to_problem(row)
             require(len(expected["books"]) == row["n_books"] == len(row["books"]), "Source book count or IDs disagree")
             require(len(expected["shelves"]) == row["n_shelves"] == len(row["shelves"]), "Source shelf count or IDs disagree")
@@ -282,7 +298,8 @@ def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE):
         except ValueError as exc:
             report["source_errors"].append({"case_id": row["case_id"], "error": str(exc)})
 
-    for variant, folder in VARIANTS.items():
+    for variant in variants:
+        folder = VARIANTS[variant]
         directory = problem_sets / folder
         expected_files = {f"problem_{row['case_id'].split('_')[1]}_{variant}.txt": row for row in rows}
         result = {"expected": len(rows), "checked": 0, "passed": 0, "errors": []}
@@ -307,12 +324,19 @@ def audit(problem_sets=ROOT / "Problem Sets", source=SOURCE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--problem-sets", type=Path, default=ROOT / "Problem Sets")
-    parser.add_argument("--source", type=Path, default=SOURCE)
+    parser.add_argument("--dataset", choices=tuple(DATASETS), default="dev",
+                        help="dev (default): Problem Sets/ and hard_instances.csv; heldout: Problem Sets Heldout/ "
+                             "and heldout_instances.csv (wordings pv1, pv2a, pv3b)")
+    parser.add_argument("--problem-sets", type=Path, help="Override the text folder of the dataset")
+    parser.add_argument("--source", type=Path, help="Override the source CSV of the dataset")
+    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS),
+                        help="Wordings to audit (default: all wordings of the dataset)")
     parser.add_argument("--report", type=Path, help="Write the audit result as JSON")
     args = parser.parse_args()
     try:
-        report = audit(args.problem_sets, args.source)
+        dataset = DATASETS[args.dataset]
+        report = audit(args.problem_sets or dataset["problem_sets"], args.source or dataset["source"],
+                       tuple(args.variants or dataset["variants"]))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"Audit failed: {exc}\n")
     if args.report:

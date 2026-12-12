@@ -20,7 +20,7 @@ from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, 
 
 from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
-from .problems import PIPELINE, ROOT, VARIANTS, ProblemCase
+from .problems import DATASETS, PIPELINE, ROOT, VARIANTS, ProblemCase, resolve_dataset
 from .revision import REVISION_INSTRUCTIONS, TESTS_FILE, RevisionChecker, contains_answer
 from .vocabulary import ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
 
@@ -239,6 +239,9 @@ def build_parser(check, revisable=False):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", dest="case_ids", help="Case ID, repeatable")
     selection.add_argument("--all-cases", action="store_true", help="Run every case for the difficulty")
+    parser.add_argument("--dataset", choices=("dev", "heldout"),
+                        help="Problem set: dev (the 20 Hard problems / CSV levels) or heldout (Problem Sets Heldout, "
+                             "cases ho_NNN, wordings pv1 pv2a pv3b). Default: heldout for ho_ case ids, else dev")
     parser.add_argument("--variant", choices=(*VARIANTS, "all", "csv"),
                         help="Hard prompt variant (default: pv1 for Hard, csv otherwise)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Model that generates the answers")
@@ -286,8 +289,15 @@ def prepare(args, parser, check, revisable=False):
     variant = args.variant or ("pv1" if level == "Hard" else "csv")
     if level != "Hard" and variant != "csv":
         parser.error("The six Problem Sets variants are only available for Hard.")
-    variants = tuple(VARIANTS) if variant == "all" else (variant,)
-    case_ids = None if args.all_cases else args.case_ids or [f"{level.lower()}_001"]
+    try:
+        dataset = args.dataset or resolve_dataset(args.case_ids)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if dataset != "dev" and (level != "Hard" or variant == "csv"):
+        parser.error("The held-out problem set uses Hard and the wordings pv1, pv2a, pv3b.")
+    variants = DATASETS[dataset]["variants"] if variant == "all" else (variant,)
+    default_case = "ho_001" if dataset == "heldout" else f"{level.lower()}_001"
+    case_ids = None if args.all_cases else args.case_ids or [default_case]
     rounds = args.max_rounds if args.max_rounds is not None else (1 if args.answer_file else 3)
     if rounds < 1:
         parser.error("--max-rounds must be at least 1.")
@@ -344,7 +354,10 @@ def prepare(args, parser, check, revisable=False):
                        for b in bundles]
             score_vocabulary = load_mapping(args.mapping) if args.mapping else None
         rules = (PIPELINE / "pipeline_input" / f"rules_{level.lower()}.txt").read_text(encoding="utf-8")
-        cases = ProblemCase.load(level, case_ids, variants, rules)
+        try:
+            cases = ProblemCase.load(level, case_ids, variants, rules, dataset)
+        except ValueError as exc:
+            parser.error(str(exc))
         llm = {
             "model": args.model,
             "file_label": re.sub(r"[^A-Za-z0-9._-]", "_", args.model),
