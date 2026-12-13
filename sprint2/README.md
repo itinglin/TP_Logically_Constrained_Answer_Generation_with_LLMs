@@ -53,15 +53,12 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 | Rule violations in Loop 2 | [REPORT](../evaluation/results/loop2_rule_violations_6e973a4/REPORT.md) |
 | Hand-off notes | [HANDOFF_loop2_self_gate.md](notes/HANDOFF_loop2_self_gate.md) |
 
-## Next: held-out experiment (agreed 2026-12-13)
+## Next: team runs on the held-out set (updated 2026-12-13)
 
-- Wordings PV1, PV2a, PV3b only. Dev set = the 20 Hard problems (choose settings only); held-out set =
-  50 new problems in `Problem Sets Heldout/`, run once, used for reporting.
-- Answering model maki-chat; SHACL generator qwen3.8-27b-thinking, method J, run once per model
-  (a failed self gate counts as a failure, no rerun).
-- Phase 1 (dev): A / C / C+R, then raw SHACL report vs verbalized feedback; pick one and freeze.
-- Phase 2 (held-out): SHACL source none (baseline) / maki's own J / thinking's J / gold (upper bound).
-- Gold checks are frozen before the held-out run and used only for scoring.
+- Held-out problems only (`Problem Sets Heldout/`), PV1, PV2a, PV3b; maki-chat answers; Loop 1 = setting J, run1.
+- Order: maki's own J A / C / C+R, gold upper bound, best + verbalizer, thinking's J with the best pipeline.
+- No separate baseline: round 1 of variant A is the no-loop answer.
+- Commands, Loop 1 folders and what is not ready yet: [RUN_PLAN.md](RUN_PLAN.md).
 
 ## Run
 

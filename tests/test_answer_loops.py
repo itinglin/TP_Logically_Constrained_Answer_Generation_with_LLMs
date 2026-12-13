@@ -474,3 +474,12 @@ def test_v3_feedback_footer_and_confirmation_replace_the_defaults(tmp_path):
     cfg["feedback"].update(footer=runner.LOOP2_FOOTER, confirmation=runner.LOOP2_CONFIRMATION)
     run_case(case, bundle, rules, cfg, client=client)
     assert client.calls[1]["messages"][-1]["content"] == runner.LOOP2_CONFIRMATION
+
+
+def test_mapping_first_ignores_a_loop1_mapping_in_the_folder(tmp_path):
+    # Setting J bundles carry the Loop 1 model's own mapping.json; with --loop-mapping call_b call B maps instead.
+    bundle_dir, reference = free_bundle(tmp_path)
+    (bundle_dir / "mapping.json").write_text(json.dumps(reference), encoding="utf-8")
+    assert ShapeBundle.load(bundle_dir, "Easy").mapping_source == "file"
+    bundle = ShapeBundle.load(bundle_dir, "Easy", folder_mapping=False)
+    assert bundle.mapping_source == "call_b" and bundle.mapping_file is None

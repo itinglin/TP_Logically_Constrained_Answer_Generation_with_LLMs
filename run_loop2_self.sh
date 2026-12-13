@@ -15,7 +15,11 @@
 #   VARIANTS="CR" bash run_loop2_self.sh MODEL     # only some variants: any of C, CR, A (default "C CR",
 #                                                   # "C CR A" with --with-a)
 #   WORDINGS="pv1 pv2a" bash run_loop2_self.sh MODEL
+#   DATASET=heldout bash run_loop2_self.sh MODEL     # the held-out problems (Problem Sets Heldout); default: dev
 #   PYTHON=python3 bash run_loop2_self.sh MODEL     # another Python executable
+#   LOOP1_BUNDLE="Shape synthesis loop/Loop1_output_J/qwen3.8-27b-thinking/free/Hard/run1" NAMING=free \
+#       bash run_loop2_self.sh maki-chat            # one fixed Loop 1 folder (e.g. setting J), no decision step;
+#                                                   # output: loop_pipeline/results_bundle/<bundle model>_<run>/MODEL/
 # The models can run in parallel, one terminal each.
 #
 # Naming
@@ -102,6 +106,17 @@ fi
 SHAPE_MODEL="$MODEL"
 OUT="loop_pipeline/results_self${SUFFIX}/$MODEL"
 EXTRA=()
+if [ -n "$LOOP1_BUNDLE" ]; then
+  # One fixed Loop 1 folder (e.g. setting J): it must have passed its own gate; no decision step.
+  BUNDLE="$(cd "$LOOP1_BUNDLE" && pwd)" || { echo "LOOP1_BUNDLE not found: $LOOP1_BUNDLE"; exit 1; }
+  grep -q '"verified": true' "$BUNDLE/status.json" || { log "LOOP1_BUNDLE did not pass its own gate: no Loop 2"; exit 2; }
+  grep -q "\"naming\": \"$NAMING\"" "$BUNDLE/status.json" || { echo "LOOP1_BUNDLE naming is not $NAMING"; exit 1; }
+  SHAPE_MODEL="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["model"])' "$BUNDLE/status.json")"
+  OUT="loop_pipeline/results_bundle/${SHAPE_MODEL}_$(basename "$BUNDLE")/$MODEL"
+  EXTRA=(--bundle "$BUNDLE")
+  RUN="$(basename "$BUNDLE")"
+  log "Loop 1 folder: $BUNDLE"
+else
 read -r DECISION RUN <<< "$("$PY" loop1_decision.py --naming "$NAMING" --model "$MODEL" \
     --min-rules-ok "${MIN_RULES_OK:-8}" --line 2>/dev/null | tail -1)"
 log "DECISION: $DECISION ($RUN)"
@@ -124,6 +139,7 @@ elif [ "$DECISION" != "verified" ]; then
   log "DECISION: fallback, $MODEL answers with the shapes of $SHAPE_MODEL"
 fi
 BUNDLE="$SHAPES/Loop1_output_self/$SHAPE_MODEL/$NAMING/Hard/$RUN"
+fi
 mkdir -p "$OUT"
 log "Loop 1 run used: $SHAPE_MODEL / $RUN"
 
@@ -133,7 +149,7 @@ log "Loop 1 run used: $SHAPE_MODEL / $RUN"
 EXTRA+=(--defer-gold)
 
 # 2. Loop 2: C, C+R (and A) on the same shapes
-COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard --all-cases --model "$MODEL"
+COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard --all-cases --dataset "${DATASET:-dev}" --model "$MODEL"
         --shape-model "$SHAPE_MODEL" --shape-run "$RUN" --max-rounds 5 --output-dir "$OUT" "${EXTRA[@]}")
 for v in $WORDINGS; do
   for variant in $VARIANTS; do

@@ -483,8 +483,10 @@ def prepare(args, parser, check, revisable=False):
         if gold_prompt:
             bundles = [gold_bundle(level)]
         else:
+            # Mapping-first (call_b): a mapping.json in the Loop 1 folder is ignored, call B writes the mapping.
             bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
-                                        require_verified=not args.allow_unverified) for d in bundle_dirs]
+                                        require_verified=not args.allow_unverified,
+                                        folder_mapping=args.loop_mapping != "call_b") for d in bundle_dirs]
         score_vocabulary = None
         if own:
             if any(b.status["naming"] != "free" for b in bundles):

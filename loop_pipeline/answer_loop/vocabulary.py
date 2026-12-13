@@ -112,12 +112,15 @@ class ShapeBundle:
         return self.ontology.parent.name
 
     @classmethod
-    def load(cls, directory, difficulty, mapping=None, require_verified=True):
+    def load(cls, directory, difficulty, mapping=None, require_verified=True, folder_mapping=True):
         """Load a verified Loop 1 result (require_verified=False: also one that did not pass its gate).
 
         mapping  path of a mapping.json (call C). Without it, a free-naming result uses the
                  mapping.json in its own folder if there is one (old call A runs), otherwise
                  call B writes the mapping. A fixed-naming result needs no mapping.
+        folder_mapping  False: ignore a mapping.json in the folder, so call B writes the mapping
+                 (mapping-first, --loop-mapping call_b; e.g. the setting J bundles carry the Loop 1
+                 model's own mapping.json).
         """
         directory = Path(directory)
         status = json.loads((directory / "status.json").read_text(encoding="utf-8"))
@@ -131,7 +134,7 @@ class ShapeBundle:
         naming = status.get("naming")
         if naming not in ("fixed", "free"):
             raise ValueError(f"{directory}: Loop 1 status must specify fixed or free naming")
-        if mapping is None and naming == "free" and (directory / "mapping.json").is_file():
+        if mapping is None and folder_mapping and naming == "free" and (directory / "mapping.json").is_file():
             mapping = directory / "mapping.json"
         if mapping is not None:
             return cls(ontology, shacl, status, load_mapping(mapping), Path(mapping), "file")
