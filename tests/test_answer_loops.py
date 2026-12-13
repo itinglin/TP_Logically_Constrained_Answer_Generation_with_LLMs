@@ -387,3 +387,32 @@ def test_hide_shacl_and_loop_mapping_none_are_refused_with_the_python_check(tmp_
     for extra in (["--hide-shacl"], ["--loop-mapping", "none"]):
         with pytest.raises(SystemExit):
             runner.main(check="python", argv=base + extra)
+
+
+def test_v3_answer_prompt_asks_for_ids_fact_check_and_a_reason_for_unsolvable():
+    """Loop 2 v3: every answer prompt names the IDs, adds the fact check step and asks for a reason."""
+    from dataclasses import replace
+    from loop_pipeline.answer_loop import runner
+    from loop_pipeline.answer_loop.vocabulary import Vocabulary, ontology_namespace
+    case, rules = case_for()
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    own = replace(bundle, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(bundle.ontology), {}))
+    for shapes in (bundle, own):
+        prompt = runner.make_prompt(rules, shapes.ontology.read_text(encoding="utf-8"), shapes, case)
+        assert runner.ID_NAMES.strip() in prompt and runner.UNSOLVABLE_V3 in prompt
+        assert "4. Compare your graph with the problem text" in prompt
+        assert runner.UNSOLVABLE_V2 not in prompt
+    anonymous = replace(case, variant="pv2c")
+    prompt = runner.make_prompt(rules, own.ontology.read_text(encoding="utf-8"), own, anonymous)
+    assert runner.SHELF_NAMES.strip() in prompt and runner.ID_NAMES.strip() not in prompt
+
+
+def test_v3_feedback_footer_and_confirmation_replace_the_defaults(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    case, rules = case_for("Easy", "csv")
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Easy", "Easy")
+    client = FakeLLM(["no answer\nUNSOLVABLE", "still none\nUNSOLVABLE"])
+    cfg = config(tmp_path)
+    cfg["feedback"].update(footer=runner.LOOP2_FOOTER, confirmation=runner.LOOP2_CONFIRMATION)
+    run_case(case, bundle, rules, cfg, client=client)
+    assert client.calls[1]["messages"][-1]["content"] == runner.LOOP2_CONFIRMATION

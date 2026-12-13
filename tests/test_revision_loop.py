@@ -87,7 +87,8 @@ def test_false_alarm_is_repaired_by_rerunning_loop1(tmp_path):
 
     assert len(model.calls) == 3                                                  # no extra call B
     assert "### SHACL REVISION REQUEST" in model.calls[0]["messages"][0]["content"]
-    assert "### SHACL REVISION REQUEST" in model.calls[1]["messages"][-1]["content"]   # hint after the failure
+    # v3: no revision hint after a failed answer (it made weak models request after every failure)
+    assert "### SHACL REVISION REQUEST" not in model.calls[1]["messages"][-1]["content"]
     loop1_call = model.calls[2]["messages"]
     assert loop1_call[0]["content"].startswith("You are a knowledge engineer")   # the Loop 1 prompt
     assert "FILTER(?count >= 0)" in loop1_call[2]["content"]                      # its own current files
@@ -182,6 +183,9 @@ def test_revision_with_free_naming_and_call_b_mapping(tmp_path):
                loop1_reply(shacl + "\n# Rule 2 clarified.\n", ontology, tests), native]
     result, model = run(tmp_path, bundle, replies)
     assert "revised the files" in model.calls[3]["messages"][-1]["content"]
+    # v3: the answering model sees the revised SHACL from the next round on
+    assert "# Rule 2 clarified." not in model.calls[0]["messages"][0]["content"]
+    assert "# Rule 2 clarified." in model.calls[3]["messages"][0]["content"]
     assert result["outcome"] == "solved" and result["revision"]["n_revised"] == 1
     assert result["answer_mapping"]["terms"]["bookTopic"] == reference["terms"]["bookTopic"]
 
@@ -359,3 +363,39 @@ def test_deferred_gold_computes_nothing_gold_during_the_run(tmp_path, monkeypatc
     rescored = rescore_loop2.rescore(out / "result.json", None, None)
     assert rescored["gold_pending"] is False and rescored["outcome"] is not None
     assert all(c["right_choice"] is not None for c in rescored["revision"]["choices"])
+
+
+def test_requests_over_the_limit_are_not_sent_to_loop1(tmp_path):
+    """v3: at most max_requests requests per problem reach the Loop 1 model; later ones are logged only."""
+    case, rules = case_for("Easy", "csv")
+    answer = answer_for(case)
+    replies = [answer,                        # B1: rejected by the too strict SHACL
+               request(),                     # B2: request 1, no new answer
+               "The shape checks Rule 4 as written.\n\nKEEP",   # A': the author keeps the files
+               request(answer=answer),        # B3: request 2, over the limit of 1: not sent
+               answer, answer]                # B4, B5
+    model = FakeLLM(replies)
+    cfg = config(tmp_path / "out")
+    cfg["run"]["max_rounds"] = 5
+    result = run_case(case, self_bundle(tmp_path, TOO_STRICT), rules, cfg, revisable=True, client=model,
+                      max_requests=1)
+    assert len(model.calls) == 6                                     # 5 call B rounds + 1 call A'
+    assert "at most 1 revision requests" in model.calls[0]["messages"][0]["content"]
+    assert "used all 1 revision requests" in model.calls[4]["messages"][-1]["content"]
+    summary = result["revision"]
+    assert summary["n_requests"] == 1 and summary["n_requests_ignored"] == 1
+    assert summary["n_kept_by_author"] == 1 and result["max_revision_requests"] == 1
+
+
+def test_last_history_keeps_only_the_latest_round(tmp_path):
+    """v3: with feedback history "last" every call B sees system, problem, latest answer, latest feedback."""
+    case, rules = case_for("Easy", "csv")
+    answer = answer_for(case)
+    model = FakeLLM([answer] * 4)
+    cfg = config(tmp_path / "out")
+    cfg["run"]["max_rounds"] = 4
+    cfg["feedback"]["history"] = "last"
+    result = run_case(case, self_bundle(tmp_path, TOO_STRICT), rules, cfg, client=model)
+    assert [len(call["messages"]) for call in model.calls] == [2, 4, 4, 4]
+    assert model.calls[3]["messages"][1]["content"] == case.text
+    assert result["feedback_history"] == "last"

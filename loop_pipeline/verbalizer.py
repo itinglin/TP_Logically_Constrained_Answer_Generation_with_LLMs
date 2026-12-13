@@ -55,7 +55,8 @@ def describe(v):
     return f"[{v['rule']}] {text}"
 
 
-def verbalize(result, mode="detailed", max_items=20):
+def verbalize(result, mode="detailed", max_items=20, footer=FOOTER):
+    """Feedback text for one check result; footer replaces FOOTER in the external-feedback modes."""
     # Deliberately independent of result, including pass/fail and violation counts.
     if mode in DEFERRED_MODES:
         return SELF_REVIEW
@@ -66,18 +67,18 @@ def verbalize(result, mode="detailed", max_items=20):
         hint += f"{result['feedback_note']}\n"
 
     if mode == "minimal":
-        return f"{hint}{HEADER}\n{FOOTER}"
+        return f"{hint}{HEADER}\n{footer}"
 
     if mode == "raw":
         lines = [v["message"] for v in result["violations"] if v["source"] != "shacl"]
         body = "\n".join(lines + [result["raw_report"].strip()]).strip()
-        return f"{hint}{HEADER}\n{body}\n{FOOTER}"
+        return f"{hint}{HEADER}\n{body}\n{footer}"
 
     if mode == "detailed":
         sentences = list(dict.fromkeys(describe(v) for v in result["violations"]))  # unique, keep order
         lines = [f"{i}. {s}" for i, s in enumerate(sentences[:max_items], 1)]
         if len(sentences) > max_items:
             lines.append(f"... and {len(sentences) - max_items} more problems of the same kind.")
-        return hint + "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, FOOTER])
+        return hint + "\n".join([f"{HEADER} I found {len(sentences)} problem(s):", *lines, footer])
 
     raise ValueError(f"Unknown mode: {mode!r} (use one of {MODES})")

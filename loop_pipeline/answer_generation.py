@@ -326,7 +326,7 @@ def append_log(log_file, record):
 # ---------------------------------------------------------------- runtime
 
 def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix="", client=None,
-             *, system_prompt=None, check_answer=None):
+             *, system_prompt=None, check_answer=None, refresh_system_prompt=None):
     """Generate -> check -> feedback loop for one problem. Used by main() and run_batch.py.
 
     cfg          run config (load_config / run_batch.load_batch_config); uses run, llm, feedback, output
@@ -335,6 +335,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     file_prefix  prefix of the answer files, e.g. "easy_001_" in a batch run
     client       OpenAI-compatible client; None = create the MAKI client on the first LLM call
     system_prompt, check_answer: optional replacement prompt and callable taking the model reply
+    refresh_system_prompt: optional callable, called after every check; a returned text replaces the
+                 system prompt from the next round on (C+R: the revised Loop 1 files), None keeps it
     Returns {"result": last check result, "output": last answer, "outcome": ..., "rounds": n,
              "llm_seconds": LLM response time of all rounds,
              "problem_seconds": end-to-end time of this problem loop}.
@@ -350,6 +352,13 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     UNSOLVABLE, the loop sends verbalizer.CONFIRMATION instead of the feedback. Two consecutive
     UNSOLVABLE answers end the run as UNSOLVABLE; so does an UNSOLVABLE in the last round
     (max_rounds, also max_rounds = 1) or one that is final because the time budget is used up.
+
+    Optional keys in cfg["feedback"] (absent = old behaviour):
+    history       "full" (default): every earlier answer and feedback stays in the conversation;
+                  "last": each round sends only the system prompt, the problem, the latest answer and
+                  the latest feedback
+    footer        replaces verbalizer.FOOTER in the external-feedback modes
+    confirmation  replaces verbalizer.CONFIRMATION after an unconfirmed UNSOLVABLE answer
 
     feedback.mode = "self" or "blind": do not invoke the checker until all generations finish.
     Only a confirmed UNSOLVABLE (claims_unsolvable), max_rounds or (blind only) the time budget
@@ -390,6 +399,11 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         raise ValueError("self/blind mode requires deferred evaluation (check=true)")
     if cfg["feedback"]["mode"] == "self" and time_budget is not None:
         raise ValueError("self mode allows no time budget (use blind for the time-matched E4 control)")
+    history = cfg["feedback"].get("history", "full")
+    if history not in ("full", "last"):
+        raise ValueError(f"feedback history must be 'full' or 'last', not {history!r}")
+    confirmation = cfg["feedback"].get("confirmation") or CONFIRMATION
+    footer = cfg["feedback"].get("footer")
     budget_basis = run.get("time_budget_basis") or "problem"
     if budget_basis not in ("problem", "llm"):
         raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")
@@ -440,6 +454,10 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             print(f"Response saved in {output_file}")
 
         result = check_answer(output) if run["check"] and not self_review else None
+        if refresh_system_prompt is not None:
+            refreshed = refresh_system_prompt()
+            if refreshed is not None:
+                messages[0] = {"role": "system", "content": refreshed}
         if result:
             print()
             print_result(result, output_file.name)
@@ -507,8 +525,15 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
 
         previous_keys = violation_keys(result) if result is not None else None
         previous_unsolvable = unsolvable
-        feedback = CONFIRMATION if unsolvable else verbalize(result, cfg["feedback"]["mode"])
+        if unsolvable:
+            feedback = confirmation
+        elif footer is not None:
+            feedback = verbalize(result, cfg["feedback"]["mode"], footer=footer)
+        else:
+            feedback = verbalize(result, cfg["feedback"]["mode"])
         print(f"\nFeedback for round {round_no + 1}:\n{feedback}")
+        if history == "last":   # drop the earlier answers and feedback; keep system prompt and problem
+            del messages[2:]
         messages += [
             {"role": "assistant", "content": output},
             {"role": "user", "content": feedback},

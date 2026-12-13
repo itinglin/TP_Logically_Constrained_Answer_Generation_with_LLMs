@@ -26,8 +26,20 @@ Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2**,
 | `--max-rounds N` | Limits how many rounds a problem can take. | 3 |
 | `--consistency-check auto\|on\|off` | Own vocabulary (`--loop-mapping none`) only: also compare every answer graph with the problem text (see "Consistency check in the own vocabulary" below). `auto` = on with `--loop-mapping none`; `off` = SHACL only, as in runs before 2026-12-11. | `auto` |
 | `--hide-shacl` | Variant A (`generated_shacl_loop` only): the Loop 1 SHACL is left out of the prompt but still checks every answer. Without it the run is variant C. | Off |
+| `--history last\|full` | `last`: each round sends only the system prompt, the problem, the latest answer and the latest feedback. `full`: every earlier answer and feedback stays in the conversation (all runs before 2026-12-13). | `last` |
+| `--max-requests N` | C+R only: revision requests per problem that are sent to the Loop 1 model; later requests are logged as `ignored` and not sent. | 2 |
 
 Choose either `--case` or `--all-cases` when specifying problems. Add `--help` to either entry point to see the full command reference.
+
+## Loop 2 prompt v3 (2026-12-13)
+
+`prompt_version` = `sprint2_answer_v3` (C), `sprint2_answer_v3_no_shacl` (A), `sprint2_answer_v3_revision` (C+R). Runs before this change are v2 and are not comparable with v3 runs. The changes apply to the Sprint 2 answer loops only; the shared `OUTPUT_FORMAT`, `FOOTER` and `CONFIRMATION` of the other pipelines are unchanged (`runner.loop2_format`, `LOOP2_FOOTER`, `LOOP2_CONFIRMATION`).
+
+- **Fact check step.** A new step 4 asks the model to compare its graph with the problem text, book by book and shelf by shelf, in the order of the problem. All 12 false accepts of the 2026-12-11 C / C+R run were miscopied problem facts.
+- **Individual names.** Every book and shelf must be named exactly by its problem ID (`:B1`, `:S1`, not `:Book1`); pv2c names only the shelves. pv3b answers had renamed B1 to `:Book1`.
+- **A reason for UNSOLVABLE.** UNSOLVABLE needs the rule and the count from the problem's numbers that cannot be met. The feedback footer no longer offers UNSOLVABLE as a way out after a failed answer, and the confirmation asks the model to check its reason against the numbers.
+- **Feedback history `last`** (default, `--history`): only the latest answer and feedback are sent, not the whole conversation.
+- **C+R:** the revision hint after every failed answer is gone; a request needs a checked answer graph; at most `--max-requests` requests per problem reach the Loop 1 model. After an accepted revision the system prompt of call B is rebuilt with the revised ontology and SHACL (before v3 the answering model kept seeing the old files while it was checked with the new ones).
 
 ## Quick start
 
@@ -62,7 +74,7 @@ python -m loop_pipeline.answer_loop.gold_shacl_loop --shape-gate gold --naming f
 
 ## Variant C+R: the model decides when its SHACL should be revised
 
-`revision_loop` is variant C (Loop 1 ontology and SHACL in the prompt, Loop 1 SHACL checks every answer) plus one option and no extra call: in any reply the answering model (call B) may add a `### SHACL REVISION REQUEST` that quotes the sentence of the rules text the SHACL gets wrong and says what is wrong, together with its answer or without one. The prompt asks it to judge the SHACL before every answer, so it can flag a SHACL that is too strict or too lenient in the same reply.
+`revision_loop` is variant C (Loop 1 ontology and SHACL in the prompt, Loop 1 SHACL checks every answer) plus one option and no extra call: in any reply the answering model (call B) may add a `### SHACL REVISION REQUEST` that quotes the sentence of the rules text the SHACL gets wrong and says what is wrong, together with its answer or without one. Since v3 the prompt asks it to fix its answer first and to request a revision only for an answer graph it has checked against the quoted sentence (too strict) or that breaks a sentence the SHACL does not check (too lenient).
 
 ```bash
 NAMING=free bash run_loop2_self.sh qwen3.8-27b          # or directly:
