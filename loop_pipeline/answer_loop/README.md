@@ -87,7 +87,7 @@ python -m loop_pipeline.answer_loop.revision_loop --shape-gate self --naming fre
 - **C+R v2 prompts (2026-12-08).** The author (call A') also gets the answer graph the request refers to and every violation its SHACL reports (with focus node). If the answer satisfies the quoted rule, the SHACL is too strict: the author revises it and adds the answer (or a reduced version) to `Tests.md` as a valid example, which the revised SHACL must accept. A KEEP must name the sentence of the rules text the shape checks. Call B may request a revision only for a specific answer graph (shape, violation message, triples), not because it finds no solution (then it answers UNSOLVABLE), and not again for the same rule after a KEEP. Runs before this change used the v1 prompts.
 - **Revised files pass the Loop 1 self-test gate or are rejected.** The gate runs on the new files and tests (coverage of every rule, syntax, the model's own valid and invalid examples). A failed gate is fed back to the Loop 1 model, at most 3 replies; then the revision is rejected and the files stay as they were.
 - **After the request the answer is checked again** with the current files: the new answer of the reply, or the previous one. Accepted files hold for this problem only.
-- **Loop 1 self-gate results only** (`--shape-gate self`): they have `Tests.md`. Gold-gate results do not, so the command stops with an error. Fixed and free naming both work. With free naming, use `--loop-mapping none` (what `run_loop2_self.sh` does): call B sees only its own ontology and SHACL, no standard names and no `### MAPPING` task, and the loop checks the answer graph as written. The gold score then needs a mapping.json written outside the loop: pass it with `--mapping` (used for scoring only), or score the results later with `python rescore_loop2.py --results <run folder> --mapping <mapping.json>` (`result.json`: `gold_pending`). The old default (`--loop-mapping call_b`) shows call B the standard names of the gold schema. `--defer-gold` (also set by `run_loop2_self.sh`, for both namings) computes no gold score at all while the run is going on; every gold step (call C mapping, gold score of the answers and of the C+R choices, gold evaluation of the shapes) runs after the last answer, with `rescore_loop2.py` (no `--mapping` needed for fixed naming).
+- **Loop 1 self-gate results only** (`--shape-gate self`): they have `Tests.md`. Gold-gate results do not, so the command stops with an error. Fixed and free naming both work. With free naming, Loop 2 is **mapping-first** (default `--loop-mapping call_b`, also in `run_loop2_self.sh` since 2026-12-13; see "Mapping-first" below). `--loop-mapping none` keeps the older own-vocabulary runs: call B sees only its own ontology and SHACL, no `### MAPPING` task, restates every fact, and the loop checks the answer graph as written (plus the consistency check). In both cases the gold score needs a mapping.json written outside the loop (call C): pass it with `--mapping` (used for scoring only), or score the results later with `python rescore_loop2.py --results <run folder> --mapping <mapping.json>` (`result.json`: `gold_pending`). `--defer-gold` (also set by `run_loop2_self.sh`, for both namings) computes no gold score at all while the run is going on; every gold step (call C mapping, gold score of the answers and of the C+R choices, gold evaluation of the shapes) runs after the last answer, with `rescore_loop2.py` (no `--mapping` needed for fixed naming).
 - **Right choice.** For every reply that refers to an answer graph: a request is right if the SHACL (before the revision) disagrees with gold on that answer (false alarm or false accept); no request is right if they agree. `n_missed` counts replies without a request although the SHACL was wrong.
 
 In addition to the V1 files, C+R writes:
@@ -124,6 +124,26 @@ The Loop 1 ontology and the Loop 1 SHACL go into the model's prompt in both vers
 **Gold score (both versions).** Every final answer that is not `UNSOLVABLE` is scored the same way: its decisions plus the trusted facts, checked with the gold SHACL. This also happens when the round limit is reached with violations. `outcome` comes from this score. `loop_conforms`, `gold_conforms` and `loop_vs_gold` (`both_pass`, `false_accept`, `false_alarm`, `both_fail`) record how the loop validator's last verdict compares with the gold score.
 
 If the round limit is reached, the run saves the last reply and its outcome. Both versions use the existing confirmation protocol for a final `UNSOLVABLE` claim and grade the claim against the exact solver.
+
+## Mapping-first (free naming, `--loop-mapping call_b`, default since 2026-12-13)
+
+The answer of call B has two parts: a `### MAPPING` (one JSON object: for every name of the rules text,
+such as `storedOn`, `capacity`, `isRare`, `Large`, the local name of the term of its own Loop 1 ontology
+with that meaning) and a Turtle block with **only its placements** (`:B1 :<its storedOn> :S2 .`). It does
+not restate the facts of the problem. The loop then:
+
+1. checks the mapping: every name mapped or null, every term declared in the ontology, the right kind
+   (class, object property, datatype property, individual), no term used twice; errors are fed back as
+   `[Mapping]` violations;
+2. builds the checked graph: the facts of the problem file plus the placements, written in the model's
+   own names through the mapping (`trusted_graph`), so no fact can be miscopied;
+3. validates that graph with the Loop 1 SHACL.
+
+The mapping is written again in every answer; in this experiment it maps the same rules text each time.
+PV2c (books without IDs) keeps the full graph, because its books are told apart only by their restated
+attributes. `result.json` records `answer_content` (`placements_only` or `full_graph`) and a
+`prompt_version` ending in `_mapping_first`. The final score uses the separate call C mapping and the gold
+SHACL, never the loop's own mapping, and is one score (assignment) only.
 
 ## Consistency check in the own vocabulary (`--loop-mapping none`)
 

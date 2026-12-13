@@ -91,7 +91,7 @@ def matched_pairs(rows):
             groups[(a["model"], a["wording"])].append((a, b))
             groups[(a["model"], "all_available_descriptive")].append((a, b))
         for (model, wording), pairs in sorted(groups.items()):
-            for field in ("task_correct", "strict_task_correct"):
+            for field in ("task_correct",):
                 a, b = [p[0] for p in pairs], [p[1] for p in pairs]
                 ma, mb = scored(a, field), scored(b, field)
                 both = [(x, y) for x, y in pairs if x.get(field) is not None and y.get(field) is not None]
@@ -146,10 +146,10 @@ def integrate(source, previous, connected, tables, output):
                          if type(saved.get("conforms")) is bool and type(row["gold_conforms"]) is bool else None})
     keys = ("dataset", "cohort", "model", "variant", "wording", "difficulty", "condition", "shape_model", "shape_run", "source_commit")
     summaries = [{**key, "score": field, **scored(values, field)} for key, values in group_rows(all_rows, keys)
-                 for field in ("task_correct", "strict_task_correct")]
+                 for field in ("task_correct",)]
     descriptive = [{**key, "score": field, **scored(values, field)}
                    for key, values in group_rows(all_rows, tuple(k for k in keys if k != "wording"))
-                   for field in ("task_correct", "strict_task_correct")]
+                   for field in ("task_correct",)]
     runs = [{**key, "wordings": ";".join(sorted({r['wording'] for r in values})),
              "problem_runs": len(values), "observed_panel_size": panel,
              "panel_complete": len(values) == panel} for key, values in
@@ -174,10 +174,7 @@ def integrate(source, previous, connected, tables, output):
                 "total_problem_runs": len(all_rows), "run_folders": len(runs), "observed_problem_panel": panel,
                 "new_raw_result_hashes": raw_hashes, "new_llm_calls": new_run["new_mapping_calls"],
                 "original_results_unchanged": new_run["original_results_unchanged"],
-                "new_statuses": dict(Counter(r["validation_status"] for r in fresh)),
-                "new_fact_statuses": dict(Counter(r["fact_consistency_status"] for r in fresh)),
-                "new_strict_successes_rejected": sum(r["task_correct"] is True and r["strict_task_correct"] is False for r in fresh),
-                "new_strict_pending": sum(r["strict_task_correct"] is None for r in fresh)}
+                "new_statuses": dict(Counter(r["validation_status"] for r in fresh))}
     (output / "run.json").write_text(json.dumps(manifest, indent=2) + "\n")
     write_report(output, all_rows, fresh, runs, descriptive, pairs, requests, manifest)
     return manifest
@@ -213,8 +210,8 @@ def write_report(output, all_rows, fresh, runs, summaries, pairs, requests, mani
               "transfers its ontology correspondences, with no shape-to-rule transfer or new full-bundle certification. "
               "See [the exact Call C method](../../CALL_C_METHOD.md) and [mapping registry](mapping_registry.json).", "",
               "Assignment quality uses mapped placements plus trusted problem facts and the existing Gold SHACL. "
-              "UNSOLVABLE uses the exact solver. Strict quality additionally checks restated facts, hierarchy and "
-              "invented entities before projection. Missing mappings remain unknown, not zero scores. "
+              "UNSOLVABLE uses the exact solver. This is the only score: facts an answer restates are not scored. "
+              "Missing mappings remain unknown, not zero scores. "
               "As/Au are solvable/unsolvable accuracy; H is their harmonic mean. H_complete is unavailable "
               "when any outcome is pending. All CSVs retain checked denominators and coverage.", "",
               "| New cohort | Model | Variant | Score | Attempts | Checked (S/U) | As checked | Au checked | H complete | Pending |",
@@ -222,13 +219,9 @@ def write_report(output, all_rows, fresh, runs, summaries, pairs, requests, mani
     for r in summaries:
         if r["source_commit"] != manifest["new_commit"]:
             continue
-        lines.append(f"| {r['cohort']} | {r['model']} | {r['variant']} | {'assignment' if r['score']=='task_correct' else 'strict'} | "
+        lines.append(f"| {r['cohort']} | {r['model']} | {r['variant']} | assignment | "
                      f"{r['attempts']} | {r['checked']} ({r['solvable_checked']}/{r['unsolvable_checked']}) | "
                      f"{fmt(r['As_checked'])} | {fmt(r['Au_checked'])} | {fmt(r['H_complete'])} | {r['pending']} |")
-    lines += ["", f"New final fact audits: {manifest['new_fact_statuses']}. "
-              f"Strict scoring rejects {manifest['new_strict_successes_rejected']} assignment successes; "
-              f"{manifest['new_strict_pending']} new strict outcomes are pending. The previous 15 unknown "
-              "strict outcomes remain unknown in the combined ledger; the historical assignment scores are unchanged."]
     lines += ["", "## Q1: self-test success and independent rule quality", "",
               "The earlier [Q1-Q5 report](../evaluation_2026-12-11_17e5621b_pv2c/analysis/REPORT.md) retains "
               "the fixed/free LLM-written-SHACL comparison and available held-out rule tests. "
@@ -298,7 +291,7 @@ def write_report(output, all_rows, fresh, runs, summaries, pairs, requests, mani
               "## Diagnostics, costs and limits", "",
               "new_rule_violation_summary.csv and new_rule_ranking.csv count each Rule 2-7 once per answer, "
               "with per-rule checked denominators. Rule 8 decision errors stay in new_rule8_decisions.csv. "
-              "Restated-fact findings are separate in new_strict_fact_summary.csv; no missing Rule IDs are guessed. "
+              "No missing Rule IDs are guessed. "
               "new_cost_summary.csv records Call B rounds/tokens/time and revision costs; recovered shared "
               "Call C requests are not charged again per answer. Matched token means are also in new_paired_comparisons.csv.", "",
               "| New cohort | Model | Variant | Leading round rule | Round violations / checked | Final violations / checked |",
@@ -325,8 +318,7 @@ def write_report(output, all_rows, fresh, runs, summaries, pairs, requests, mani
               "[descriptive all-wording scores](score_summary_all_wordings.csv), [run inventory](run_inventory.csv).",
               "- [New comparisons](new_paired_comparisons.csv), [raw fact/Gold evidence](new_gold_details.jsonl), "
               "[new reply/final ledger](new_per_answer_results.csv), [run provenance](run.json).",
-              "- [Previous strict addendum](../strict_facts_2026-12-13/REPORT.md) and "
-              "[previous Q1-Q5 analysis](../evaluation_2026-12-11_17e5621b_pv2c/analysis/REPORT.md).", "",
+              "- [Previous Q1-Q5 analysis](../evaluation_2026-12-11_17e5621b_pv2c/analysis/REPORT.md).", "",
               "See [REPRODUCE.md](REPRODUCE.md) for the exact offline commands. Full RDF artifacts are "
               "regenerated locally; raw experiments and historical reports are not rewritten.", ""]
     (output / "REPORT.md").write_text("\n".join(lines))

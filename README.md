@@ -2,8 +2,9 @@
 
 Latest evaluation: [integrated Sprint 2 results](evaluation/results/evaluation_2026-12-13_latest/REPORT.md)
 and [offline reproduction](evaluation/results/evaluation_2026-12-13_latest/REPRODUCE.md).
-The report includes the new owl2shacl and cross-validator runs, with separate
-assignment and strict fact-consistency scores.
+The report includes the new owl2shacl and cross-validator runs. Since 2026-12-13 the evaluation keeps
+one score (assignment: mapped placements plus trusted problem facts, Gold SHACL), and Loop 2 with free
+naming is mapping-first (see [answer_loop/README.md](loop_pipeline/answer_loop/README.md#mapping-first-free-naming---loop-mapping-call_b-default-since-2026-12-13)).
 
 An LLM assigns books to library shelves under a set of rules and answers in Turtle (RDF). Answers are
 checked with an OWL ontology and SHACL shapes, and the violations are fed back to the model.

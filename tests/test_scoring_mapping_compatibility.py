@@ -156,8 +156,7 @@ def test_pv2c_new_free_bundle_scores_without_a_hardcoded_review(fixture, tmp_pat
     result = evaluator.score({"variant": "pv2c", "naming": "free", "mapping_source": "own"}, case, answer, f.bundle, "case")
     assert result["validation_status"] == "gold_pass"
     assert result["profile_mapping_reviewed"] is False
-    assert result["strict_task_correct"] is False
-    assert result["fact_consistency_status"] == "fail"
+    assert "strict_task_correct" not in result   # restated facts (capacity 999) are not scored
     data = Graph().parse(tmp_path / "answers/case/gold_data.ttl", format="turtle")
     assert (EX.S1, EX.capacity, Literal(2)) in data
     assert not any(v == Literal(999) for v in data.objects())

@@ -20,10 +20,13 @@
 #
 # Naming
 #   fixed  the Loop 1 prompt gives our names (Book, storedOn, capacity, ...); no mapping is needed
-#   free   the model chooses its own names in Loop 1; Loop 2 runs in the model's own vocabulary only
-#          (--loop-mapping none): the prompt has no standard names, the loop checks the answer graph as
-#          written with the Loop 1 SHACL, and the gold score needs a mapping.json written after the run
-#          (MAPPING_MODEL = call C, or later with rescore_loop2.py and the evaluation team's mapping)
+#   free   the model chooses its own names in Loop 1. Loop 2 is mapping-first (default since 2026-12-13,
+#          --loop-mapping call_b): every answer gives a ### MAPPING from the names of the rules text to its
+#          own ontology terms and only its :storedOn placements; the loop adds the problem facts through
+#          that mapping and checks them with the Loop 1 SHACL. LOOP_MAPPING=none restores the older own-
+#          vocabulary runs (the answer restates every fact, checked with consistency.py). Either way the
+#          gold score uses a separate mapping.json written after the run (MAPPING_MODEL = call C, or later
+#          with rescore_loop2.py and the evaluation team's mapping)
 #
 # No gold before the answers: nothing gold-derived is computed until every Loop 2 answer is written.
 # Loop 2 runs with --defer-gold (no gold score, not even for logging), and every gold step (call C
@@ -124,8 +127,9 @@ BUNDLE="$SHAPES/Loop1_output_self/$SHAPE_MODEL/$NAMING/Hard/$RUN"
 mkdir -p "$OUT"
 log "Loop 1 run used: $SHAPE_MODEL / $RUN"
 
-# Loop 2 never sees standard names (free naming) and computes no gold score while it runs.
-[ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping none)
+# Free naming: mapping-first by default (call B maps the rules' names to its own terms); no gold score
+# while Loop 2 runs.
+[ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping "${LOOP_MAPPING:-call_b}")
 EXTRA+=(--defer-gold)
 
 # 2. Loop 2: C, C+R (and A) on the same shapes

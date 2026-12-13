@@ -78,13 +78,11 @@ Rule 8 concerns UNSOLVABLE decisions and is judged by the exact solver, separate
 from RDF rule rankings. Primary assignment scoring uses trusted facts; full-answer
 consistency, especially restated facts relevant to Rules 1/9, is supplementary.
 
-The connected evaluator now also records a separate strict score: assignment
-correctness AND consistency of facts actually restated before trusted projection.
-It rejects changed facts, forbidden hierarchy links, invented task entities and
-extra values on single-valued attributes. Missing restatements are allowed.
-Unresolved consumed mappings produce unknown strict outcomes, with separate
-coverage and denominators. Historical assignment H is preserved; see
-[the exact policy and replay command](FACT_CONSISTENCY.md).
+One score only (decided 2026-12-13): the mapped placements plus the trusted problem facts, checked
+by the Gold SHACL. Facts an answer restates are not scored. Loop 2 with free naming is mapping-first:
+answers give a mapping and their placements only, and the loop adds the problem facts itself.
+The earlier strict restated-fact score was removed; its last results stay in the
+[2026-12-13 integrated report](results/evaluation_2026-12-13_latest/REPORT.md).
 
 Keep overall first-to-final answer correction separate from feedback-eligible
 correction. Both use initially incorrect problem-runs with evaluable first and

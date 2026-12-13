@@ -25,7 +25,6 @@ from evaluation.rdf_placements import STORED_ON, construct_placements
 from evaluation.anonymous_books import construct_profile, reviewed_profile
 from evaluation.scoring_mapping import scoring_projection
 from evaluation.text_provenance import hash_matches, inputs_match, text_hash
-from evaluation.fact_consistency import POLICY as FACT_POLICY, check_restated_facts
 from evaluation.rule_violation_analysis import GoldAdapter, encode_rules, rule_ids, write_csv
 
 DEFAULT_ROOTS = ("loop_pipeline/results_self", "loop_pipeline/results_self_free", "loop_pipeline/results_stress_free")
@@ -277,21 +276,11 @@ class Evaluator:
         return reused
 
     def score(self, meta, case, answer, bundle, artifact_id, applicable=None):
-        result = self._score_assignment(meta, case, answer, bundle, artifact_id, applicable)
-        assignment = result["task_correct"]
-        status = result.get("fact_consistency", {}).get("status", "not_checked")
-        if result["validation_status"].startswith("unsolvable_"):
-            status = "not_applicable"
-        strict = (False if assignment is False or status == "fail" else
-                  True if assignment is True and status in ("pass", "not_applicable") else None)
-        result.update(assignment_correct=assignment, strict_task_correct=strict,
-                      fact_consistency_status=status, fact_consistency_policy=FACT_POLICY,
-                      fact_error_types=";".join(sorted({i["error_type"] for i in
-                                                       result.get("fact_consistency", {}).get("issues", [])})))
-        return result
+        """One score per answer: the mapped placements plus the trusted problem facts, checked by the Gold SHACL.
 
-    def _score_assignment(self, meta, case, answer, bundle, artifact_id, applicable=None):
-        """Keep the original assignment-only score and add a separate raw-answer audit."""
+        Facts the answer restates are not scored (one score only, decided 2026-12-13): with mapping-first
+        Loop 2 answers give only their placements, and the trusted facts always come from the problem.
+        """
         result = {"validation_status": "missing_answer", "gold_conforms": None, "task_correct": False,
                   "violated_rule_ids": "", "checked_rule_ids": "", "mapping_key": "",
                   "mapping_reviewed": None, "placement_count": None, "rule8_error": None}
@@ -362,20 +351,9 @@ class Evaluator:
             if issues:
                 result.update(validation_status="identity_failure", details={"identity_stage": "anonymous_profile", "issues": issues})
                 return result
-        fact_mapping = mapping if meta["naming"] == "fixed" else entry.get("full_mapping", mapping)
-        audit, normalized = check_restated_facts(
-            graph, facts, namespace, fact_mapping, source_inventory, fixed=meta["naming"] == "fixed",
-            book_fields=getattr(self.gold.lc, "BOOK_FACTS", None),
-            shelf_fields=getattr(self.gold.lc, "SHELF_FACTS", None),
-            to_rdf=getattr(self.gold.checking, "to_rdf_value", None),
-            ancestors=getattr(self.gold.lc, "ancestors", None))
-        audit["mapping_origin"] = "fixed_identity" if meta["naming"] == "fixed" else record.get("mapping_origin", "selected_mapping")
         folder = self.artifacts / artifact_id
         folder.mkdir(parents=True, exist_ok=True)
         graph.serialize(destination=folder / "raw_answer.ttl", format="turtle")
-        normalized.serialize(destination=folder / "restated_facts.ttl", format="turtle")
-        write_json(folder / "fact_consistency.json", audit)
-        result["fact_consistency"] = audit
         result["artifact_path"] = folder.relative_to(self.artifacts.parent).as_posix()
         books = {namespace[b]: self.gold.lc.EX[b] for b in facts["books"]}
         shelves = {namespace[s]: self.gold.lc.EX[s] for s in case.facts["shelves"]}
@@ -463,12 +441,10 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                            "answer_origin_round": item["answer_origin_round"], "is_new_answer": item["is_new_answer"],
                            "answer_bundle": item["answer_bundle"].relative_to(source).as_posix() if item["answer_bundle"] else "",
                            "validation_bundle": item["validation_bundle"].relative_to(source).as_posix(),
-                           **{k: scored.get(k) for k in ("validation_status", "gold_conforms", "task_correct", "assignment_correct",
-                              "strict_task_correct", "fact_consistency_status", "fact_consistency_policy", "fact_error_types", "rule8_error", "violated_rule_ids",
+                           **{k: scored.get(k) for k in ("validation_status", "gold_conforms", "task_correct", "rule8_error", "violated_rule_ids",
                               "checked_rule_ids", "mapping_key", "mapping_reviewed", "profile_mapping_reviewed", "placement_count", "graded_block", "artifact_path")}}
                     rows.append(row)
-                    details.write(json.dumps({**row, "details": scored.get("details"), "fact_consistency": scored.get("fact_consistency"),
-                                              "error": scored.get("error")}) + "\n")
+                    details.write(json.dumps({**row, "details": scored.get("details"), "error": scored.get("error")}) + "\n")
                     if label == "final":
                         final_rows.append(row)
                     else:
@@ -492,9 +468,7 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                                       "trigger_verdict_aligned": None if gold is None or "loop_conforms" not in after else before["loop_conforms"] != gold and after["loop_conforms"] == gold})
             except Exception as exc:
                 row = {**shared, "event": "final", "validation_status": "input_error", "gold_conforms": None,
-                       "task_correct": None, "assignment_correct": None, "strict_task_correct": None,
-                       "fact_consistency_status": "not_checked", "fact_consistency_policy": FACT_POLICY,
-                       "fact_error_types": "", "error": f"{type(exc).__name__}: {exc}"}
+                       "task_correct": None, "error": f"{type(exc).__name__}: {exc}"}
                 rows.append(row)
                 final_rows.append(row)
                 details.write(json.dumps(row) + "\n")
@@ -509,8 +483,6 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
         write_csv(output / name, [{k: r.get(k) for k in fields} for r in records])
     summaries = summary_rows(final_rows)
     write_csv(output / "summary.csv", summaries)
-    strict = summary_rows([{**r, "task_correct": r.get("strict_task_correct")} for r in final_rows])
-    write_csv(output / "strict_summary.csv", [{**r, "score_policy": FACT_POLICY} for r in strict])
     for relative, old_hash in source_hashes.items():
         if digest((source / relative).read_bytes()) != old_hash:
             raise ValueError("Original result was modified")
@@ -564,23 +536,6 @@ def write_report(output, finals, summaries, choices, revisions, registry):
               "|---|---|---|---|---|---:|---:|---:|---:|---:|---:|"]
     lines += [f"| {r['dataset']} | {r['model']} | {r['variant']} | {r['wording']} | {r['shape_run']} | {r['attempts']} | {r['task_checked']} | "
               f"{fmt(r['S'])} | {fmt(r['U'])} | {fmt(r['H'])} | {r['gold_rdf_checked']} |" for r in summaries]
-    if any("strict_task_correct" in r for r in finals):
-        facts = Counter(r.get("fact_consistency_status", "not_checked") for r in finals)
-        changes = sum(r.get("assignment_correct") is True and r.get("strict_task_correct") is False for r in finals)
-        lines += ["", "## Strict restated-fact scoring", "",
-                  "The assignment columns above are preserved. strict_summary.csv uses strict_task_correct: "
-                  "assignment correctness AND the restated-fact audit. Correct solver-backed UNSOLVABLE "
-                  "decisions need no RDF fact audit. Missing restatements are allowed; asserted facts use "
-                  "the original checker defaults. Only permitted Rule 9 ancestor links are allowed. "
-                  "Invented books, shelves or topics and multiple values on single-valued attributes fail. "
-                  "An unresolved consumed mapping is uncheckable, unless a confirmed contradiction "
-                  "already establishes failure. These diagnostic errors are not invented Gold Rule IDs.", "",
-                  f"Final fact-audit statuses: {dict(sorted(facts.items()))}. "
-                  f"Assignment successes rejected by the strict audit: {changes}. "
-                  "Read strict scores with their own checked denominators and coverage. "
-                  "answers/ preserves raw_answer.ttl, restated_facts.ttl and fact_consistency.json. "
-                  "The selected cached mappings are reused; a placement-only review does not certify "
-                  "other fact or value correspondences. No mapping claims are repaired by this check."]
     choice_counts = Counter(c["judgement"] for c in choices)
     decisions = Counter(r["decision"] for r in revisions)
     lines += ["", "## C+R records", "",
@@ -608,7 +563,7 @@ def write_report(output, finals, summaries, choices, revisions, registry):
               "gold_details.jsonl preserves reports/failures. summary.csv, choice_results.csv, revision_results.csv and "
               "mapping_registry.json preserve denominators, decisions and exact cache provenance. answers/ contains placements.ttl "
               "and complete gold_data.ttl for checked RDF. Missing mappings do not produce a Gold pass/fail.", "",
-              "This connects assignment scoring, restated-fact diagnostics and operational request grading. "
+              "This connects assignment scoring and operational request grading. "
               "It does not implement CQA or establish full ontology equivalence.", ""]
     (output / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -656,7 +611,7 @@ def main(argv=None):
                    "final_answers": len(finals), "new_mapping_calls": registry.new_calls,
                    "statuses": dict(counts), "gold_rdf_checked": sum(r["gold_conforms"] is not None for r in finals),
                    "original_results_unchanged": True, "loop_experiments_rerun": args.run_loop2_model is not None,
-                   "started_loop2_model": args.run_loop2_model, "strict_fact_policy": FACT_POLICY,
+                   "started_loop2_model": args.run_loop2_model,
                    "equivalent_ontology_mapping_reuse_enabled": args.reuse_equivalent_ontology_mappings,
                    "reused_gold_from": str(args.reuse_gold_from) if args.reuse_gold_from else None,
                    "reused_gold_details_sha256": digest((args.reuse_gold_from / "gold_details.jsonl").read_bytes())

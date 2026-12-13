@@ -100,6 +100,48 @@ LOOP2_CONFIRMATION = ("Check your reason for UNSOLVABLE step by step against the
                       "reply with a last line containing only UNSOLVABLE.")
 PROMPT_VERSIONS = {"A": "sprint2_answer_v3_no_shacl", "C": "sprint2_answer_v3", "C+R": "sprint2_answer_v3_revision"}
 
+# Mapping-first (2026-12-13, free naming with a mapping in the loop): the answer gives only its placements.
+# The checker adds the facts of the problem itself, written in the model's names through its ### MAPPING,
+# so a fact cannot be miscopied and the final score needs no separate check of restated facts.
+# PV2c keeps the full graph: its books have no IDs and are told apart only by their restated attributes.
+FULL_GRAPH_START = "Include every book and every shelf of the problem with exactly the IDs and values given:"
+FULL_GRAPH_END = "Assign every book to a shelf with :storedOn.\n"
+PLACEMENTS_ONLY = """Give only your placements: one :storedOn triple for every book of the problem, from the book ID to
+the shelf ID (for example :B1 :storedOn :S2 .), written with the ontology's own term for :storedOn.
+Do not restate the facts of the problem (topics, sizes, rarity, series, capacities, collections, the topic
+hierarchy): the checker adds them from the problem itself, in the ontology's names given by your ### MAPPING.
+"""
+STEP4_V3 = """4. Compare your graph with the problem text, book by book and shelf by shelf, in the order of the problem:
+   every ID and every stated value (topic, size, rarity, series, capacity, collection) must be exactly as
+   given. Fix every value that differs.
+"""
+STEP4_PLACEMENTS = """4. Compare your placements with the problem text: every book ID of the problem appears exactly once,
+   on a shelf ID of the problem.
+"""
+MAPPING_FIRST_SUFFIX = "_mapping_first"
+MAPPING_FIRST_FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, with the values of the problem text, "
+                        "and check that every term of your ### MAPPING has the meaning of its name. End your reply "
+                        "with the ### MAPPING section and your corrected placements in a ```turtle block. Answer "
+                        "UNSOLVABLE only if you can show that no assignment satisfies all rules: name the rule or "
+                        "rules and the count from the numbers of the problem that cannot be met. The problems listed "
+                        "above are not such a reason.")
+
+
+def placements_only(answer_format):
+    """Turn a v3 answer format (after loop2_format) into the mapping-first placements-only format."""
+    for old in (FULL_GRAPH_START, FULL_GRAPH_END, STEP4_V3, "; the graph contains only the books, shelves, topics and series."):
+        if old not in answer_format:
+            raise ValueError(f"answer format changed, cannot apply the mapping-first text: {old[:40]!r}")
+    start = answer_format.index(FULL_GRAPH_START)
+    end = answer_format.index(FULL_GRAPH_END) + len(FULL_GRAPH_END)
+    return (answer_format[:start] + PLACEMENTS_ONLY + answer_format[end:]).replace(STEP4_V3, STEP4_PLACEMENTS).replace(
+        "; the graph contains only the books, shelves, topics and series.", ".")
+
+
+def is_mapping_first(bundle, case):
+    """Mapping in the loop written by call B, and a variant whose books have IDs."""
+    return bundle.mapping_source == "call_b" and case.variant != "pv2c"
+
 
 def loop2_format(answer_format, anonymous):
     """Apply the v3 changes (fact check step, ID names, reason for UNSOLVABLE) to an answer format text."""
@@ -148,6 +190,8 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False,
     if bundle.mapping_source == "call_b":
         # The model maps the standard names itself and reports the mapping in its answer.
         answer_format = loop2_format(answer_format, case.variant == "pv2c")
+        if is_mapping_first(bundle, case):
+            answer_format = placements_only(answer_format)
         answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
@@ -210,6 +254,9 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         raise ValueError("hiding the SHACL (variant A) applies to the Loop 1 SHACL check only")
     checker = AnswerChecker(bundle, case, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
     ontology = bundle.ontology.read_text(encoding="utf-8")
+    if is_mapping_first(bundle, case) and cfg["feedback"].get("footer") == LOOP2_FOOTER:
+        # The v3 footer asks for the complete graph; a mapping-first answer gives its mapping and placements.
+        cfg = {**cfg, "feedback": {**cfg["feedback"], "footer": MAPPING_FIRST_FOOTER}}
     mode = {"gold": "gold_shacl", "python": "python_check"}.get(
         check, "revision_shacl" if revisable else "generated_shacl")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
@@ -243,7 +290,11 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "max_revision_requests": max_requests if revisable else None,
         # v3 (2026-12-13): fact check step, ID names, reason for UNSOLVABLE, request limit, revised files in
         # the prompt; v2: Loop 1 SHACL shown in V1 and V2
-        "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3"),
+        "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3")
+                          + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else ""),
+        # placements_only: mapping-first answer (### MAPPING + :storedOn triples); full_graph: the answer restates
+        # the facts of the problem (own vocabulary, fixed naming, PV2c)
+        "answer_content": "placements_only" if is_mapping_first(bundle, case) else "full_graph",
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
@@ -339,9 +390,11 @@ def build_parser(check, revisable=False):
     parser.add_argument("--max-tokens", type=int, help="Optional completion token limit per round")
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--loop-mapping", choices=("call_b", "none"), default="call_b",
-                        help="Free naming: call_b = every answer carries a ### MAPPING to the standard names (the "
-                             "standard names are in the prompt); none = no mapping in the loop, the model only "
-                             "sees its own ontology, and --mapping (if given) is used for the gold score only")
+                        help="Free naming: call_b (default, mapping-first) = every answer carries a ### MAPPING "
+                             "from the names of the rules text to its own ontology terms and gives only its "
+                             ":storedOn placements; the checker adds the problem facts through that mapping. "
+                             "none = no mapping in the loop, the model restates every fact in its own "
+                             "vocabulary, and --mapping (if given) is used for the gold score only")
     parser.add_argument("--consistency-check", choices=("auto", "on", "off"), default="auto",
                         help="Own vocabulary (--loop-mapping none): also compare every answer graph with the "
                              "problem text (book and shelf IDs, numbers, true/false and stated values; no gold "

@@ -284,19 +284,16 @@ def test_answer_facts_cannot_replace_trusted_facts_in_gold_input(tmp_path, monke
     assert result["gold_conforms"] is True and result["task_correct"] is True
     assert len(calls) == 1
     assert (tmp_path / "answers/example/gold_data.ttl").exists()
-    assert result["fact_consistency_status"] == "uncheckable"
-    assert result["strict_task_correct"] is None
+    assert "strict_task_correct" not in result   # one score only
 
 
-def test_mapped_changed_capacity_fails_strict_score_only(tmp_path, monkeypatch):
+def test_changed_capacity_in_the_answer_does_not_change_the_score(tmp_path, monkeypatch):
     evaluator, case, meta, _ = fake_evaluator(tmp_path, monkeypatch)
     entry, record = evaluator.registry.resolve(tmp_path)
     entry["mapping"]["property_mappings"].append({"source_uri": "https://source.example/#capacity",
         "target_uri": "http://example.org/bookshelf#capacity", "status": "mapped", "direction": "same"})
     result = evaluator.score(meta, case, "RDF answer", tmp_path, "changed-capacity")
-    assert result["gold_conforms"] is result["task_correct"] is result["assignment_correct"] is True
-    assert result["strict_task_correct"] is False
-    assert result["fact_consistency_status"] == "fail" and result["fact_error_types"] == "changed_fact"
+    assert result["gold_conforms"] is result["task_correct"] is True
     assert (tmp_path / "answers/changed-capacity/raw_answer.ttl").exists()
 
 
@@ -337,7 +334,6 @@ def test_unsolvable_uses_solver_backed_case_not_mapping_or_gold_rdf(tmp_path, mo
     case.expected_solvable = False
     correct = evaluator.score(meta, case, "UNSOLVABLE", None, "no-rdf")
     assert correct["task_correct"] is True
-    assert correct["strict_task_correct"] is True and correct["fact_consistency_status"] == "not_applicable"
     assert not calls
 
 

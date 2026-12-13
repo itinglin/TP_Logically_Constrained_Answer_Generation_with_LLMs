@@ -26,23 +26,6 @@ def test_pending_is_not_a_complete_harmonic_score():
     assert harmonic(1, None) is None
 
 
-def test_strict_metrics_preserve_assignment_scores_and_use_their_own_denominator():
-    rows = [{"model": "m", "expected_solvable": True, "task_correct": True, "strict_task_correct": False,
-             "fact_consistency_status": "fail", "fact_error_types": "changed_fact;multiple_values"},
-            {"model": "m", "expected_solvable": True, "task_correct": True, "strict_task_correct": None,
-             "fact_consistency_status": "uncheckable"},
-            {"model": "m", "expected_solvable": False, "task_correct": True, "strict_task_correct": True,
-             "fact_consistency_status": "not_applicable"}]
-    result, = analysis.strict_fact_table(rows, ("model",))
-    assert result["assignment_correct"] == 3
-    assert result["assignment_successes_strict_failed"] == 1
-    assert result["checked"] == 2 and result["pending"] == 1
-    assert result["As_checked"] == 0 and result["Au_checked"] == 1
-    assert result["H_checked"] == 0 and result["H_complete"] is None
-    assert result["answers_multiple_values"] == result["answers_changed_fact"] == 1
-    assert rows[0]["task_correct"] is True
-
-
 def test_agreement_uses_separate_valid_and_invalid_denominators():
     rows = [{"gold_conforms": True, "loop_conforms": True},
             {"gold_conforms": True, "loop_conforms": False},

@@ -4,9 +4,11 @@ Start with the [latest integrated evaluation](results/evaluation_2026-12-13_late
 1,731 Loop 2 problem-runs, including 551 newly replayed owl2shacl/cross-validator
 results, plus a separate Loop 1 feedback-study export. Historical results remain intact.
 
-For the additional raw-answer fact audit and separate strict answer score, see
-[strict restated-fact scoring](FACT_CONSISTENCY.md). Historical assignment scores
-and mapping benchmarks remain unchanged.
+One score only (decided 2026-12-13): the mapped placements plus the trusted problem facts, checked
+by the Gold SHACL. Facts an answer restates are not scored. Loop 2 with free naming is mapping-first:
+answers give a mapping and their placements only, and the loop adds the problem facts itself.
+The earlier strict restated-fact score was removed; its last results stay in the
+[2026-12-13 integrated report](results/evaluation_2026-12-13_latest/REPORT.md).
 
 For the Call C model, temperature, complete prompt and exact request structure,
 see [the Call C method](CALL_C_METHOD.md).

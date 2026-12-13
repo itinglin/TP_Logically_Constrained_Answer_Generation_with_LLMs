@@ -1,9 +1,10 @@
 # Bonus: connected mapping and Gold evaluation
 
-New runs also save a separate strict score that checks restated facts before
-trusted-fact projection. See [the policy and replay command](FACT_CONSISTENCY.md)
-and [the 1,180-case addendum](results/strict_facts_2026-12-13/REPORT.md).
-Historical assignment-only measurements below remain unchanged.
+One score only (decided 2026-12-13): the mapped placements plus the trusted problem facts, checked
+by the Gold SHACL. Facts an answer restates are not scored. Loop 2 with free naming is mapping-first:
+answers give a mapping and their placements only, and the loop adds the problem facts itself.
+The earlier strict restated-fact score was removed; its last results stay in the
+[2026-12-13 integrated report](results/evaluation_2026-12-13_latest/REPORT.md).
 
 For task-scoped mapping checks, new-bundle PV2c support, safe partial Eden export
 and Windows LF/CRLF compatibility, see [mapping compatibility](SCORING_COMPATIBILITY.md).
