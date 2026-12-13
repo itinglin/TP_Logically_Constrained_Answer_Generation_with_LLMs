@@ -1,0 +1,102 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Rule 3: A shelf contains books of compatible topics
+[
+    a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a lib:Shelf .
+                ?book1 lib:storedOn ?shelf .
+                ?book2 lib:storedOn ?shelf .
+                ?book1 lib:bookTopic ?topic1 .
+                ?book2 lib:bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    FILTER(?topic1 = ?topic2)
+                }
+                FILTER NOT EXISTS {
+                    ?topic2 lib:parentTopic ?topic1 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 lib:parentTopic ?topic2 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 lib:parentTopic ?parent .
+                    ?topic2 lib:parentTopic ?parent .
+                }
+            }
+        """
+    ] ;
+    sh:description "Rule 3" .
+] .
+
+# Rule 4: Shelf capacity
+[
+    a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a lib:Shelf .
+                ?shelf lib:capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book lib:storedOn ?shelf .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:description "Rule 4" .
+] .
+
+# Rule 7: Books of the same series must be shelved together
+[
+    a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book a lib:Book .
+                ?book lib:series ?series .
+                ?book lib:storedOn ?shelf .
+                ?otherBook lib:series ?series .
+                ?otherBook lib:storedOn ?otherShelf .
+                FILTER(?book != ?otherBook)
+                FILTER(?shelf != ?otherShelf)
+            }
+        """
+    ] ;
+    sh:description "Rule 7" .
+] .
+
+# Rule 7 (part 2): A shelf that holds a book of a series may only hold books that belong to a series.
+[
+    a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a lib:Shelf .
+                ?seriesBook lib:storedOn ?shelf .
+                ?seriesBook lib:series ?series .
+                ?nonSeriesBook lib:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?nonSeriesBook lib:series ?s .
+                }
+            }
+        """
+    ] ;
+    sh:description "Rule 7" .
+] .

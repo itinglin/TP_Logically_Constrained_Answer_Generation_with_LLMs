@@ -1,0 +1,73 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+What is wrong: The SHACL shape for Rule 3 uses `lib:parentTopic*` (zero or more) to find a common parent. This is incorrect for the specific definition in Rule 9 ("same top-level topic"). The rule defines compatibility as:
+1. Same topic.
+2. One is parent of the other.
+3. They have the same parent.
+
+It does **not** imply that topics with different root parents are compatible just because they share a grandparent (if such existed). More importantly, the standard interpretation of "top-level topic" in these puzzles usually implies the root of the hierarchy. The SHACL query `FILTER NOT EXISTS { ?topic1 lib:parentTopic* ?commonParent . ?topic2 lib:parentTopic* ?commonParent . }` would actually allow *any* two topics to be on the same shelf if they eventually reach a common ancestor. However, in this ontology, Biology, Chemistry, and Physics are roots. They do not share a parent. So `?topic1` (Genetics) goes to Biology. `?topic2` (Physics) stays Physics (or goes to nothing if we consider it a root). They do not share a `?commonParent` via `parentTopic*` unless we consider the absence of a parent as a shared state, which SPARQL `*` does not handle that way (it requires a path).
+
+Actually, let's look closer at the SHACL query:
+`?topic1 lib:parentTopic* ?commonParent .`
+If `?topic1` is `lib:Genetics`, `?commonParent` can be `lib:Genetics` (0 steps) or `lib:Biology` (1 step).
+If `?topic2` is `lib:Physics`, `?commonParent` can be `lib:Physics` (0 steps).
+Does `lib:Genetics` and `lib:Physics` share a common parent via this path?
+No. `lib:Biology` is not `lib:Physics`.
+So the SHACL query `FILTER NOT EXISTS { ... }` will correctly **flag** a violation if B7 (Genetics) and B11 (Physics) are on the same shelf, because there is no `?commonParent` that is an ancestor of both.
+Wait, if `FILTER NOT EXISTS` is true, it means they *don't* share a parent. The SHACL constraint says "Select $this WHERE ... FILTER NOT EXISTS { compatible }". This selects the shelf if the books are NOT compatible. This is the correct logic for flagging an error.
+
+So the SHACL is likely correct in identifying the conflict. The conflict is real.
+
+Let's re-read the prompt carefully.
+"Rule 3: ... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+Let's re-evaluate Series 1.
+Books:
+- B7: Genetics (Parent: Biology)
+- B11: Physics (Parent: None/Root)
+- B14: OrganicChemistry (Parent: Chemistry)
+
+Are any of these compatible?
+- Genetics vs Physics:
+  - Same? No.
+  - Parent/Child? No.
+  - Same Parent? Parent(Genetics)=Biology. Parent(Physics)=None. No.
+- Genetics vs OrganicChemistry:
+  - Same? No.
+  - Parent/Child? No.
+  - Same Parent? Parent(Genetics)=Biology. Parent(OrganicChemistry)=Chemistry. No.
+- Physics vs OrganicChemistry:
+  - Same? No.
+  - Parent/Child? No.
+  - Same Parent? Parent(Physics)=None. Parent(OrganicChemistry)=Chemistry. No.
+
+Since no pair of Series 1 books has compatible topics, they cannot be placed on the same shelf. Rule 7 requires them to be on the same shelf. Thus, it is unsolvable.
+
+Is there any interpretation where "Top-level topic" means something else?
+If "Top-level topic" meant "The root of the tree", then:
+- Root(Genetics) = Biology
+- Root(Physics) = Physics
+- Root(OrganicChemistry) = Chemistry
+These are all different. So they are still incompatible.
+
+Is it possible I misidentified the series?
+- "Genetics: 1 book [Series1]" -> B7
+- "Physics: ... 1 book [Series1]" -> B11
+- "OrganicChemistry: 1 book [rare, Series1]" -> B14
+
+Yes, they are all Series 1.
+
+Is it possible that "Series" allows for different shelves?
+Rule 7: "All books of a series must be stored on the same shelf."
+No, they must be on the same shelf.
+
+Is it possible that the topic hierarchy allows Physics and Biology to be compatible?
+Rule 9 lists them as separate roots.
+"Biology", "Chemistry", "Physics" are the roots.
+There is no parent for Physics.
+Therefore, they are not compatible.
+
+The problem is unsolvable.
+
+UNSOLVABLE

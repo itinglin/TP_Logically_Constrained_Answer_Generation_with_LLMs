@@ -24,6 +24,7 @@ Use `generated_shacl_loop` for **V1** (variant C), `gold_shacl_loop` for **V2**,
 | `--shape-run all\|NAME` | Self gate: runs every verified Loop 1 run (one output subfolder per run) or one run folder. | `all` |
 | `--mapping FILE` | Variant (P4): a `mapping.json` from call C for one Loop 1 run. Without it, call B writes the mapping. | none |
 | `--max-rounds N` | Limits how many rounds a problem can take. | 3 |
+| `--consistency-check auto\|on\|off` | Own vocabulary (`--loop-mapping none`) only: also compare every answer graph with the problem text (see "Consistency check in the own vocabulary" below). `auto` = on with `--loop-mapping none`; `off` = SHACL only, as in runs before 2026-12-11. | `auto` |
 | `--hide-shacl` | Variant A (`generated_shacl_loop` only): the Loop 1 SHACL is left out of the prompt but still checks every answer. Without it the run is variant C. | Off |
 
 Choose either `--case` or `--all-cases` when specifying problems. Add `--help` to either entry point to see the full command reference.
@@ -112,6 +113,32 @@ The Loop 1 ontology and the Loop 1 SHACL go into the model's prompt in both vers
 
 If the round limit is reached, the run saves the last reply and its outcome. Both versions use the existing confirmation protocol for a final `UNSOLVABLE` claim and grade the claim against the exact solver.
 
+## Consistency check in the own vocabulary (`--loop-mapping none`)
+
+Without a mapping in the loop there are no trusted facts: the Loop 1 SHACL sees only the facts the model chose
+to write. Without a further check, an answer with invented IDs (`:Book1`, `:Shelf1`), a missing book, an empty
+graph or a miscopied value (capacity 2 written as 5) can pass the loop. Since 2026-12-11 the loop therefore
+also compares the answer graph with the problem text ([consistency.py](consistency.py), on by default with
+`--loop-mapping none`, `--consistency-check off` to turn it off). It uses no gold schema and no mapping:
+
+- **Expected IDs and values** come from the problem text the model saw (its parse, `ProblemCase.facts`):
+  only values the text states, no defaults.
+- **The answer is read through its own names and structure.** A value counts as given when an object of
+  that ID spells it (IRI local name, literal or `rdf:type`, also with a prefix or suffix such as
+  `:SpecialCollection`), whatever the property is called. A placement is any non-type triple between a book
+  and a shelf of the problem, in either direction.
+
+| Rule label in the feedback | Reported when |
+| --- | --- |
+| `Problem IDs` | the graph is empty; a book or shelf ID of the problem is missing; a node is used as a book or shelf that the problem does not have (an invented ID); a book is on no shelf of the problem |
+| `Problem values` | a number or a true/false value differs from the text (a number the text does not give, or `true` the text does not state, also counts); a stated value (topic, size, collection, series) is missing for that ID |
+
+PV2c books have no IDs: the answer books are matched one-to-one to the stated book profiles (topic and
+attributes, any order); unmatched profiles are reported as missing books, unmatched answer books as books
+that match none. The findings are violations like SHACL violations (`source` = `consistency`, listed first),
+so the model gets them as feedback and in C+R can use them before deciding whether its SHACL is wrong.
+`result.json` records `consistency_check`; each round result has `n_consistency_violations`.
+
 ## Problems and prompt variants
 
 The Sprint 2 problem IDs run from `hard_001` through `hard_020`. The six wordings describe the same underlying problem. For example, `--case hard_001 --variant pv1` and `--case hard_001 --variant pv2b` use the same books, shelves, and rules.
@@ -175,5 +202,6 @@ Use `result.json` for the final verdict of both versions. `round_validator_resul
 ## Run the offline tests
 
 ```bash
-python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py tests/test_revision_loop.py
+python -m pytest -q tests/test_answer_loops.py tests/test_self_gate_and_mapping.py tests/test_revision_loop.py \
+    tests/test_consistency.py
 ```

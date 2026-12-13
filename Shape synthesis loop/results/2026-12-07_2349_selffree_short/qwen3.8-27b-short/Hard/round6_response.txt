@@ -1,0 +1,609 @@
+### ONTOLOGY
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Book a rdfs:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+ex:Shelf a rdfs:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that holds books." .
+
+ex:Topic a rdfs:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+ex:Series a rdfs:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+ex:Size a rdfs:Class ;
+    rdfs:label "Size" ;
+    rdfs:comment "A size value." .
+
+ex:Collection a rdfs:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "A collection type." .
+
+ex:bookTopic a rdf:Property ;
+    rdfs:label "bookTopic" ;
+    rdfs:comment "The topic of a book." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Topic .
+
+ex:storedOn a rdf:Property ;
+    rdfs:label "storedOn" ;
+    rdfs:comment "The shelf on which a book is stored." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Shelf .
+
+ex:series a rdf:Property ;
+    rdfs:label "series" ;
+    rdfs:comment "The series a book belongs to." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Series .
+
+ex:parentTopic a rdf:Property ;
+    rdfs:label "parentTopic" ;
+    rdfs:comment "The parent topic of a topic." ;
+    rdfs:domain ex:Topic ;
+    rdfs:range ex:Topic .
+
+ex:bookSize a rdf:Property ;
+    rdfs:label "bookSize" ;
+    rdfs:comment "The size of a book." ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Size .
+
+ex:shelfSize a rdf:Property ;
+    rdfs:label "shelfSize" ;
+    rdfs:comment "The size of a shelf." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:Size .
+
+ex:collection a rdf:Property ;
+    rdfs:label "collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:Collection .
+
+ex:capacity a rdf:Property ;
+    rdfs:label "capacity" ;
+    rdfs:comment "The maximum number of books a shelf can hold." ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range xsd:nonNegativeInteger .
+
+ex:isRare a rdf:Property ;
+    rdfs:label "isRare" ;
+    rdfs:comment "Whether a book is rare." ;
+    rdfs:domain ex:Book ;
+    rdfs:range xsd:boolean .
+
+ex:Normal a ex:Size ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+ex:Large a ex:Size ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+ex:Oversized a ex:Size ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized shelf size." .
+
+ex:General a ex:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+ex:Special a ex:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+```
+
+### SHACL
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Rule1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Topic ;
+        sh:description "Rule 1"
+    ] .
+
+ex:Rule2Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class ex:Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b2 ex:storedOn ?this .
+                FILTER(?b1 != ?b2)
+                ?b1 ex:bookTopic ?t1 .
+                ?b2 ex:bookTopic ?t2 .
+                FILTER(?t1 != ?t2)
+                FILTER NOT EXISTS {
+                    {
+                        ?t1 ex:parentTopic* ?t2 .
+                    }
+                    UNION
+                    {
+                        ?t2 ex:parentTopic* ?t1 .
+                    }
+                    UNION
+                    {
+                        ?t1 ex:parentTopic ?p .
+                        ?t2 ex:parentTopic ?p .
+                    }
+                }
+            }
+        """
+        sh:message "Rule 3: Books on the same shelf must have compatible topics." ;
+        sh:description "Rule 3"
+    ] .
+
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?this ex:capacity ?cap .
+                {
+                    SELECT ?this (COUNT(?b) AS ?count) WHERE {
+                        ?b ex:storedOn ?this .
+                    }
+                    GROUP BY ?this
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+        sh:message "Rule 4: Shelf capacity exceeded." ;
+        sh:description "Rule 4"
+    ] .
+
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:bookSize ex:Large .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:shelfSize ex:Oversized .
+                }
+            }
+        """
+        sh:message "Rule 5: Large book must be on an oversized shelf." ;
+        sh:description "Rule 5"
+    ] .
+
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:isRare true .
+                ?this ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:collection ex:Special .
+                }
+            }
+        """
+        sh:message "Rule 6: Rare book must be in a special collection shelf." ;
+        sh:description "Rule 6"
+    ] .
+
+ex:Rule7Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Book .
+                ?this ex:series ?s .
+                ?other a ex:Book .
+                ?other ex:series ?s .
+                FILTER(?this != ?other)
+                ?this ex:storedOn ?shelf1 .
+                ?other ex:storedOn ?shelf2 .
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+        sh:message "Rule 7: Books of the same series must be on the same shelf." ;
+        sh:description "Rule 7"
+    ] .
+
+ex:Rule7PurityShape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Shelf .
+                ?b1 ex:storedOn ?this .
+                ?b1 ex:series ?s1 .
+                ?b2 ex:storedOn ?this .
+                FILTER NOT EXISTS {
+                    ?b2 ex:series ?s2 .
+                }
+            }
+        """
+        sh:message "Rule 7: A shelf with a series book can only hold series books." ;
+        sh:description "Rule 7"
+    ] .
+
+ex:Rule9Shape a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?this WHERE {
+                ?this a ex:Topic .
+                FILTER NOT EXISTS {
+                    VALUES ?validTopic {
+                        ex:Biology
+                        ex:MolecularBiology
+                        ex:Genetics
+                        ex:Chemistry
+                        ex:OrganicChemistry
+                        ex:InorganicChemistry
+                        ex:Physics
+                        ex:Mechanics
+                        ex:Optics
+                    }
+                    FILTER(?this = ?validTopic)
+                }
+            }
+        """
+        sh:message "Rule 9: Topic must be from the allowed set." ;
+        sh:description "Rule 9"
+    ] .
+```
+
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:bookTopic ex:Chemistry ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+ex:Chemistry a ex:Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:storedOn ex:shelf2 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:shelf2 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:MolecularBiology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:Biology a ex:Topic .
+ex:MolecularBiology a ex:Topic ;
+    ex:parentTopic ex:Biology .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:Chemistry ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:Biology a ex:Topic .
+ex:Chemistry a ex:Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:bookSize ex:Large .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:shelfSize ex:Oversized .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:bookSize ex:Large .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:shelfSize ex:Normal .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:isRare true .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:collection ex:Special .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:isRare true .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 ;
+    ex:collection ex:General .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 2 .
+
+ex:Biology a ex:Topic .
+ex:series1 a ex:Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 ;
+    ex:series ex:series1 .
+
+ex:book2 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf2 ;
+    ex:series ex:series1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:shelf2 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+ex:series1 a ex:Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:Biology ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:Biology a ex:Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix ex: <http://example.org/ontology#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:book1 a ex:Book ;
+    ex:bookTopic ex:InvalidTopic ;
+    ex:storedOn ex:shelf1 .
+
+ex:shelf1 a ex:Shelf ;
+    ex:capacity 1 .
+
+ex:InvalidTopic a ex:Topic .
+```

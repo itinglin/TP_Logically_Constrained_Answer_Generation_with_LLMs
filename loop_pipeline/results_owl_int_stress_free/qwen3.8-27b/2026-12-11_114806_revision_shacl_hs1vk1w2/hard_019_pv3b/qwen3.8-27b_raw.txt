@@ -1,0 +1,85 @@
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+What is wrong: The `book:ShelfShape` SPARQL query in the SHACL is too strict. It only checks if two topics have the *same* parent or if one is the parent of the other. It fails to handle the case where one topic is a top-level topic (e.g., `Physics`) and the other is a child topic of that top-level topic (e.g., `Mechanics`). In this case, `Physics` has no parent, so `FILTER NOT EXISTS { ?topic1 book:parentTopic ?topic2 }` might pass if `topic1` is `Physics` and `topic2` is `Mechanics` (since `Physics` has no parent, the triple doesn't exist), BUT the query structure `FILTER NOT EXISTS { ?topic1 book:parentTopic ?topic2 }` actually checks if `topic1` is the parent of `topic2`. If `topic1` is `Physics` and `topic2` is `Mechanics`, `Physics` *is* the parent of `Mechanics`, so this `FILTER NOT EXISTS` would fail (meaning they are compatible). Wait, let's re-read the SPARQL.
+
+The SPARQL for `book:ShelfShape` is:
+```sparql
+SELECT $this WHERE {
+    ?book1 book:storedOn $this .
+    ?book2 book:storedOn $this .
+    ?book1 book:bookTopic ?topic1 .
+    ?book2 book:bookTopic ?topic2 .
+    FILTER(?book1 != ?book2)
+    FILTER(?topic1 != ?topic2)
+    # Check if they are NOT compatible
+    # Compatible if same parent, or one is parent of other
+    FILTER NOT EXISTS {
+        ?topic1 book:parentTopic ?p1 .
+        ?topic2 book:parentTopic ?p2 .
+        FILTER(?p1 = ?p2)
+    }
+    FILTER NOT EXISTS {
+        ?topic1 book:parentTopic ?topic2 .
+    }
+    FILTER NOT EXISTS {
+        ?topic2 book:parentTopic ?topic1 .
+    }
+}
+```
+
+If `topic1` is `Physics` and `topic2` is `Mechanics`:
+1. `?topic1 book:parentTopic ?p1` -> `Physics` has no parent. So this pattern fails. The first `FILTER NOT EXISTS` passes (vacuously true).
+2. `?topic1 book:parentTopic ?topic2` -> `Physics` is parent of `Mechanics`. This pattern succeeds. So `FILTER NOT EXISTS` fails. The whole `FILTER` block fails. So the shape is NOT violated.
+   Wait, if the `FILTER` block fails, it means the `SELECT` doesn't return `$this`. So the shape is satisfied.
+   
+   Let's check the reverse: `topic1` is `Mechanics`, `topic2` is `Physics`.
+   1. `?topic1 book:parentTopic ?p1` -> `Mechanics` parent is `Physics`.
+   2. `?topic2 book:parentTopic ?p2` -> `Physics` has no parent. Pattern fails. First `FILTER NOT EXISTS` passes.
+   3. `?topic1 book:parentTopic ?topic2` -> `Mechanics` parent is `Physics`. Pattern succeeds. `FILTER NOT EXISTS` fails. Shape satisfied.
+
+   So the SHACL *does* correctly handle parent-child relationships. My previous analysis that it was too strict was incorrect regarding parent-child.
+
+   However, let's re-evaluate the solvability.
+   
+   **Re-evaluating Solvability:**
+   
+   **Rare Books:** B4 (MolBio), B6 (Phys), B7 (Phys), B9 (Gen).
+   **Special Shelves:** S1 (Cap 4, Oversized), S2 (Cap 1, Normal).
+   
+   Rule 3: Compatible topics must be on the same shelf.
+   Compatible Groups:
+   - Bio: Biology, MolecularBiology, Genetics
+   - Chem: Chemistry, OrganicChemistry, InorganicChemistry
+   - Phys: Physics, Mechanics, Optics
+   
+   Rare books topics:
+   - B4: MolBio (Bio)
+   - B9: Gen (Bio)
+   - B6: Phys (Phys)
+   - B7: Phys (Phys)
+   
+   S2 has capacity 1. It can hold at most 1 rare book.
+   S1 has capacity 4. It must hold the other 3 rare books.
+   
+   If S2 holds B4 (Bio), S1 must hold B9 (Bio), B6 (Phys), B7 (Phys).
+   S1 contains Bio and Phys topics. These are incompatible.
+   
+   If S2 holds B6 (Phys), S1 must hold B7 (Phys), B4 (Bio), B9 (Bio).
+   S1 contains Phys and Bio topics. Incompatible.
+   
+   Is it possible that S1 holds *only* rare books of one topic?
+   If S1 holds only Bio rares (B4, B9), then S2 must hold B6 and B7. But S2 has capacity 1. Impossible.
+   If S1 holds only Phys rares (B6, B7), then S2 must hold B4 and B9. But S2 has capacity 1. Impossible.
+   
+   Therefore, S1 *must* hold a mix of Bio and Phys rare books, OR S1 holds 3 rare books of the same topic?
+   Wait, there are only 2 Bio rares and 2 Phys rares.
+   S1 holds 3 rare books.
+   Possible combinations for S1's rare books:
+   1. 2 Bio, 1 Phys -> Incompatible (Bio vs Phys)
+   2. 1 Bio, 2 Phys -> Incompatible (Bio vs Phys)
+   
+   There is no combination of 3 rare books from {B4, B9, B6, B7} that are all mutually compatible, because the set splits into two disjoint incompatible groups of size 2. Any subset of size 3 must contain elements from both groups.
+   
+   Thus, it is **UNSATISFIABLE**.
+
+UNSOLVABLE

@@ -95,6 +95,8 @@ class ShapeBundle:
       "file"    free naming with a mapping.json (call C, or an old call A run)
       "call_b"  free naming, default: the answering model writes the mapping in every answer;
                 vocabulary then only holds the ontology namespace (no terms)
+      "own"     free naming, no mapping in the loop (--loop-mapping none): the answer graph is checked as
+                written; consistency_check adds the problem-text check of consistency.py
     """
     ontology: Path
     shacl: Path
@@ -102,6 +104,8 @@ class ShapeBundle:
     vocabulary: Vocabulary
     mapping_file: Path | None = None
     mapping_source: str = "none"
+    # Own vocabulary only: also compare the answer graph with the problem text (consistency.py)
+    consistency_check: bool = False
 
     @property
     def name(self):

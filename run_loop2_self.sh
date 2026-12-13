@@ -47,7 +47,7 @@
 #   4. Gold score of every final answer and every C+R choice (rescore_loop2.py)
 #   5. Gold evaluation of the Loop 1 shapes and of every accepted C+R revision (evaluate_shapes.py)
 #      -> <Loop 1 run folder>/evaluation/evaluation.json, <case folder>/revisions/rev<n>/evaluation/
-# Afterwards: python summarize_loop2_self.py --root loop_pipeline/results_self[_free] --out analysis_self[_free]
+# Afterwards: python summarize_loop2_self.py --root loop_pipeline/results_self[_free] --out analysis/self[_free]
 
 set -o pipefail
 MODEL="$1"; shift

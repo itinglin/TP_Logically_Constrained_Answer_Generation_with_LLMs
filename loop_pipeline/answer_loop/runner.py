@@ -167,6 +167,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "shape_gate": bundle.status.get("gate", "gold"),
         "shape_verified": bundle.status.get("verified"),   # False: partially verified, allowed by --allow-unverified
         "mapping_source": bundle.mapping_source,
+        "consistency_check": bundle.consistency_check,   # own vocabulary: problem-text check (consistency.py)
         "difficulty": bundle.status["difficulty"],
         "naming": bundle.status["naming"],
         "validator": mode,
@@ -270,6 +271,11 @@ def build_parser(check, revisable=False):
                         help="Free naming: call_b = every answer carries a ### MAPPING to the standard names (the "
                              "standard names are in the prompt); none = no mapping in the loop, the model only "
                              "sees its own ontology, and --mapping (if given) is used for the gold score only")
+    parser.add_argument("--consistency-check", choices=("auto", "on", "off"), default="auto",
+                        help="Own vocabulary (--loop-mapping none): also compare every answer graph with the "
+                             "problem text (book and shelf IDs, numbers, true/false and stated values; no gold "
+                             "schema). Its findings are fed back like SHACL violations. auto (default) = on with "
+                             "--loop-mapping none; on is only valid there; off = SHACL only (runs before 2026-12-11)")
     parser.add_argument("--allow-unverified", action="store_true",
                         help="Accept a Loop 1 run that did not pass its gate (use with --shape-run; the decision "
                              "which runs may go to Loop 2 is made before, see loop1_decision.py)")
@@ -338,6 +344,9 @@ def prepare(args, parser, check, revisable=False):
         if args.allow_unverified and args.shape_run == "all" and not args.bundle and not gold_prompt:
             parser.error("--allow-unverified needs one Loop 1 run: add --shape-run NAME or --bundle.")
         own = args.loop_mapping == "none"
+        if args.consistency_check == "on" and not own:
+            parser.error("--consistency-check on applies to --loop-mapping none only: with a mapping the loop "
+                         "already checks the decisions against the trusted facts of the problem.")
         if own and check != "loop1":
             parser.error("--loop-mapping none applies to the Loop 1 SHACL check only: the gold and Python "
                          "checks need the answer in the standard names.")
@@ -350,7 +359,8 @@ def prepare(args, parser, check, revisable=False):
         if own:
             if any(b.status["naming"] != "free" for b in bundles):
                 parser.error("--loop-mapping none applies to free naming only.")
-            bundles = [replace(b, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(b.ontology), {}))
+            bundles = [replace(b, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(b.ontology), {}),
+                               consistency_check=args.consistency_check != "off")
                        for b in bundles]
             score_vocabulary = load_mapping(args.mapping) if args.mapping else None
         rules = (PIPELINE / "pipeline_input" / f"rules_{level.lower()}.txt").read_text(encoding="utf-8")

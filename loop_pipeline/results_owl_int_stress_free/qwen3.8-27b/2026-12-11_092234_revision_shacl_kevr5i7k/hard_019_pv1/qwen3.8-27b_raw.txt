@@ -1,0 +1,207 @@
+### SHACL REVISION REQUEST
+> "All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: The `book:ShelfShape` SHACL constraint is too strict. It requires that for any two books on a shelf with different topics, those topics must share a parent or have a parent-child relationship. However, Rule 3 states that books are compatible if they have the **same top-level topic**. If two topics are the same (e.g., both are `Physics`), they are compatible, even if they don't have a parent-child relationship or a shared parent in the graph (since top-level topics don't have parents). The current SHACL query fails to account for the case where `?topic1` and `?topic2` are identical but are top-level topics (which have no `parentTopic`), or more generally, it incorrectly flags valid groups where topics are siblings (same parent) but the query logic might be flawed in how it interprets "same top-level".
+
+Actually, looking closer at the SHACL query:
+```sparql
+FILTER NOT EXISTS { ?topic1 book:parentTopic ?p1 . ?topic2 book:parentTopic ?p2 . FILTER(?p1 = ?p2) }
+FILTER NOT EXISTS { ?topic1 book:parentTopic ?topic2 . }
+FILTER NOT EXISTS { ?topic2 book:parentTopic ?topic1 . }
+```
+This query flags a violation if:
+1. They don't have the same parent.
+2. One is not the parent of the other.
+
+It **misses** the case where `?topic1` and `?topic2` are the **same topic**. If `?topic1 = ?topic2`, none of the `FILTER NOT EXISTS` clauses necessarily fail to protect them if they are top-level topics without parents.
+Example: Book A is `Physics`, Book B is `Physics`.
+- `?topic1` = Physics, `?topic2` = Physics.
+- `FILTER(?topic1 != ?topic2)` is in the main query, so this specific pair is ignored.
+Wait, the main query has `FILTER(?book1 != ?book2)` and `FILTER(?topic1 != ?topic2)`. So it only checks pairs of books with *different* topics.
+
+Let's re-evaluate the "Unsolvable" claim.
+The constraint is: **All books on a shelf must have the same top-level topic.**
+This means if I have `Physics` and `Mechanics` on a shelf, they are compatible because `Mechanics` has parent `Physics`.
+If I have `Physics` and `Physics`, they are compatible because they are the same topic.
+If I have `Genetics` and `MolecularBiology`, they are compatible because they share parent `Biology`.
+If I have `Genetics` and `Physics`, they are **not** compatible.
+
+My previous deduction:
+Rare books:
+- B4 (MolBio, Bio)
+- B9 (Genetics, Bio)
+- B6 (Physics, Phys)
+- B7 (Physics, Phys)
+
+Special Shelves:
+- S1 (Cap 4)
+- S2 (Cap 1)
+
+If I put B4 and B9 on S1, S1 is "Biology".
+B6 and B7 are "Physics". They need a Special shelf.
+S1 is Biology. Can I put Physics books on a Biology shelf? No.
+S2 is Special. Cap 1.
+I have 2 Physics rare books (B6, B7). S2 can only hold 1.
+So one Physics rare book is left with no Special shelf.
+
+Is it possible to put a Non-Rare book on a Special shelf to "use up" space or change topic? No, the constraint is on the books *present*. If I put a Physics book on S1 (which has Biology books), it violates Rule 3.
+
+Therefore, I cannot store B6 and B7 on S1 if S1 contains Biology books.
+I cannot store B4 and B9 on S1 if S1 contains Physics books.
+
+Since S2 can only hold 1 book, I can only place 1 rare book of a specific top-level topic on S2.
+The other rare books of that topic (if any) must go to S1.
+The rare books of the *other* top-level topic must go to S1 (since S2 is taken by the first topic's book, or if S2 is empty, S1 must hold all of one group and S2 holds 1 of the other? No, S1 can't mix).
+
+Let's trace:
+Group A (Bio Rare): B4, B9.
+Group B (Phys Rare): B6, B7.
+
+Option 1: S1 takes Group A (B4, B9). S1 is Bio.
+Group B (B6, B7) must go to Special shelves.
+S1 is Bio -> cannot take B6/B7.
+S2 is Special. Cap 1.
+S2 can take B6.
+B7 is left. No Special shelf available for B7. -> Fail.
+
+Option 2: S1 takes Group B (B6, B7). S1 is Phys.
+Group A (B4, B9) must go to Special shelves.
+S1 is Phys -> cannot take B4/B9.
+S2 is Special. Cap 1.
+S2 can take B4.
+B9 is left. No Special shelf available for B9. -> Fail.
+
+Option 3: S1 takes 1 from A, 1 from B?
+S1 has B4 (Bio) and B6 (Phys).
+Rule 3 violation: Bio and Phys are not compatible. -> Fail.
+
+Option 4: S1 takes 1 from A. S2 takes 1 from A.
+S1: B4 (Bio).
+S2: B9 (Bio).
+Group B (B6, B7) needs Special shelves.
+S1 is Bio. Cannot take Phys.
+S2 is Bio. Cannot take Phys.
+Fail.
+
+Option 5: S1 takes 1 from B. S2 takes 1 from B.
+S1: B6 (Phys).
+S2: B7 (Phys).
+Group A (B4, B9) needs Special shelves.
+S1 is Phys. Cannot take Bio.
+S2 is Phys. Cannot take Bio.
+Fail.
+
+It seems strictly unsolvable based on the provided shelves and books.
+
+However, did I miss a shelf?
+S1: Special
+S2: Special
+S3: General
+S4: General
+S5: General (implied)
+S6: General
+
+Are there any other books that are Rare?
+B1: rare false
+B2: no rare (default false)
+B3: no rare (default false)
+B4: rare true
+B5: rare false
+B6: rare true
+B7: rare true
+B8: rare false
+B9: rare true
+B10: no rare (default false)
+B11: no rare (default false)
+
+Yes, exactly 4 rare books. 2 Bio, 2 Phys.
+Only 2 Special shelves. One has cap 1, one has cap 4.
+The logic holds. It is unsolvable.
+
+Wait, check Rule 5: "Large books must be stored on oversized shelves".
+B3 is Large.
+Shelves with Oversized: S1, S3, S4, S5.
+B3 is Chemistry.
+If B3 is on S1, S1 is Chemistry.
+But S1 is Special.
+If S1 is Chemistry, it can hold Rare Chemistry books.
+Are there any Rare Chemistry books?
+B3 (Chem, Not Rare).
+B5 (InorgChem, Not Rare).
+B8 (OrgChem, Not Rare).
+No Rare Chemistry books.
+So S1 (if used for B3) would hold Non-Rare Chemistry books.
+But S1 is Special. Non-rare books *can* be on Special shelves ("Books that are not rare may be stored on any shelf").
+So S1 *can* be a Chemistry shelf.
+
+If S1 is a Chemistry shelf:
+It holds B3 (Large, Chem).
+Can it hold other Chemistry books?
+B5 (InorgChem), B8 (OrgChem).
+B3, B5, B8 are all Chemistry top-level.
+So S1 could hold B3, B5, B8.
+But S1 is Special.
+Does this help with the Rare books?
+The Rare books are B4, B9 (Bio) and B6, B7 (Phys).
+They still need Special shelves.
+S1 is now Chemistry. It cannot hold Bio or Phys books (Rule 3).
+So S1 is effectively "used up" as a Special shelf for Bio/Phys rare books.
+The only remaining Special shelf is S2 (Cap 1).
+We have 4 Rare books (2 Bio, 2 Phys) that need Special shelves.
+S1 (Chem) cannot take them.
+S2 (Cap 1) can take 1.
+3 Rare books are left with no Special shelf.
+So this path also fails.
+
+What if S1 holds Rare Bio books (B4, B9)?
+S1 is Bio.
+B3 (Large, Chem) needs Oversized shelf.
+Available Oversized: S3, S4, S5. (S1 is taken by Bio).
+S3 (Cap 1, General), S4 (Cap 2, General), S5 (Cap 2, General).
+B3 can go on S3, S4, or S5.
+Let's say B3 goes on S3.
+S3 is Chem.
+Remaining Rare: B6, B7 (Phys).
+Need Special shelf.
+S1 is Bio.
+S2 is Special, Cap 1.
+S2 can take 1 Phys book (e.g., B6).
+B7 is left. No Special shelf.
+Fail.
+
+What if S1 holds Rare Phys books (B6, B7)?
+S1 is Phys.
+B3 (Large, Chem) needs Oversized.
+Available Oversized: S3, S4, S5.
+Let's say B3 goes on S4.
+Remaining Rare: B4, B9 (Bio).
+Need Special shelf.
+S1 is Phys.
+S2 is Special, Cap 1.
+S2 can take 1 Bio book (e.g., B4).
+B9 is left. No Special shelf.
+Fail.
+
+Is it possible to put a Rare book on a shelf that is *not* Special? No, Rule 6.
+
+Is it possible that I am misinterpreting "Special"?
+"Every book marked true for :isRare must be stored on a shelf whose collection is :Special."
+S1: collection Special.
+S2: collection Special.
+Others: General or no collection (which is not Special).
+
+The bottleneck is strictly the capacity of S2 (1) vs the number of rare books in the "other" group (2) when the "main" group (2) occupies S1.
+
+Is there any way to put more than 1 rare book on S2? No, capacity 1.
+Is there any way to put 0 rare books on S1?
+If S1 holds no rare books, it can hold non-rare books.
+But S1 is Special.
+If S1 holds non-rare books, it still occupies the "Special" slot.
+The rare books still need Special shelves.
+If S1 is used for non-rare, S2 (Cap 1) is the *only* Special shelf available for rare books.
+We have 4 rare books. S2 can hold 1.
+Fail.
+
+Therefore, the problem is unsolvable.
+
+UNSOLVABLE
