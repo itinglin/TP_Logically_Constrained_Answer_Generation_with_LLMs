@@ -104,6 +104,23 @@ def metric_table(rows, keys):
     return [{**key, **answer_metrics(values)} for key, values in group_rows(rows, keys)]
 
 
+def strict_fact_table(rows, keys):
+    """Keep the old score beside strict scores and their independent coverage."""
+    result = []
+    for key, values in group_rows(rows, keys):
+        strict = [{**r, "task_correct": r.get("strict_task_correct")} for r in values]
+        statuses = Counter(r.get("fact_consistency_status", "not_checked") for r in values)
+        errors = Counter(kind for r in values for kind in (r.get("fact_error_types") or "").split(";") if kind)
+        result.append({**key, **answer_metrics(strict),
+                       "assignment_correct": sum(r["task_correct"] is True for r in values),
+                       "assignment_successes_strict_failed": sum(r["task_correct"] is True and
+                                                                r.get("strict_task_correct") is False for r in values),
+                       **{"fact_" + name: statuses[name] for name in ("pass", "fail", "uncheckable", "not_checked", "not_applicable")},
+                       **{"answers_" + name: errors[name] for name in ("changed_fact", "changed_hierarchy", "multiple_values",
+                                                                    "invented_book", "invented_shelf", "invented_topic")}})
+    return result
+
+
 def complete_request_ledger(choices, revisions):
     """Keep author requests that had no associated candidate/choice judgement."""
     rows = [{**r, "judgement_source": "saved_choice"} for r in choices]
@@ -149,6 +166,7 @@ def analyze(source, connected, output):
                "run_folder": folder.parent.name, "rounds": meta["rounds"],
                "expected_solvable": final["expected_solvable"], "status": final["validation_status"],
                "task_correct": final["task_correct"], "first_task_correct": first["task_correct"] if first else None,
+               **{k: final.get(k) for k in ("assignment_correct", "strict_task_correct", "fact_consistency_status", "fact_error_types")},
                "history_complete": len(stats) == meta["rounds"] == len(history),
                "feedback_eligible": feedback,
                "B_prompt_tokens": sum(s["prompt_tokens"] for s in stats) if all(s.get("prompt_tokens") is not None for s in stats) else None,
@@ -165,6 +183,9 @@ def analyze(source, connected, output):
     write_csv(output / "answer_summary.csv", metric_table(finals, keys))
     # All wordings are a descriptive aggregate, not independent experiment repeats.
     write_csv(output / "answer_summary_all_wordings.csv", metric_table(finals, tuple(k for k in keys if k != "wording")))
+    if any("strict_task_correct" in r for r in finals):
+        write_csv(output / "strict_fact_summary.csv", strict_fact_table(finals, keys))
+        write_csv(output / "strict_fact_summary_all_wordings.csv", strict_fact_table(finals, tuple(k for k in keys if k != "wording")))
     write_csv(output / "operational_agreement.csv", [{**key, **agreement(values)} for key, values in group_rows(finals, keys)])
     costs, corrections, rules, normalization = [], [], [], []
     for key, values in group_rows(finals, keys):
@@ -510,6 +531,26 @@ def write_report(output, connected, finals, pairs, bundles, repairs, manifest):
              "No generation experiments, paid calls or source-result rewrites were performed.", "",
              "| Dataset | Problem-runs |", "|---|---:|"]
     lines += [f"| {name} | {count} |" for name, count in sorted(manifest["dataset_counts"].items())]
+    if any("strict_task_correct" in r for r in finals):
+        statuses = Counter(r.get("fact_consistency_status", "not_checked") for r in finals)
+        changed = sum(r["task_correct"] is True and r.get("strict_task_correct") is False for r in finals)
+        pending = sum(r.get("strict_task_correct") is None for r in finals)
+        lines += ["", "## Strict fact-consistency addendum", "",
+                  "The Q1-Q5 tables retain the original assignment-only metrics. The additional strict "
+                  "score requires assignment correctness and consistency of facts actually restated in the raw "
+                  "answer. It checks capacity, shelfSize, collection, bookTopic, bookSize, isRare and series, "
+                  "using original problem values/defaults. It rejects forbidden ParentTopic links, invented "
+                  "books/shelves/topics and multiple values on single-valued attributes. Missing restatements "
+                  "and omitted hierarchy edges are allowed. Correct UNSOLVABLE decisions still use the solver.", "",
+                  f"Fact-audit statuses across {len(finals)} finals: {dict(sorted(statuses.items()))}. "
+                  f"The strict audit rejects {changed} assignment successes; {pending} strict outcomes remain "
+                  "uncheckable. A confirmed contradiction establishes failure even if another field has "
+                  "unresolved mapping. These are fact diagnostics, not additional numbered Gold rule violations.", "",
+                  "strict_fact_summary.csv and strict_fact_summary_all_wordings.csv preserve grouping, "
+                  "strict As/Au/H and their own checked denominators/coverage. They do not overwrite "
+                  "answer_summary.csv. A placement-only mapping review does not certify other property or "
+                  "categorical-value mappings; unresolved consumed mappings remain visible. Inspect "
+                  "fact_consistency.json and raw_answer.ttl in the connected artifacts for each audited answer.", ""]
     lines += ["", "Gold scores use RDFLib/SPARQL placement conversion plus original trusted problem facts. "
               "UNSOLVABLE decisions use the exact solver. H is the harmonic mean of solvable accuracy As "
               "and unsolvable accuracy Au. Missing either subgroup makes H unavailable. "

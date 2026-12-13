@@ -1,5 +1,9 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+For the additional raw-answer fact audit and separate strict answer score, see
+[strict restated-fact scoring](FACT_CONSISTENCY.md). Historical assignment scores
+and mapping benchmarks remain unchanged.
+
 For the Call C model, temperature, complete prompt and exact request structure,
 see [the Call C method](CALL_C_METHOD.md).
 

@@ -1,5 +1,10 @@
 # Bonus: connected mapping and Gold evaluation
 
+New runs also save a separate strict score that checks restated facts before
+trusted-fact projection. See [the policy and replay command](FACT_CONSISTENCY.md)
+and [the 1,180-case addendum](results/strict_facts_2026-12-13/REPORT.md).
+Historical assignment-only measurements below remain unchanged.
+
 For task-scoped mapping checks, new-bundle PV2c support, safe partial Eden export
 and Windows LF/CRLF compatibility, see [mapping compatibility](SCORING_COMPATIBILITY.md).
 The historical measurements below are preserved.
