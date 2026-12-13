@@ -1,0 +1,151 @@
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Books:**
+    *   **B1**: Large, Mechanics. (Requires Oversized shelf).
+    *   **B2**: Rare, Chemistry. (Requires Special shelf).
+    *   **B3**: Normal, InorganicChemistry, Series1. (Requires shelf with only series books).
+    *   **B4**: Rare, InorganicChemistry. (Requires Special shelf).
+    *   **B5**: Rare, Mechanics. (Requires Special shelf).
+    *   **B6**: Large, OrganicChemistry. (Requires Oversized shelf).
+    *   **B7**: Normal, OrganicChemistry.
+    *   **B8**: Normal, Mechanics.
+    *   **B9**: Normal, Genetics.
+    *   **B10**: Normal, Physics.
+    *   **B11**: Normal, InorganicChemistry.
+    *   **B12**: Normal, InorganicChemistry.
+    *   **B13**: Large, Rare, Mechanics, Series1. (Requires Oversized AND Special shelf. Requires shelf with only series books).
+
+2.  **Analyze Shelves:**
+    *   **S1**: Oversized, General, Cap 1. (Can hold Large books. Cannot hold Rare books. Cannot hold Series books if mixed, but since cap is 1, it can hold a single series book if no other non-series books are there? Wait, Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series." So S1 can hold a series book, but it must be the *only* book on the shelf? No, it just means *all* books on the shelf must be series books. Since cap is 1, it can hold exactly one series book. Or it can hold one non-series book. But it cannot mix.)
+    *   **S2**: Normal (implied, no size specified -> Normal), Special, Cap 5. (Can hold Rare books. Cannot hold Large books. Cannot hold Series books if mixed with non-series? Rule 7 applies. If it holds a series book, ALL books on it must be series books. If it holds no series books, it can hold non-series books.)
+    *   **S3**: Oversized, General, Cap 2. (Can hold Large books. Cannot hold Rare books. Cannot mix Series/Non-Series.)
+    *   **S4**: Normal (implied), General, Cap 4. (Cannot hold Large books. Cannot hold Rare books. Cannot mix Series/Non-Series.)
+    *   **S5**: Oversized, Special, Cap 2. (Can hold Large books. Can hold Rare books. Cannot mix Series/Non-Series.)
+
+3.  **Constraint Propagation:**
+
+    *   **B13** is Large, Rare, Mechanics, Series1.
+        *   Must be on an Oversized shelf (Rule 5).
+        *   Must be on a Special shelf (Rule 6).
+        *   Only **S5** is both Oversized and Special.
+        *   So, **B13 :storedOn S5**.
+        *   S5 has Cap 2. B13 is on S5.
+        *   Rule 7: S5 holds a Series1 book (B13). Therefore, **all** books on S5 must belong to a series.
+        *   Are there other Series1 books? **B3** is Series1.
+        *   So B3 must be on S5? Let's check B3's constraints.
+        *   B3 is Normal, InorganicChemistry.
+        *   Can B3 go on S5? S5 is Special. B3 is not Rare. That's allowed (Rule 6 says Rare *must* be Special, not that Special *must* be Rare).
+        *   S5 is Oversized. B3 is Normal. That's allowed (Rule 5 says Large *must* be Oversized, not that Oversized *must* be Large).
+        *   So B3 *can* go on S5.
+        *   If B3 goes on S5, S5 has {B13, B3}. Cap 2 is met.
+        *   Are there any other Series1 books? No.
+        *   So S5 is full with B13 and B3.
+
+    *   **B1** is Large, Mechanics.
+        *   Must be on Oversized shelf. Options: S1, S3, S5.
+        *   S5 is full.
+        *   Options: S1, S3.
+        *   B1 is not Rare, so General is fine.
+        *   B1 is not Series, so the shelf cannot contain any Series books. S1 and S3 are currently empty.
+
+    *   **B6** is Large, OrganicChemistry.
+        *   Must be on Oversized shelf. Options: S1, S3, S5.
+        *   S5 is full.
+        *   Options: S1, S3.
+
+    *   **Rare Books**: B2 (Chem), B4 (InorgChem), B5 (Mech).
+        *   Must be on Special shelf. Options: S2, S5.
+        *   S5 is full (B13, B3).
+        *   So B2, B4, B5 **must** go on **S2**.
+        *   S2 is Normal size. None of B2, B4, B5 are Large. OK.
+        *   S2 Cap 5. We have 3 books. OK.
+        *   Do B2, B4, B5 belong to a series? No.
+        *   So S2 can hold non-series books.
+        *   Can S2 hold other books? Yes, up to cap 5.
+        *   But S2 is Special. Can it hold non-rare books? Yes.
+        *   Can S2 hold Large books? No, it's Normal size.
+        *   So remaining books for S2 must be Normal size.
+        *   Remaining books: B7 (OrgChem, Norm), B8 (Mech, Norm), B9 (Gen, Norm), B10 (Phys, Norm), B11 (InorgChem, Norm), B12 (InorgChem, Norm).
+        *   Plus B1 and B6 (Large) need homes.
+
+    *   **Topic Compatibility (Rule 3):**
+        *   **S2** currently has:
+            *   B2: Chemistry (Parent: Chemistry)
+            *   B4: InorganicChemistry (Parent: Chemistry)
+            *   B5: Mechanics (Parent: Physics)
+            *   **Conflict!**
+            *   B2 and B4 have top-level topic **Chemistry**.
+            *   B5 has top-level topic **Physics**.
+            *   Rule 3: All books on the same shelf must have the same top-level topic.
+            *   Chemistry != Physics.
+            *   Therefore, B5 **cannot** be on S2 with B2 and B4.
+
+    *   **Re-evaluating B5:**
+        *   B5 is Rare, Mechanics.
+        *   Must be on Special shelf.
+        *   Options: S2, S5.
+        *   S5 is full with B13 (Mech, Series) and B3 (InorgChem, Series).
+        *   Wait, let's re-check S5 topic compatibility.
+        *   B13: Mechanics (Parent: Physics).
+        *   B3: InorganicChemistry (Parent: Chemistry).
+        *   Physics != Chemistry.
+        *   **Conflict on S5!**
+        *   B13 and B3 cannot be on the same shelf because their top-level topics are different (Physics vs Chemistry).
+        *   So B3 **cannot** be on S5.
+
+    *   **Re-evaluating B3:**
+        *   B3 is Series1.
+        *   Rule 7: All books of a series must be on the same shelf.
+        *   Series1 books: B3, B13.
+        *   They must be on the **same** shelf.
+        *   B13 must be on S5 (only Oversized+Special).
+        *   Therefore, B3 **must** be on S5.
+        *   But B3 (Chemistry) and B13 (Physics) have different top-level topics.
+        *   Rule 3 violation.
+
+    *   **Conclusion:**
+        *   B13 (Physics) and B3 (Chemistry) are in the same series.
+        *   Rule 7 requires them to be on the same shelf.
+        *   Rule 3 requires all books on a shelf to have the same top-level topic.
+        *   Physics and Chemistry are distinct top-level topics.
+        *   Therefore, it is impossible to place B3 and B13 on the same shelf.
+        *   The problem is unsolvable.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+# This block is empty because the problem is unsolvable.
+```
+
+Rule 3 and Rule 7 conflict: B3 (InorganicChemistry, parent Chemistry) and B13 (Mechanics, parent Physics) are both in Series1. Rule 7 requires them to be stored on the same shelf. Rule 3 requires all books on a shelf to have the same top-level topic. Since Chemistry and Physics are different top-level topics, they cannot be on the same shelf.
+
+UNSOLVABLE

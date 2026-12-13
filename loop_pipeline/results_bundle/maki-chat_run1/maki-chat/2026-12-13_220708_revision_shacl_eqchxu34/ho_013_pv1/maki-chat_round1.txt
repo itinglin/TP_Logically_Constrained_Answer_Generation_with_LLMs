@@ -1,0 +1,641 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+### Reasoning
+
+1.  **Analyze Books and Constraints:**
+    *   **Rare Books (Rule 6):** B1, B5, B6, B9, B13 must be on Special shelves (S1, S2, S3, S5, S6).
+    *   **Large Books (Rule 5):** B4, B5, B9 must be on Oversized shelves (S3, S4, S5).
+    *   **Intersection (Rare & Large):** B5, B9 must be on shelves that are both Special and Oversized.
+        *   Special & Oversized shelves: S3, S5.
+        *   S1 (Special, Normal), S2 (Special, Normal), S6 (Special, Normal) cannot hold Large books.
+        *   S4 (Oversized, General) cannot hold Rare books.
+        *   So B5 and B9 must go to S3 or S5.
+
+    *   **Series Constraints (Rule 7):**
+        *   **Series1:** B6 (Mechanics, Rare, Normal), B8 (Optics, Normal), B18 (Optics, Normal).
+            *   All must be on the same shelf.
+            *   B6 is Rare -> Shelf must be Special.
+            *   B6, B8, B18 are Normal size -> Shelf can be Normal or Oversized.
+            *   Topics: Mechanics (Physics), Optics (Physics). Compatible.
+            *   Shelf must hold 3 books.
+            *   Candidates: S1 (Cap 1, No), S2 (Cap 3, Special, Normal), S3 (Cap 3, Special, Oversized), S5 (Cap 3, Special, Oversized), S6 (Cap 5, Special, Normal).
+            *   S1 is too small.
+            *   S2, S3, S5, S6 are candidates.
+            *   Note: Rule 7 Clause 2 says if a shelf has a series book, it can *only* have series books. So S2/S3/S5/S6 assigned to Series1 cannot hold B1, B3, B4, B7(no, B7 is Series3), B10, B11(Series3), B12(Series3), B14, B15, B17.
+            *   Non-series books: B1, B3, B4, B10, B14, B15, B17.
+            *   Series books: B2(S2), B6(S1), B7(S3), B8(S1), B11(S3), B12(S3), B16(S2), B18(S1).
+
+        *   **Series2:** B2 (Genetics, Normal), B16 (Biology, Normal).
+            *   Both Normal, not Rare.
+            *   Topics: Genetics (Biology), Biology. Compatible.
+            *   Shelf must hold 2 books.
+            *   Candidates: Any shelf with capacity >= 2.
+            *   Must be a shelf that *only* holds series books if we put them there.
+
+        *   **Series3:** B7 (Physics, Normal), B11 (Mechanics, Normal), B12 (Mechanics, Normal).
+            *   All Normal, not Rare.
+            *   Topics: Physics, Mechanics (Physics). Compatible.
+            *   Shelf must hold 3 books.
+            *   Candidates: Any shelf with capacity >= 3.
+            *   Must be a shelf that *only* holds series books.
+
+    *   **Large Books Placement:**
+        *   B5 (Chemistry, Large, Rare) -> S3 or S5.
+        *   B9 (OrganicChemistry, Large, Rare) -> S3 or S5.
+        *   B4 (InorganicChemistry, Large, Not Rare) -> S3, S4, or S5.
+        *   S3 and S5 are Special. S4 is General.
+        *   B5 and B9 *must* be on Special shelves. So they are restricted to S3 and S5.
+        *   Can B5 and B9 be on the same shelf?
+            *   B5 Topic: Chemistry. B9 Topic: OrganicChemistry (Parent: Chemistry). Compatible.
+            *   If they are on the same shelf, that shelf must be Special and Oversized (S3 or S5).
+            *   If they are on different shelves, one on S3, one on S5.
+
+    *   **Let's analyze the Special/Oversized shelves S3 and S5:**
+        *   S3: Cap 3, Special, Oversized.
+        *   S5: Cap 3, Special, Oversized.
+        *   B5 and B9 must go here.
+        *   B4 (Large, InorganicChemistry) can go here or S4.
+        *   If B5 and B9 are on S3: S3 has 2 books. Can it take B4?
+            *   B4 Topic: InorganicChemistry (Parent: Chemistry).
+            *   B5 Topic: Chemistry.
+            *   B9 Topic: OrganicChemistry (Parent: Chemistry).
+            *   All compatible (same parent or same).
+            *   So S3 could hold {B5, B9, B4}.
+        *   If S3 holds {B5, B9, B4}, does it violate Series rules?
+            *   None of B4, B5, B9 are in a series.
+            *   Rule 7 Clause 2: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   This implies the converse is not strictly forbidden (a shelf with *no* series books can hold non-series books). Wait, let's re-read carefully.
+            *   "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   This means: If $\exists b \in Shelf, b.series \neq null$, then $\forall b' \in Shelf, b'.series \neq null$.
+            *   It does *not* say a shelf without series books cannot hold non-series books. It says if there IS a series book, there can be NO non-series books.
+            *   So, a shelf with ONLY non-series books is fine.
+            *   Therefore, S3 can hold B4, B5, B9 (all non-series).
+            *   Let's check if this is optimal.
+
+    *   **Let's look at the Series groups again.**
+        *   **Series1 (B6, B8, B18):** 3 books. Rare (B6). Needs Special shelf. Cap >= 3.
+            *   Options: S2 (Normal), S3 (Oversized), S5 (Oversized), S6 (Normal).
+            *   If we use S3 for B5, B9, B4, S3 is full (Cap 3). So Series1 cannot go to S3.
+            *   If we use S5 for B5, B9, B4, S5 is full. So Series1 cannot go to S5.
+            *   So if we group B5, B9, B4 together on one Oversized/Special shelf, Series1 must go to S2 or S6.
+            *   Let's try putting B5, B9, B4 on S3.
+                *   S3: {B5, B9, B4}. Cap 3. Full.
+                *   Series1 (B6, B8, B18) needs a Special shelf with Cap >= 3.
+                *   Available Special shelves: S2 (Cap 3, Normal), S5 (Cap 3, Oversized), S6 (Cap 5, Normal). S1 (Cap 1) is too small.
+                *   B6 is Normal size, so S2 or S6 works. S5 also works.
+                *   Let's put Series1 on S2.
+                    *   S2: {B6, B8, B18}. Cap 3. Full.
+                    *   Check Rules:
+                        *   Rare? B6 is Rare. S2 is Special. OK.
+                        *   Size? All Normal. S2 is Normal. OK.
+                        *   Topics? Mechanics, Optics, Optics. All Physics. OK.
+                        *   Series? All Series1. OK.
+        
+        *   Now we have placed:
+            *   S3: B4, B5, B9.
+            *   S2: B6, B8, B18.
+        
+        *   Remaining Books:
+            *   B1 (Chemistry, Rare, Normal)
+            *   B2 (Genetics, Normal, Series2)
+            *   B3 (OrganicChemistry, Normal)
+            *   B7 (Physics, Normal, Series3)
+            *   B10 (InorganicChemistry, Normal)
+            *   B11 (Mechanics, Normal, Series3)
+            *   B12 (Mechanics, Normal, Series3)
+            *   B13 (OrganicChemistry, Rare, Normal)
+            *   B14 (Optics, Normal)
+            *   B15 (Biology, Normal)
+            *   B16 (Biology, Normal, Series2)
+            *   B17 (MolecularBiology, Normal)
+
+        *   Remaining Shelves:
+            *   S1: Cap 1, Special, Normal.
+            *   S4: Cap 3, Oversized, General.
+            *   S5: Cap 3, Oversized, Special.
+            *   S6: Cap 5, Normal, Special.
+
+        *   **Series2 (B2, B16):** 2 books. Normal. Not Rare.
+            *   Needs a shelf with Cap >= 2.
+            *   Must be a shelf with ONLY series books.
+            *   Topics: Genetics, Biology. Compatible.
+            *   Can go to S5, S6, S4. (S1 too small).
+            *   If we put them on S5 (Special, Oversized):
+                *   S5: {B2, B16}.
+                *   Is S5 Special? Yes. Does it need to be? No, they aren't rare.
+                *   Is S5 Oversized? Yes. Does it need to be? No, they are normal.
+                *   So S5 is a valid candidate.
+            *   If we put them on S6 (Special, Normal):
+                *   S6: {B2, B16}.
+                *   Valid.
+            *   If we put them on S4 (General, Oversized):
+                *   S4: {B2, B16}.
+                *   Valid.
+
+        *   **Series3 (B7, B11, B12):** 3 books. Normal. Not Rare.
+            *   Needs a shelf with Cap >= 3.
+            *   Must be a shelf with ONLY series books.
+            *   Topics: Physics, Mechanics, Mechanics. Compatible.
+            *   Can go to S4, S5, S6. (S1 too small).
+
+        *   **Rare Books remaining:**
+            *   B1 (Chemistry, Rare, Normal)
+            *   B13 (OrganicChemistry, Rare, Normal)
+            *   Both must be on Special shelves.
+            *   Available Special shelves: S1 (Cap 1), S5 (Cap 3), S6 (Cap 5).
+            *   S1 can take exactly 1 book.
+            *   B1 and B13 are both Normal size.
+            *   Topics: Chemistry, OrganicChemistry. Compatible.
+            *   If we put B1 and B13 together, they need a shelf with Cap >= 2.
+            *   S1 is too small for both.
+            *   So one must go to S1, and the other to S5 or S6?
+            *   Or both to S5 or S6?
+            *   If both go to S5, S5 has 2 books.
+            *   If both go to S6, S6 has 2 books.
+            *   If one goes to S1, the other goes to S5 or S6.
+
+        *   **Let's try to fit Series2 and Series3.**
+            *   We have S4 (General, Oversized, Cap 3), S5 (Special, Oversized, Cap 3), S6 (Special, Normal, Cap 5).
+            *   Series2 (2 books) and Series3 (3 books) need shelves.
+            *   They cannot share a shelf (different series).
+            *   They cannot share a shelf with non-series books (Rule 7 Clause 2).
+            *   So we need two distinct shelves for Series2 and Series3, containing *only* their respective books.
+            *   Candidates for Series2: S4, S5, S6.
+            *   Candidates for Series3: S4, S5, S6.
+            *   We have 3 shelves (S4, S5, S6) and 2 series groups.
+            *   One shelf will be left for the remaining non-series books (B1, B3, B10, B13, B14, B15, B17).
+            *   Let's see which shelf is best for the "mixed" non-series books.
+            *   The remaining non-series books are:
+                *   B1 (Chem, Rare)
+                *   B3 (OrgChem, Normal)
+                *   B10 (InorgChem, Normal)
+                *   B13 (OrgChem, Rare)
+                *   B14 (Optics, Normal)
+                *   B15 (Biology, Normal)
+                *   B17 (MolBio, Normal)
+            *   Total 7 books.
+            *   We have 3 shelves left if we use S4 and S5 for series? No, we have S4, S5, S6 available for series/mixed.
+            *   Wait, S3 and S2 are full. S1 is empty.
+            *   Shelves available: S1, S4, S5, S6.
+            *   We need to place:
+                1.  Series2 (2 books)
+                2.  Series3 (3 books)
+                3.  Mixed Non-Series (7 books: B1, B3, B10, B13, B14, B15, B17)
+            
+            *   The Mixed Non-Series group contains Rare books (B1, B13).
+            *   So the shelf(s) holding them MUST be Special.
+            *   S4 is General. So S4 CANNOT hold B1 or B13.
+            *   Therefore, S4 can only hold non-rare books.
+            *   Can S4 hold the Mixed group? No, because B1 and B13 are in the Mixed group.
+            *   So B1 and B13 must go to S1, S5, or S6.
+            
+            *   Let's analyze S1 (Cap 1, Special).
+                *   Must hold a Rare book? No, just if it holds a rare book, it must be Special. But it *can* hold a non-rare book.
+                *   However, if we put a non-rare book on S1, that's fine.
+                *   But we have 2 rare books (B1, B13) that need Special shelves.
+                *   If we put B1 on S1, S1 is full.
+                *   Then B13 must go to S5 or S6.
+            
+            *   Let's look at the "Pure Series" constraint again.
+                *   A shelf with a series book can ONLY have series books.
+                *   So if we put Series2 on S5, S5 cannot hold B1 or B13 (non-series).
+                *   So if Series2 is on S5, B1 and B13 must be on S1 or S6.
+                *   Similarly for Series3.
+
+            *   Let's try to assign Series2 and Series3 to S4 and one of S5/S6.
+                *   Option A: Series2 on S4, Series3 on S5.
+                    *   S4: {B2, B16}. (General, Oversized). OK.
+                    *   S5: {B7, B11, B12}. (Special, Oversized). OK.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S6 (Cap 5, Special).
+                    *   Remaining Books: B1 (Rare), B3, B10, B13 (Rare), B14, B15, B17. (7 books).
+                    *   S1 can take 1 book. S6 can take 5 books. Total capacity 6.
+                    *   We have 7 books. **Capacity Violation.**
+                    *   So this option fails.
+
+                *   Option B: Series2 on S4, Series3 on S6.
+                    *   S4: {B2, B16}.
+                    *   S6: {B7, B11, B12}.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S5 (Cap 3, Special).
+                    *   Remaining Books: B1, B3, B10, B13, B14, B15, B17. (7 books).
+                    *   Total Capacity: 1 + 3 = 4.
+                    *   **Capacity Violation.**
+
+                *   Option C: Series2 on S5, Series3 on S4.
+                    *   S5: {B2, B16}.
+                    *   S4: {B7, B11, B12}.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S6 (Cap 5, Special).
+                    *   Remaining Books: 7 books.
+                    *   Total Capacity: 1 + 5 = 6.
+                    *   **Capacity Violation.**
+
+                *   Option D: Series2 on S5, Series3 on S6.
+                    *   S5: {B2, B16}.
+                    *   S6: {B7, B11, B12}.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S4 (Cap 3, General).
+                    *   Remaining Books: B1 (Rare), B3, B10, B13 (Rare), B14, B15, B17.
+                    *   B1 and B13 are Rare. They MUST be on Special shelves.
+                    *   Available Special shelves: S1.
+                    *   S4 is General.
+                    *   So B1 and B13 must go to S1.
+                    *   But S1 has capacity 1.
+                    *   We have 2 rare books.
+                    *   **Violation.**
+
+                *   Option E: Series2 on S6, Series3 on S4.
+                    *   S6: {B2, B16}.
+                    *   S4: {B7, B11, B12}.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S5 (Cap 3, Special).
+                    *   Remaining Books: B1, B3, B10, B13, B14, B15, B17. (7 books).
+                    *   Total Capacity: 1 + 3 = 4.
+                    *   **Capacity Violation.**
+
+                *   Option F: Series2 on S6, Series3 on S5.
+                    *   S6: {B2, B16}.
+                    *   S5: {B7, B11, B12}.
+                    *   Remaining Shelves: S1 (Cap 1, Special), S4 (Cap 3, General).
+                    *   Remaining Books: B1 (Rare), B3, B10, B13 (Rare), B14, B15, B17.
+                    *   B1, B13 must be on Special.
+                    *   Available Special: S1.
+                    *   S4 is General.
+                    *   S1 Cap 1. Cannot hold B1 and B13.
+                    *   **Violation.**
+
+            *   It seems all options where Series2 and Series3 take "pure" shelves leave insufficient Special capacity for the Rare non-series books, or insufficient total capacity.
+
+            *   **Wait, did I miss a possibility?**
+                *   Can Series2 and Series3 share a shelf? No, Rule 7 says "Books of the same series must be shelved together". It doesn't explicitly say books of *different* series cannot be on the same shelf, BUT Rule 7 Clause 2 says "A shelf that holds a book of a series may only hold books that belong to a series."
+                *   If I put Series2 and Series3 on the same shelf, the shelf holds books of a series (Series2) and books of a series (Series3).
+                *   Does "belong to a series" mean "belong to THE series of the first book" or "belong to ANY series"?
+                *   Standard interpretation: "A shelf that holds a book of a series may only hold books that belong to a series."
+                *   This usually implies homogeneity of "series-ness", not homogeneity of *which* series.
+                *   However, Rule 7 Clause 1 says "All books of a series must be stored on the same shelf."
+                *   If I put Series2 and Series3 on the same shelf, are the books of Series2 together? Yes. Are the books of Series3 together? Yes.
+                *   Does the shelf violate Clause 2? It holds books that belong to a series. It does NOT hold books that do NOT belong to a series.
+                *   So, mixing different series on one shelf might be allowed!
+                *   Let's check this interpretation.
+                *   If allowed, we can put Series2 (2 books) and Series3 (3 books) on one shelf.
+                *   Total 5 books.
+                *   Topics: Genetics, Biology (Series2) and Physics, Mechanics, Mechanics (Series3).
+                *   Are these topics compatible?
+                *   Biology vs Physics.
+                *   Biology parent: None (root). Physics parent: None (root).
+                *   Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                *   Biology and Physics have NO common parent (they are roots). They are not the same.
+                *   So Biology and Physics are INCOMPATIBLE.
+                *   Therefore, Series2 and Series3 CANNOT be on the same shelf.
+
+            *   So my previous analysis stands: Series2 and Series3 need separate shelves.
+
+            *   **Re-evaluating the "Mixed" group capacity.**
+                *   We have 7 non-series books: B1, B3, B10, B13, B14, B15, B17.
+                *   We established S3 and S2 are full.
+                *   We need to place Series2 (2) and Series3 (3) on separate shelves.
+                *   And we need to place the 7 mixed books.
+                *   Available shelves: S1, S4, S5, S6.
+                *   S1: Cap 1, Special.
+                *   S4: Cap 3, General.
+                *   S5: Cap 3, Special.
+                *   S6: Cap 5, Special.
+                
+                *   Let's check if we can split the "Mixed" group across multiple shelves?
+                *   Yes, the "Mixed" group is just "books that are not in a series". They don't have to be together.
+                *   They just can't be on a shelf with series books.
+                *   So, we need to assign:
+                    1.  Series2 (2 books) to a shelf $S_{ser2}$.
+                    2.  Series3 (3 books) to a shelf $S_{ser3}$.
+                    3.  Mixed books (7 books) to shelves $S_{mix1}, S_{mix2}, ...$
+                *   Constraint: $S_{ser2}$ and $S_{ser3}$ cannot hold mixed books.
+                *   Constraint: Shelves holding mixed books cannot hold series books.
+                *   So the set of shelves is partitioned into:
+                    *   Shelves for Series2
+                    *   Shelves for Series3
+                    *   Shelves for Mixed
+                *   Since Series2 books must be together, they occupy exactly one shelf (or part of one, but effectively they block that shelf from mixed books).
+                *   Same for Series3.
+                *   So we need at least 2 shelves dedicated to Series (one for S2, one for S3).
+                *   The remaining shelves are for Mixed books.
+                *   We have 4 shelves available: S1, S4, S5, S6.
+                *   We need to pick 2 for Series, leaving 2 for Mixed.
+                *   The 2 Mixed shelves must hold 7 books total.
+                *   Also, Mixed books include Rare books (B1, B13).
+                *   So at least one of the Mixed shelves must be Special.
+                *   Also, B1 and B13 must be on Special shelves.
+                
+                *   Let's test combinations of 2 shelves for Series:
+                    *   **Case 1: Series on S4 and S5.**
+                        *   Mixed shelves: S1, S6.
+                        *   S1 (Cap 1, Special), S6 (Cap 5, Special).
+                        *   Total Cap for Mixed: 6.
+                        *   Books to place: 7.
+                        *   **Fail.**
+
+                    *   **Case 2: Series on S4 and S6.**
+                        *   Mixed shelves: S1, S5.
+                        *   S1 (Cap 1, Special), S5 (Cap 3, Special).
+                        *   Total Cap for Mixed: 4.
+                        *   Books to place: 7.
+                        *   **Fail.**
+
+                    *   **Case 3: Series on S5 and S6.**
+                        *   Mixed shelves: S1, S4.
+                        *   S1 (Cap 1, Special), S4 (Cap 3, General).
+                        *   Total Cap for Mixed: 4.
+                        *   Books to place: 7.
+                        *   **Fail.**
+
+                    *   **Case 4: Series on S1?**
+                        *   S1 Cap 1. Series2 has 2 books. Series3 has 3 books.
+                        *   Neither fits in S1.
+                        *   So S1 must be a Mixed shelf.
+
+                    *   **Case 5: Can we put Series2 on S1?** No.
+                    *   **Case 6: Can we put Series3 on S1?** No.
+
+            *   It seems impossible to fit the books.
+            *   Let's check if I can put *some* mixed books on S3 or S2?
+                *   S3: {B4, B5, B9}. Full.
+                *   S2: {B6, B8, B18}. Full.
+                *   What if I change the assignment of Large books?
+                *   B5, B9 are Rare/Large. Must be Special/Oversized (S3, S5).
+                *   B4 is Large/Not Rare. Can be S3, S4, S5.
+                *   What if B5 and B9 are on *different* shelves?
+                    *   Say B5 on S3, B9 on S5.
+                    *   S3 has B5. Can it hold B4?
+                        *   B5 (Chem), B4 (InorgChem). Compatible.
+                        *   If S3 holds B5 and B4, it has 2 books.
+                        *   Can it hold a 3rd book?
+                        *   If it holds a non-series book, it can't hold series books.
+                        *   If it holds a series book, it can't hold non-series books.
+                        *   B5, B4 are non-series.
+                        *   So S3 could hold {B5, B4, B_non_series}.
+                    *   Let's try to free up space in S2 or S3 for mixed books.
+                    *   S2 currently holds Series1 (B6, B8, B18).
+                    *   Series1 books: B6 (Rare), B8, B18.
+                    *   B6 is Rare. S2 is Special.
+                    *   Can we move Series1 to S6?
+                        *   S6: Cap 5, Special, Normal.
+                        *   Series1 books are Normal.
+                        *   If Series1 goes to S6, S6 is full of series books (3 books).
+                        *   Then S6 cannot hold mixed books.
+                        *   S2 becomes free.
+                        *   S2: Cap 3, Special, Normal.
+                        *   Now we have S2, S5, S4, S1 available for Mixed/Series2/Series3.
+                        *   Wait, B5 and B9 are still on S3 and S5?
+                        *   Let's restart the placement with this flexibility.
+
+    *   **New Strategy:**
+        1.  Place Large/Rare books B5, B9.
+            *   Must be Special/Oversized: S3, S5.
+            *   Let's put B5 on S3, B9 on S5.
+        2.  Place Large/Not Rare book B4.
+            *   Can go to S3, S4, S5.
+            *   If B4 goes to S3: S3 has {B5, B4}. (2 books).
+            *   If B4 goes to S5: S5 has {B9, B4}. (2 books).
+            *   If B4 goes to S4: S4 has {B4}. (1 book).
+        
+        3.  Place Series1 (B6, B8, B18).
+            *   Needs Special shelf, Cap >= 3.
+            *   B6 is Rare.
+            *   Options: S2, S3, S5, S6.
+            *   S3 has B5 (Chem). Series1 is Physics. Incompatible. So Series1 cannot go to S3.
+            *   S5 has B9 (OrgChem). Series1 is Physics. Incompatible. So Series1 cannot go to S5.
+            *   So Series1 must go to S2 or S6.
+            
+            *   **Sub-case 1: Series1 on S2.**
+                *   S2: {B6, B8, B18}. Full.
+                *   S3: {B5, ...}
+                *   S5: {B9, ...}
+                *   Remaining Shelves: S1, S4, S6.
+                *   Remaining Books:
+                    *   B4 (Large, InorgChem)
+                    *   Series2 (B2, B16)
+                    *   Series3 (B7, B11, B12)
+                    *   Mixed (B1, B3, B10, B13, B14, B15, B17)
+                
+                *   Where does B4 go?
+                    *   S3 (with B5)? B5 Chem, B4 InorgChem. Compatible.
+                    *   S5 (with B9)? B9 OrgChem, B4 InorgChem. Compatible.
+                    *   S4?
+                    
+                *   Let's put B4 on S3.
+                    *   S3: {B5, B4}. (2 books).
+                    *   S5: {B9}. (1 book).
+                    
+                *   Now we have S1, S4, S5, S6 available for Series2, Series3, Mixed.
+                *   S3 is "blocked" for mixed books? No, S3 has non-series books (B5, B4). So S3 can hold more non-series books.
+                *   But S3 is Cap 3. It has 2. Can take 1 more.
+                *   The 1 more must be non-series (since B5, B4 are non-series).
+                *   So S3 can take 1 Mixed book.
+                
+                *   So "Mixed" books can go to:
+                    *   S3 (1 slot left)
+                    *   S1, S4, S5, S6 (depending on Series placement)
+                
+                *   We need to place Series2 (2 books) and Series3 (3 books) on shelves that contain *only* series books.
+                *   Candidates for Series shelves: S1, S4, S5, S6.
+                *   S1 Cap 1. Too small for Series2 or 3.
+                *   So S1 MUST be a Mixed shelf.
+                *   S1 is Special.
+                *   Mixed books include Rare (B1, B13).
+                *   So S1 should probably hold a Rare book.
+                
+                *   So Series2 and Series3 must go to S4, S5, S6.
+                *   We have 3 shelves (S4, S5, S6) and 2 series groups.
+                *   One of S4/S5/S6 will be left for Mixed books.
+                *   Plus S1 and S3 (1 slot) for Mixed books.
+                *   Total Mixed Capacity:
+                    *   S1: 1
+                    *   S3: 1
+                    *   One of S4/S5/S6: Cap 3, 3, or 5.
+                    *   Total: 1 + 1 + 3 = 5 (if S4)
+                    *   Total: 1 + 1 + 3 = 5 (if S5)
+                    *   Total: 1 + 1 + 5 = 7 (if S6)
+                    
+                *   We have 7 Mixed books.
+                *   So we MUST use S6 for Mixed books.
+                *   This means Series2 and Series3 must go to S4 and S5.
+                
+                *   Let's check if S4 and S5 can hold Series2 and Series3.
+                    *   S4: Cap 3, General, Oversized.
+                    *   S5: Cap 3, Special, Oversized.
+                    *   Series2 (B2, B16): Normal size. Fits in S4 or S5.
+                    *   Series3 (B7, B11, B12): Normal size. Fits in S4 or S5.
+                    
+                    *   **Assignment:**
+                        *   S4: Series2 {B2, B16}.
+                        *   S5: Series3 {B7, B11, B12}.
+                        *   (Or swapped, doesn't matter for size/capacity).
+                        
+                    *   Now check S5 content:
+                        *   S5 originally had B9 (Large, OrgChem, Rare).
+                        *   Wait! S5 is now assigned to Series3.
+                        *   But S5 already has B9 (Non-Series).
+                        *   Rule 7 Clause 2: A shelf with a series book can ONLY have series books.
+                        *   So S5 CANNOT hold B9 if it holds Series3.
+                        *   Therefore, B9 cannot be on S5 if Series3 is on S5.
+                        *   Similarly, B5 is on S3. S3 is not used for Series.
+                        
+                    *   So we have a conflict:
+                        *   B9 (Rare, Large) MUST be on Special/Oversized (S3 or S5).
+                        *   If Series3 is on S5, S5 cannot hold B9.
+                        *   So B9 MUST be on S3.
+                        *   But S3 already has B5 and B4.
+                        *   S3 Cap 3.
+                        *   If S3 holds B5, B4, B9, it is full.
+                        *   Then S3 has no room for Mixed books.
+                        
+                    *   Let's re-verify:
+                        *   B5 (Rare, Large, Chem) -> S3 or S5.
+                        *   B9 (Rare, Large, OrgChem) -> S3 or S5.
+                        *   If Series3 is on S5, S5 cannot hold B9. So B9 -> S3.
+                        *   If Series2 is on S4, S4 cannot hold B9 (not series).
+                        *   So B9 -> S3.
+                        *   What about B5?
+                        *   If B5 -> S5, S5 cannot hold B5 (not series).
+                        *   So B5 -> S3.
+                        *   So S3 must hold B5 and B9.
+                        *   Can S3 hold B4?
+                        *   If S3 holds B5, B9, B4, it is full.
+                        *   Then S3 has 0 slots for Mixed.
+                        
+                    *   Mixed Capacity in this scenario:
+                        *   S1: 1
+                        *   S3: 0
+                        *   S6: 5
+                        *   Total: 6.
+                        *   We have 7 Mixed books.
+                        *   **Fail.**
+
+                    *   Can we move B4 to S4?
+                        *   S4 holds Series2.
+                        *   S4 cannot hold B4 (Non-Series).
+                        *   So B4 cannot go to S4.
+                        
+                    *   Can we move B4 to S6?
+                        *   S6 holds Mixed books.
+                        *   S6 can hold B4.
+                        *   But B4 is Large. S6 is Normal.
+                        *   Rule 5: Large books must be on Oversized shelves.
+                        *   S6 is Normal.
+                        *   So B4 CANNOT go to S6.
+                        
+                    *   So B4 MUST go to S3 or S5.
+                    *   If Series3 is on S5, B4 cannot go to S5.
+                    *   So B4 MUST go to S3.
+                    *   So S3 holds B5, B9, B4. Full.
+                    *   Mixed Capacity: S1(1) + S6(5) = 6.
+                    *   Books: 7.
+                    *   **Fail.**
+
+                *   What if Series2 is on S5 and Series3 is on S4?
+                    *   S5 holds Series2.
+                    *   S5 cannot hold B9 (Non-Series).
+                    *   So B9 -> S3.
+                    *   S5 cannot hold B5 (Non-Series).
+                    *   So B5 -> S3.
+                    *   So S3 holds B5, B9.
+                    *   B4 (Large) must go to S3 or S5.
+                    *   S5 has Series2. Cannot hold B4.
+                    *   So B4 -> S3.
+                    *   S3 holds B5, B9, B4. Full.
+                    *   Mixed Capacity: S1(1) + S6(5) = 6.
+                    *   Books: 7.
+                    *   **Fail.**
+
+            *   **Conclusion:**
+                *   The combination of Large books (B4, B5, B9) forcing S3/S5 to be full of non-series books, and the Series groups forcing S4/S5 to be pure series shelves, leaves insufficient capacity for the 7 mixed books.
+                *   Specifically, B4, B5, B9 are 3 Large books.
+                *   They must be on Oversized shelves (S3, S4, S5).
+                *   B5, B9 are Rare, so they must be on Special/Oversized (S3, S5).
+                *   So B5, B9 are restricted to S3, S5.
+                *   B4 can be S3, S4, S5.
+                *   If we put B5, B9 on S3, S5, they occupy 1 slot each.
+                *   If we put B4 on S3, S3 is full (if B5, B9, B4 all on S3? No, B5, B9 on different shelves?
+                    *   If B5 on S3, B9 on S5.
+                    *   B4 on S3? S3 has B5, B4. (2 books).
+                    *   B4 on S5? S5 has B9, B4. (2 books).
+                    *   B4 on S4? S4 has B4. (1 book).
+                    
+                *   Let's try B4 on S4.
+                    *   S4: {B4}.
+                    *   But S4 must be a Series shelf?
+                    *   If S4 is a Series shelf, it can only hold Series books.
+                    *   B4 is not Series.
+                    *   So if B4 is on S4, S4 CANNOT hold Series2 or Series3.
+                    *   So Series2 and Series3 must go to S5 and S6.
+                    *   S5: Cap 3, Special, Oversized.
+                    *   S6: Cap 5, Special, Normal.
+                    *   Series2 (2 books, Normal) -> S5 or S6.
+                    *   Series3 (3 books, Normal) -> S5 or S6.
+                    *   If Series3 on S5: S5 full.
+                    *   If Series2 on S6: S6 has 2 books.
+                    *   Then S5 has B9 (if B9 on S5).
+                    *   Wait, if S5 holds Series3, it cannot hold B9.
+                    *   So B9 must be on S3.
+                    *   Similarly, if S6 holds Series2, it cannot hold B5 (B5 is Rare/Large, S6 is Normal).
+                    *   So B5 must be on S3.
+                    *   So S3 holds B5 and B9.
+                    *   S3 Cap 3. Can hold 1 more.
+                    *   B4 is on S4.
+                    *   Mixed books: B1, B3, B10, B13, B14, B15, B17. (7 books).
+                    *   Available Mixed Capacity:
+                        *   S1: 1
+                        *   S3: 1 (slot left)
+                        *   S6: 3 (slots left, Cap 5 - 2 Series2)
+                        *   Total: 1 + 1 + 3 = 5.
+                        *   Books: 7.
+                        *   **Fail.**
+
+                *   What if Series2 on S5, Series3 on S6?
+                    *   S5: Series2 (2 books).
+                    *   S6: Series3 (3 books).
+                    *   B9 (Rare/Large) cannot be on S5 (Series). Must be on S3.
+                    *   B5 (Rare/Large) cannot be on S5 (Series) or S6 (Normal). Must be on S3.
+                    *   So S3 holds B5, B9.
+                    *   B4 (Large) must be on S3, S4, S5.
+                    *   S5 has Series. Cannot hold B4.
+                    *   So B4 on S3 or S4.
+                    *   If B4 on S3: S3 full (B5, B9, B4).
+                    *   If B4 on S4: S4 holds B4.
+                    *   Mixed Capacity:
+                        *   S1: 1
+                        *   S3: 0 (if B4 on S3) or 1 (if B4 on S4).
+                        *   S4: 0 (if B4 on S4, and S4 is not Series? No, if B4 on S4, S4 is Mixed?
+                            *   If S4 holds B4 (Non-Series), S4 cannot hold Series.
+                            *   But we already put Series on S5 and S6.
+                            *   So S4 can be Mixed.
+                            *   If B4 on S4, S4 has 1 book. Cap 3. 2 slots left.
+                        *   S6: 2 slots left (Cap 5 - 3 Series3).
+                    *   Total Mixed Capacity:
+                        *   If B4 on S3: S1(1) + S3(0) + S6(2) = 3. Fail.
+                        *   If B4 on S4: S1(1) + S3(1) + S4(2) + S6(2) = 6. Fail. (Need 7).
+
+            *   It seems **UNSOLVABLE**.
+
+UNSOLVABLE

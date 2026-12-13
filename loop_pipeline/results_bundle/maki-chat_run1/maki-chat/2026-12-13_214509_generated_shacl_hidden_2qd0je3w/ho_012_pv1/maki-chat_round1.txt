@@ -1,0 +1,185 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step 1: Analyze Constraints and Group Books**
+
+*   **Series Constraints (Rule 7):**
+    *   **Series1**: B1 (Optics), B2 (Mechanics), B12 (Optics).
+        *   Topics: Optics (Physics child), Mechanics (Physics child). All share top-level topic **Physics**.
+        *   Sizes: B1 (Normal), B2 (Normal - default), B12 (Large).
+        *   Rarity: None are rare.
+        *   Constraint: Must be on the same shelf. Since B12 is Large, the shelf must be **Oversized**.
+        *   Count: 3 books.
+    *   **Series2**: B7 (Biology, Rare), B8 (Genetics).
+        *   Topics: Biology (Parent), Genetics (Biology child). All share top-level topic **Biology**.
+        *   Sizes: B7 (Normal), B8 (Normal - default).
+        *   Rarity: B7 is Rare.
+        *   Constraint: Must be on the same shelf. Since B7 is Rare, the shelf must be **Special**.
+        *   Count: 2 books.
+
+*   **Individual Books:**
+    *   B3: Genetics (Biology top-level), Normal, not rare.
+    *   B4: Physics, Normal, not rare.
+    *   B5: Chemistry, Normal, not rare.
+    *   B6: OrganicChemistry (Chemistry top-level), **Large**, not rare.
+    *   B9: Biology, Normal, not rare.
+    *   B10: Biology, **Rare**, not specified size (Normal).
+    *   B11: Chemistry, Normal, not rare.
+    *   B13: InorganicChemistry (Chemistry top-level), Normal, **Rare**.
+
+**Step 2: Analyze Shelves**
+
+*   **S1**: Cap 4, Oversized, General.
+*   **S2**: Cap 1, Normal, Special.
+*   **S3**: Cap 3, Normal, General.
+*   **S4**: Cap 2, Oversized, (No collection -> General/Default).
+*   **S5**: Cap 2, Oversized, Special.
+*   **S6**: Cap 1, Oversized, (No collection -> General/Default).
+
+**Step 3: Assign Series**
+
+1.  **Series1 (B1, B2, B12)**:
+    *   Needs: 1 shelf, Capacity >= 3, Oversized.
+    *   Candidates: S1 (Cap 4, Oversized), S4 (Cap 2 - too small), S5 (Cap 2 - too small), S6 (Cap 1 - too small).
+    *   Only **S1** fits.
+    *   Assignment: **B1, B2, B12 -> S1**.
+    *   Check: S1 is General. Series1 books are not rare. OK. Topics are all Physics top-level. OK.
+
+2.  **Series2 (B7, B8)**:
+    *   Needs: 1 shelf, Capacity >= 2, Special. (Size doesn't strictly need to be Oversized as no Large books, but let's check candidates).
+    *   Candidates with Special collection: S2 (Cap 1 - too small), S5 (Cap 2, Oversized).
+    *   Only **S5** fits.
+    *   Assignment: **B7, B8 -> S5**.
+    *   Check: S5 is Special. B7 is rare. OK. Topics are all Biology top-level. OK.
+
+**Step 4: Assign Remaining Books**
+
+Remaining Books:
+*   **Biology Top-level**: B3 (Genetics), B9 (Biology), B10 (Biology, Rare).
+*   **Physics Top-level**: B4 (Physics).
+*   **Chemistry Top-level**: B5 (Chemistry), B6 (OrganicChem, Large), B11 (Chemistry), B13 (InorganicChem, Rare).
+
+Remaining Shelves:
+*   **S2**: Cap 1, Normal, Special.
+*   **S3**: Cap 3, Normal, General.
+*   **S4**: Cap 2, Oversized, General.
+*   **S6**: Cap 1, Oversized, General.
+
+**Constraint Analysis for Remaining:**
+*   **B13** (Chemistry, Rare): Must be on a **Special** shelf.
+    *   Only S2 is available with Special collection.
+    *   S2 has Capacity 1.
+    *   Assignment: **B13 -> S2**.
+    *   Check: S2 is Special. B13 is Rare. OK. Topic Chemistry. OK.
+
+*   **B10** (Biology, Rare): Must be on a **Special** shelf.
+    *   Available Special shelves: S2 (Full), S5 (Full).
+    *   **Problem**: B10 is Rare, so it needs a Special shelf. S2 and S5 are the only Special shelves. Both are already full or assigned to other groups that cannot mix.
+        *   S2 holds B13 (Chemistry). B10 is Biology. Rule 3 says all books on a shelf must have the same top-level topic. B13 (Chemistry) and B10 (Biology) cannot share S2.
+        *   S5 holds B7, B8 (Biology). S5 is full (Cap 2). Even if it weren't full, B10 is Biology, so it *could* go there if there was space. But S5 is full.
+        *   Can B10 go on S2? No, topic mismatch.
+        *   Can B13 go on S5? No, topic mismatch (Chemistry vs Biology).
+        *   Are there other Special shelves? No.
+    
+    Let's re-evaluate. Is there any flexibility in the Series assignments?
+    
+    *   **Series2 (B7, B8)**: Must be together. Must be Special (B7 is rare).
+        *   Options: S2 (Cap 1) - Too small. S5 (Cap 2) - Fits.
+        *   So Series2 *must* be on S5. S5 is now full.
+    
+    *   **B13 (Chemistry, Rare)**: Must be Special.
+        *   Options: S2 (Cap 1), S5 (Full).
+        *   So B13 *must* be on S2. S2 is now full.
+    
+    *   **B10 (Biology, Rare)**: Must be Special.
+        *   Options: S2 (Full, wrong topic), S5 (Full).
+        *   There is no space for B10 on any Special shelf.
+        *   Can B10 be placed on a non-Special shelf? No, Rule 6: Rare books must be in Special collection.
+    
+    Therefore, **B10 cannot be placed**.
+
+    Let's double check if I missed a shelf or rule interpretation.
+    Shelves:
+    S1: General
+    S2: Special
+    S3: General
+    S4: (No collection specified -> Not Special)
+    S5: Special
+    S6: (No collection specified -> Not Special)
+
+    Rule 6: "A shelf without a collection is not :Special."
+    So S4 and S6 are not Special.
+    
+    Rare Books:
+    B7 (Series2) -> Needs Special.
+    B10 -> Needs Special.
+    B13 -> Needs Special.
+
+    Special Shelves:
+    S2 (Cap 1)
+    S5 (Cap 2)
+    
+    Total Capacity of Special Shelves = 1 + 2 = 3.
+    Number of Rare Books = 3 (B7, B10, B13).
+    
+    However, they also have topic constraints (Rule 3).
+    
+    Let's look at the topics of the rare books:
+    B7: Biology (Series2)
+    B10: Biology
+    B13: Chemistry (InorganicChemistry)
+    
+    B7 is part of Series2. Series2 books must be together.
+    Series2 = {B7, B8}.
+    B8 is Genetics (Biology top-level).
+    So Series2 is a group of 2 Biology-top-level books.
+    This group needs a Special shelf with capacity >= 2.
+    Only S5 (Cap 2, Special) fits. S2 is Cap 1.
+    So **S5 is occupied by B7 and B8**.
+    
+    Remaining Rare Books:
+    B10 (Biology)
+    B13 (Chemistry)
+    
+    Remaining Special Shelf:
+    S2 (Cap 1, Special)
+    
+    We have 2 rare books (B10, B13) and 1 slot (S2).
+    Furthermore, B10 is Biology and B13 is Chemistry. They cannot share a shelf anyway (Rule 3).
+    So even if S2 had capacity 2, B10 and B13 couldn't both be on it.
+    But S2 only has capacity 1.
+    
+    So one of B10 or B13 must go to S2. The other has nowhere to go.
+    - If B13 goes to S2, B10 has no Special shelf left.
+    - If B10 goes to S2, B13 has no Special shelf left.
+    
+    Thus, it is impossible to shelve all rare books.
+
+Rule 6 and Rule 3 make the problem unsolvable.
+
+UNSOLVABLE
