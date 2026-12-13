@@ -14,10 +14,9 @@ The `mapping.json` in these folders is the Loop 1 model's own; mapping-first ign
 
 ## Order
 
-1. maki's own J (Loop 1 and Loop 2 = maki-chat): A, C, C+R
-2. Upper bound: gold SHACL in the loop
-3. Best of A / C / C+R + verbalizer
-4. thinking's J, maki-chat answers: the best pipeline
+1. **Start now, all in parallel (4 cells):** maki's own J with A, C and C+R, and the Gold SHACL upper bound.
+2. **After step 1 (1 cell):** the best of A / C / C+R + verbalizer.
+3. **After step 2 (1 cell):** thinking's J, maki-chat answers, with the best pipeline of steps 1 and 2.
 
 ## Commands (repo root, Git Bash, `MAKI_API_KEY` exported)
 
@@ -26,19 +25,19 @@ J_MAKI="Shape synthesis loop/Loop1_output_J/maki-chat/free/Hard/run1"
 J_THINK="Shape synthesis loop/Loop1_output_J/qwen3.8-27b-thinking/free/Hard/run1"
 export NAMING=free DATASET=heldout WORDINGS="pv1 pv2a pv3b" MAPPING_MODEL=qwen3.5-122b
 
-# 1. maki's own J: A, C and C+R
+# 1a. maki's own J: A, C and C+R (step 1, in parallel with 1b)
 LOOP1_BUNDLE="$J_MAKI" VARIANTS="A C CR" bash run_loop2_self.sh maki-chat
 
-# 2. Upper bound: gold ontology in the prompt, gold SHACL checks every answer (--prompt-ontology gold is required)
+# 1b. Upper bound (step 1): gold ontology in the prompt, gold SHACL checks every answer (--prompt-ontology gold is required)
 for v in pv1 pv2a pv3b; do
   python -m loop_pipeline.answer_loop.gold_shacl_loop --prompt-ontology gold --difficulty Hard --all-cases --dataset heldout \
       --variant $v --model maki-chat --max-rounds 5 --output-dir loop_pipeline/results_bundle/gold/maki-chat
 done
 
-# 3. Best variant of step 1 (here C) + verbalizer: thinking rewrites the raw SHACL report in plain English
+# 2. Best variant of step 1 (here C) + verbalizer: thinking rewrites the raw SHACL report in plain English
 LOOP1_BUNDLE="$J_MAKI" VARIANTS="C" VERBALIZER_MODEL=qwen3.8-27b-thinking bash run_loop2_self.sh maki-chat
 
-# 4. thinking's J, maki-chat answers, with the best pipeline of steps 1 and 3
+# 3. thinking's J, maki-chat answers, with the best pipeline of steps 1 and 2
 LOOP1_BUNDLE="$J_THINK" VARIANTS="C" bash run_loop2_self.sh maki-chat
 ```
 
