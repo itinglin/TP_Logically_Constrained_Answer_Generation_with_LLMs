@@ -22,8 +22,8 @@ The `solvable` and `solution` columns are the gold answer. They are used for sco
 never shown to Loop 1 or Loop 2.
 
 Run from the repository root:
-    python Problem_instance_generator/generate_heldout_set.py                  # 26 Hard + 24 Harder, seed 3001
-    python Problem_instance_generator/generate_heldout_set.py --hard 26 --harder 24 --seed 3001
+    python Problem_instance_generator/generate_heldout_set.py                  # 30 Hard + 10 Harder, seed 3001
+    python Problem_instance_generator/generate_heldout_set.py --hard 30 --harder 10 --seed 3001
 Output: Problem_instance_generator/generated_data/heldout_instances.csv
 Then write the three wordings with render_problem_texts.py and audit them with validate_problem_sets.py.
 """
@@ -80,7 +80,7 @@ def generate_tier(tier, number_of_cases, rng, known_seeds, known_contents, max_a
 
 def generate_heldout(counts=None, seed=3001, known=(set(), set())):
     """New held-out instances: {tier: number of cases}, none of them in `known` (seeds, content keys)."""
-    counts = counts or {"Hard": 26, "Harder": 24}
+    counts = counts or {"Hard": 30, "Harder": 10}
     rng = random.Random(seed)
     known_seeds, known_contents = set(known[0]), set(known[1])
     dataset = []
@@ -120,8 +120,8 @@ def save_heldout_csv(dataset, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--hard", type=int, default=26, help="number of Hard instances (half solvable)")
-    parser.add_argument("--harder", type=int, default=24, help="number of Harder instances (half solvable)")
+    parser.add_argument("--hard", type=int, default=30, help="number of Hard instances (half solvable)")
+    parser.add_argument("--harder", type=int, default=10, help="number of Harder instances (half solvable)")
     parser.add_argument("--seed", type=int, default=3001)
     parser.add_argument("--out", default=None, help="output folder (default: generated_data/)")
     args = parser.parse_args()

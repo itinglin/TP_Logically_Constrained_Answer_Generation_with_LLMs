@@ -27,7 +27,7 @@ python -m loop_pipeline.answer_loop.revision_loop --shape-gate self --naming fre
 |---|---|---|
 | `--case ID` / `--all-cases` | one or more problems / all 20 | `hard_001` |
 | `--variant pv1\|pv2a\|pv3b\|all` | problem wording (the plan uses PV1, PV2a, PV3b) | `pv1` |
-| `--dataset heldout` | the 50 held-out problems instead of the dev set | dev |
+| `--dataset heldout` | the 40 held-out problems instead of the dev set | dev |
 | `--model`, `--shape-model` | answering model; whose Loop 1 files to load | `maki-chat` |
 | `--shape-gate self\|syntax\|gold`, `--naming free\|fixed`, `--shape-run all\|NAME` | which Loop 1 run | `self`, `free`, `all` |
 | `--loop-mapping call_b\|none` | free naming: mapping-first, or the older own-vocabulary runs | `call_b` |

@@ -1,18 +1,21 @@
 # Held-out problem set
 
-50 new bookshelf problems for the final Loop 2 evaluation, each in three wordings
-(150 texts). The 20 problems in [`Problem Sets/`](../Problem%20Sets/README.md) were
+40 new bookshelf problems for the final Loop 2 evaluation, each in three wordings
+(120 texts). The 20 problems in [`Problem Sets/`](../Problem%20Sets/README.md) were
 used while the pipeline was developed and stay the **dev set**; this folder is the
 **held-out set**. Report dev and held-out results separately.
 
 | | Hard tier | Harder tier |
 |---|---|---|
-| Problems | 26 (13 solvable, 13 unsolvable) | 24 (12 solvable, 12 unsolvable) |
-| Books | 11–14 (mean 12.6) | 15–18 (mean 16.3) |
+| Problems | 30 (15 solvable, 15 unsolvable) | 10 (5 solvable, 5 unsolvable) |
+| Books | 11–14 (mean 12.4) | 15–18 (mean 16.4) |
 | Shelves | 5–6 | 6–8 |
-| Series per problem | 0–2 (mean 0.9) | 1–3 (mean 2.0) |
+| Series per problem | 0–2 (mean 0.9) | 1–3 (mean 2.2) |
 | Spare capacity | 0–3 | 0–1 |
 | Sub-topics (Rule 9) | at least 1 book | at least 2 books |
+
+Cut from 26 + 24 to 30 + 10 on 2026-12-13 (Eden): same generator and seed, so 38 of the 40 problems
+were already in the earlier 50; 2 Hard problems are new.
 
 Both tiers use the unchanged Hard rules
 ([`rules_hard.txt`](../loop_pipeline/pipeline_input/rules_hard.txt), Rules 1–9). Loop 1
@@ -21,7 +24,7 @@ only sees the rules, so its ontology and SHACL do not depend on this set.
 ## Source and gold
 
 - Source: [`heldout_instances.csv`](../Problem_instance_generator/generated_data/heldout_instances.csv),
-  case ids `ho_001` … `ho_050`. Tiers are shuffled together, so an id does not reveal
+  case ids `ho_001` … `ho_040`. Tiers are shuffled together, so an id does not reveal
   the tier; the `tier` column records it. `difficulty` is `Hard` for both tiers.
 - Gold: the `solvable` and `solution` columns, computed by the exact solver
   (`solver.solve`); any answer can be checked with `solver.check_assignment`. The gold
@@ -51,7 +54,7 @@ defaults, as described in the dev-set README.
 From the repository root:
 
 ```bash
-python Problem_instance_generator/generate_heldout_set.py --hard 26 --harder 24 --seed 3001
+python Problem_instance_generator/generate_heldout_set.py --hard 30 --harder 10 --seed 3001
 python Problem_instance_generator/render_problem_texts.py
 python Problem_instance_generator/validate_problem_sets.py --dataset heldout \
   --report "Problem Sets Heldout/validation_report.json"
@@ -69,7 +72,7 @@ In `configs/pipeline.toml`:
 [loop2]
 difficulty = "Hard"
 dataset = "heldout"
-cases = []                          # all 50; or e.g. ["ho_001", "ho_002"]
+cases = []                          # all 40; or e.g. ["ho_001", "ho_002"]
 variants = ["pv1", "pv2a", "pv3b"]
 ```
 
