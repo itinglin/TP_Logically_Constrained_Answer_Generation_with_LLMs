@@ -16,7 +16,8 @@ Two kinds of problems are reported, as violations in the same format as SHACL vi
 the model as feedback and C+R can react to them:
   Problem IDs     missing / extra book or shelf IDs, an empty graph, a book with no shelf of the problem
   Problem values  a number or a true/false value that differs from the text, or a stated value
-                  (topic, size, collection, series) the answer does not give for that ID
+                  (topic, size, collection, series) the answer does not give for that ID, or a size or
+                  collection (Large, Oversized, Special) the text does not give for that ID
 
 PV2c books have no IDs: the answer books are matched to the stated book profiles (one-to-one, any order).
 Values the text does not state for an entity (for example a default size) are not reported, except
@@ -36,6 +37,9 @@ VALUES = "Problem values"
 SCHEMA_NAMESPACES = (str(RDF), str(RDFS), str(OWL), str(XSD))
 NEGATIONS = ("not", "non", "no")
 NUMERIC = re.compile(r"[+-]?\d+(\.\d+)?")
+# Size and collection values of the rules text that change what the rules allow. Normal and General
+# are the defaults: an answer may restate them for an entity whose text leaves them out.
+UNSTATED_CATEGORIES = ("Large", "Oversized", "Special")
 
 
 def norm(text):
@@ -115,6 +119,12 @@ class AnswerEntity:
                       if not isinstance(o, BNode) and not is_schema(o) and number_of(o) is None
                       and boolean_of(o) is None and local_name(o)}
         self.names.discard("")
+        # Names given as property values only (not rdf:type): used for the unstated-category check, so a
+        # class name such as :SpecialShelf of the model's own ontology is never read as a stated value.
+        self.value_names = {norm(local_name(o)) for p, o in objects
+                            if p != RDF.type and not isinstance(o, BNode) and not is_schema(o)
+                            and number_of(o) is None and boolean_of(o) is None and local_name(o)}
+        self.value_names.discard("")
 
 
 class ConsistencyChecker:
@@ -336,6 +346,14 @@ class ConsistencyChecker:
                       else "does not state it")
             issues.append(violation("consistency", VALUES, entity_id, f"{entity_id}: your answer states a true "
                                                                       f"value, but the problem {stated}."))
+        # A size or collection the text does not give for this entity (B1 written as Large): the closed
+        # value words of the rules text. The defaults (Normal, General) may be restated without being given.
+        stated = {norm(token) for token in expected.tokens}
+        for word in UNSTATED_CATEGORIES:
+            if norm(word) not in stated and any(self.matches(name, word) for name in entity.value_names):
+                issues.append(violation("consistency", VALUES, entity_id, f"{entity_id}: your answer states "
+                                                                          f"{word}, which the problem does not "
+                                                                          f"give for {entity_id}."))
         for token in expected.tokens:
             if not any(self.matches(name, token) for name in entity.names):
                 issues.append(violation("consistency", VALUES, entity_id, f"{entity_id}: the problem gives "

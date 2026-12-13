@@ -32,6 +32,7 @@ DEFAULT_ROOTS = ("loop_pipeline/results_self", "loop_pipeline/results_self_free"
 RUNTIME_PATHS = ("loop_pipeline/answer_loop", "loop_pipeline/loop_checker.py", "loop_pipeline/answer_generation.py",
                  "loop_pipeline/expected_graph.py", "loop_pipeline/instances.py", "loop_pipeline/verbalizer.py",
                  "loop_pipeline/shacl.ttl", "loop_pipeline/pipeline_input", "Problem_instance_generator", "Problem Sets",
+                 "Problem Sets Heldout",
                  "Shape synthesis loop/Loop1_output_self", "Shape synthesis loop/Loop1_output",
                  "Shape synthesis loop/concepts_easy.json", "Shape synthesis loop/concepts_medium.json",
                  "Shape synthesis loop/concepts_hard.json")

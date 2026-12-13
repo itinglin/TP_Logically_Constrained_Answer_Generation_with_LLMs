@@ -143,7 +143,7 @@ also compares the answer graph with the problem text ([consistency.py](consisten
 | Rule label in the feedback | Reported when |
 | --- | --- |
 | `Problem IDs` | the graph is empty; a book or shelf ID of the problem is missing; a node is used as a book or shelf that the problem does not have (an invented ID); a book is on no shelf of the problem |
-| `Problem values` | a number or a true/false value differs from the text (a number the text does not give, or `true` the text does not state, also counts); a stated value (topic, size, collection, series) is missing for that ID |
+| `Problem values` | a number or a true/false value differs from the text (a number the text does not give, or `true` the text does not state, also counts); a stated value (topic, size, collection, series) is missing for that ID; a size or collection the text does not give for that ID (`Large`, `Oversized`, `Special`; restating the defaults `Normal` and `General` is fine) |
 
 PV2c books have no IDs: the answer books are matched one-to-one to the stated book profiles (topic and
 attributes, any order); unmatched profiles are reported as missing books, unmatched answer books as books

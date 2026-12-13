@@ -93,6 +93,21 @@ def test_miscopied_values_are_reported():
     assert "S1: the problem gives 5, which your answer does not state." in issues_for(case, dropped)
 
 
+def test_unstated_size_or_collection_is_reported_but_restated_defaults_pass():
+    case = case_for()   # hard_001: B1 has no stated size
+    assert "size" not in case.facts["books"]["B1"]
+    shelf = next(s for s, attrs in case.facts["shelves"].items() if "collection" not in attrs)
+    large = own_turtle(case) + ":B1 :format :Large .\n"
+    assert "B1: your answer states Large, which the problem does not give for B1." in issues_for(case, large)
+    special = own_turtle(case) + f":{shelf} :belongsTo :Special .\n"
+    assert f"{shelf}: your answer states Special, which the problem does not give for {shelf}." in issues_for(case, special)
+    defaults = own_turtle(case) + f":B1 :format :Normal .\n:{shelf} :belongsTo :General .\n"
+    assert issues_for(case, defaults) == []
+    # A class name of the model's own ontology is no stated value
+    typed = own_turtle(case) + f":{shelf} a :SpecialShelf .\n"
+    assert not any("Special, which the problem" in m for m in issues_for(case, typed))
+
+
 def test_pv2c_books_are_matched_by_profile():
     case = case_for("pv2c")
     turtle = own_turtle(case)
