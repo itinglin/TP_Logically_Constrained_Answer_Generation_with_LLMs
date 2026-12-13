@@ -16,6 +16,9 @@
 #                                                   # "C CR A" with --with-a)
 #   WORDINGS="pv1 pv2a" bash run_loop2_self.sh MODEL
 #   DATASET=heldout bash run_loop2_self.sh MODEL     # the held-out problems (Problem Sets Heldout); default: dev
+#   VERBALIZER_MODEL=qwen3.8-27b-thinking bash run_loop2_self.sh MODEL
+#                                                   # a second LLM rewrites the raw SHACL report in plain English
+#                                                   # (FEEDBACK_MODE raw by default then); output folder gets _verbalizer
 #   PYTHON=python3 bash run_loop2_self.sh MODEL     # another Python executable
 #   LOOP1_BUNDLE="Shape synthesis loop/Loop1_output_J/qwen3.8-27b-thinking/free/Hard/run1" NAMING=free \
 #       bash run_loop2_self.sh maki-chat            # one fixed Loop 1 folder (e.g. setting J), no decision step;
@@ -147,6 +150,12 @@ log "Loop 1 run used: $SHAPE_MODEL / $RUN"
 # while Loop 2 runs.
 [ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping "${LOOP_MAPPING:-call_b}")
 EXTRA+=(--defer-gold)
+if [ -n "$VERBALIZER_MODEL" ]; then
+  EXTRA+=(--verbalizer-model "$VERBALIZER_MODEL" --feedback-mode "${FEEDBACK_MODE:-raw}")
+  OUT="${OUT}_verbalizer"; mkdir -p "$OUT"
+elif [ -n "$FEEDBACK_MODE" ]; then
+  EXTRA+=(--feedback-mode "$FEEDBACK_MODE")
+fi
 
 # 2. Loop 2: C, C+R (and A) on the same shapes
 COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard --all-cases --dataset "${DATASET:-dev}" --model "$MODEL"

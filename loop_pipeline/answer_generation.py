@@ -19,7 +19,7 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR.parent))  # repo root, for verbalizer.py
 
-from loop_pipeline.verbalizer import CONFIRMATION, DEFERRED_MODES, MODES, verbalize
+from loop_pipeline.verbalizer import CONFIRMATION, DEFERRED_MODES, FOOTER, MODES, verbalize
 from Problem_instance_generator.solver import passes_precheck, solve
 
 # Run settings (model, files, rounds, ...) come from a TOML file in configs/
@@ -359,6 +359,9 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
                   the latest feedback
     footer        replaces verbalizer.FOOTER in the external-feedback modes
     confirmation  replaces verbalizer.CONFIRMATION after an unconfirmed UNSOLVABLE answer
+    verbalizer    {"model": name}: a second LLM rewrites the feedback of every failed round in plain English
+                  (answer_loop/nl_feedback.py); the footer is added unchanged; each call is logged to
+                  <log_file stem>_verbalizer.jsonl
 
     feedback.mode = "self" or "blind": do not invoke the checker until all generations finish.
     Only a confirmed UNSOLVABLE (claims_unsolvable), max_rounds or (blind only) the time budget
@@ -404,6 +407,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         raise ValueError(f"feedback history must be 'full' or 'last', not {history!r}")
     confirmation = cfg["feedback"].get("confirmation") or CONFIRMATION
     footer = cfg["feedback"].get("footer")
+    verbalizer = cfg["feedback"].get("verbalizer")
     budget_basis = run.get("time_budget_basis") or "problem"
     if budget_basis not in ("problem", "llm"):
         raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")
@@ -527,6 +531,15 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         previous_unsolvable = unsolvable
         if unsolvable:
             feedback = confirmation
+        elif verbalizer and result is not None and not result["conforms"]:
+            from loop_pipeline.answer_loop.nl_feedback import rephrase
+            if client is None:
+                client = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"])
+            report = verbalize(result, cfg["feedback"]["mode"], footer="").strip()
+            plain, nl_stats = rephrase(report, client, verbalizer["model"], max_tokens=verbalizer.get("max_tokens"))
+            feedback = f"{plain}\n{footer if footer is not None else FOOTER}"
+            append_log(log_file.with_name(log_file.stem + "_verbalizer.jsonl"),
+                       {**run_info, "round": round_no, **nl_stats, "report": report, "plain": plain})
         elif footer is not None:
             feedback = verbalize(result, cfg["feedback"]["mode"], footer=footer)
         else:

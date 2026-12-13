@@ -483,3 +483,25 @@ def test_mapping_first_ignores_a_loop1_mapping_in_the_folder(tmp_path):
     assert ShapeBundle.load(bundle_dir, "Easy").mapping_source == "file"
     bundle = ShapeBundle.load(bundle_dir, "Easy", folder_mapping=False)
     assert bundle.mapping_source == "call_b" and bundle.mapping_file is None
+
+
+def test_llm_verbalizer_rewrites_the_feedback_in_plain_english(tmp_path):
+    from loop_pipeline.answer_loop.runner import LOOP2_FOOTER, MAPPING_FIRST_FOOTER
+    bundle_dir, reference = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    case, rules = case_for("Easy", "csv")
+    one_shelf = {book: sorted(case.facts["shelves"])[0] for book in case.facts["books"]}
+    plain = "<think>long reasoning</think>\n- Shelf S1 holds too many books (Rule 2). Move some books."
+    model = FakeLLM([with_mapping(placements_answer(case, reference, one_shelf), reference), plain,
+                     with_mapping(placements_answer(case, reference), reference)])
+    cfg = config(tmp_path / "out")
+    cfg["feedback"].update(mode="raw", footer=LOOP2_FOOTER, verbalizer={"model": "thinking"})
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=False, client=model)
+    verbalizer_call = model.calls[1]
+    assert verbalizer_call["model"] == "thinking" and "sh:" in verbalizer_call["messages"][1]["content"]
+    feedback = model.calls[2]["messages"][-1]["content"]
+    assert feedback.startswith("- Shelf S1 holds too many books") and "<think>" not in feedback
+    assert feedback.endswith(MAPPING_FIRST_FOOTER) and "sh:" not in feedback
+    assert result["verbalizer_model"] == "thinking" and result["rounds"] == 2 and result["outcome"] == "solved"
+    log = [json.loads(line) for line in (tmp_path / "out" / "stats_verbalizer.jsonl").read_text().splitlines()]
+    assert len(log) == 1 and log[0]["fallback"] is False and log[0]["tokens"] == 15

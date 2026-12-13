@@ -21,7 +21,7 @@ from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, 
 from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
 from .problems import DATASETS, PIPELINE, ROOT, VARIANTS, ProblemCase, resolve_dataset
-from .revision import MAX_REQUESTS, TESTS_FILE, RevisionChecker, contains_answer, revision_instructions
+from .revision import MAX_REQUESTS, RevisionChecker, contains_answer, revision_instructions
 from .vocabulary import ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
 
 LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
@@ -286,6 +286,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "expected_solvable": case.expected_solvable,
         "feedback_mode": cfg["feedback"]["mode"],
         "feedback_history": cfg["feedback"].get("history", "full"),
+        "verbalizer_model": (cfg["feedback"].get("verbalizer") or {}).get("model"),
         "max_rounds": cfg["run"]["max_rounds"],
         "max_revision_requests": max_requests if revisable else None,
         # v3 (2026-12-13): fact check step, ID names, reason for UNSOLVABLE, request limit, revised files in
@@ -414,6 +415,11 @@ def build_parser(check, revisable=False):
                              "2026-12-13)")
     parser.add_argument("--max-requests", type=int, default=MAX_REQUESTS,
                         help=f"C+R: revision requests per problem sent to the Loop 1 model (default {MAX_REQUESTS})")
+    parser.add_argument("--feedback-mode", choices=("detailed", "raw"), default="detailed",
+                        help="detailed (default): one numbered sentence per violation; raw: the pySHACL report")
+    parser.add_argument("--verbalizer-model",
+                        help="a second LLM (e.g. qwen3.8-27b-thinking) rewrites the feedback of every failed round "
+                             "in plain English before it goes back (Ozlem's method; use with --feedback-mode raw)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
     return parser
@@ -463,9 +469,6 @@ def prepare(args, parser, check, revisable=False):
         if args.naming == "free":
             bundle_dir /= "free-mapping"
         bundle_dirs = [bundle_dir / level]
-    if revisable and not all((Path(d) / TESTS_FILE).is_file() for d in bundle_dirs):
-        parser.error(f"C+R checks a revision with the Loop 1 self-tests: use --shape-gate self "
-                     f"(Loop 1 results with {TESTS_FILE}).")
     if args.mapping and not args.mapping.is_file():
         parser.error(f"Mapping not found: {args.mapping}")
     if args.mapping and len(bundle_dirs) > 1:
@@ -513,7 +516,8 @@ def prepare(args, parser, check, revisable=False):
     if args.max_requests < 0:
         parser.error("--max-requests must be 0 or more.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
-            "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests}
+            "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests,
+            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model}
 
 
 def run(args, prepared, check, revisable=False):
@@ -531,7 +535,9 @@ def run(args, prepared, check, revisable=False):
         run_bundle(bundle, prepared["cases"], prepared["rules"], prepared["llm"], prepared["rounds"],
                    args.answer_file, bundle_output, check=check, show_shacl=not args.hide_shacl,
                    revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
-                   history=prepared["history"], max_requests=prepared["max_requests"])
+                   history=prepared["history"], max_requests=prepared["max_requests"],
+                   feedback_mode=prepared.get("feedback_mode", "detailed"),
+                   verbalizer_model=prepared.get("verbalizer_model"))
     print(f"Results: {output}")
     return output
 
@@ -547,18 +553,22 @@ def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
 
 def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
-               max_requests=MAX_REQUESTS):
+               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
         case_dir = output / case.label
         case_dir.mkdir()
         (case_dir / "problem.txt").write_text(case.text, encoding="utf-8")
+        if verbalizer_model:   # the LLM verbalizer rewrites the feedback of every failed round
+            feedback_extra = {"verbalizer": {"model": verbalizer_model}}
+        else:
+            feedback_extra = {}
         cfg = {
             "llm": llm,
             "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},
-            "feedback": {"mode": "detailed", "history": history, "footer": LOOP2_FOOTER,
-                         "confirmation": LOOP2_CONFIRMATION},
+            "feedback": {"mode": feedback_mode, "history": history, "footer": LOOP2_FOOTER,
+                         "confirmation": LOOP2_CONFIRMATION, **feedback_extra},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
         result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,

@@ -26,8 +26,8 @@ J_MAKI="Shape synthesis loop/Loop1_output_J/maki-chat/free/Hard/run1"
 J_THINK="Shape synthesis loop/Loop1_output_J/qwen3.8-27b-thinking/free/Hard/run1"
 export NAMING=free DATASET=heldout WORDINGS="pv1 pv2a pv3b" MAPPING_MODEL=qwen3.5-122b
 
-# 1. maki's own J: A and C (C+R: see "Not ready yet")
-LOOP1_BUNDLE="$J_MAKI" VARIANTS="A C" bash run_loop2_self.sh maki-chat
+# 1. maki's own J: A, C and C+R
+LOOP1_BUNDLE="$J_MAKI" VARIANTS="A C CR" bash run_loop2_self.sh maki-chat
 
 # 2. Upper bound: gold ontology in the prompt, gold SHACL checks every answer (--prompt-ontology gold is required)
 for v in pv1 pv2a pv3b; do
@@ -35,20 +35,25 @@ for v in pv1 pv2a pv3b; do
       --variant $v --model maki-chat --max-rounds 5 --output-dir loop_pipeline/results_bundle/gold/maki-chat
 done
 
-# 4. thinking's J, maki-chat answers (replace "A C" by the best variant of step 1)
-LOOP1_BUNDLE="$J_THINK" VARIANTS="A C" bash run_loop2_self.sh maki-chat
+# 3. Best variant of step 1 (here C) + verbalizer: thinking rewrites the raw SHACL report in plain English
+LOOP1_BUNDLE="$J_MAKI" VARIANTS="C" VERBALIZER_MODEL=qwen3.8-27b-thinking bash run_loop2_self.sh maki-chat
+
+# 4. thinking's J, maki-chat answers, with the best pipeline of steps 1 and 3
+LOOP1_BUNDLE="$J_THINK" VARIANTS="C" bash run_loop2_self.sh maki-chat
 ```
 
-Output: `loop_pipeline/results_bundle/<Loop 1 model>_run1/maki-chat/`. The script checks that the folder passed
-its own gate and has free naming, and logs the folder it used in `logs/self_free_maki-chat/steps.log`.
+Output: `loop_pipeline/results_bundle/<Loop 1 model>_run1/maki-chat[_verbalizer]/`. The script checks that the folder
+passed its own gate and has free naming, and logs the folder it used in `logs/self_free_maki-chat/steps.log`.
 
-## Not ready yet
+## How C+R and the verbalizer work
 
-- **C+R on J.** A revision must regenerate the SHACL with owl2shacl, and C+R needs the Loop 1 model's own
-  examples. Neither is in main: the J folders have no `Tests.md` (the round examples are on the VPS) and the
-  owl2shacl revision code is only on `loop1-owl2shacl` / `feature/loop1-action-plan`. The runner stops with an error.
-- **Verbalizer.** Means a second LLM (thinking) rewrites the raw SHACL report into plain language before it goes back
-  to maki-chat. Loop 2 has no such mode yet (`verbalizer.py` only has rule-based modes).
+- **C+R.** In any reply maki-chat may add a `### SHACL REVISION REQUEST` (at most 2 per problem). The Loop 1 model of
+  the folder (call A') then keeps the files or sends revised ones. The J folders have no `Tests.md`, so with its first
+  revision the author also writes a valid and an invalid example per rule; the revised files must pass the
+  self-test gate on these examples. The revised SHACL is edited as text (no new owl2shacl run).
+- **Verbalizer** (Ozlem's method, from Loop 1): after every failed round the raw SHACL report goes to a second LLM
+  (thinking), which rewrites it as 3-6 plain English repair instructions. maki-chat gets these instructions plus the
+  unchanged answer-format footer. Each call is logged in `<case>/stats_verbalizer.jsonl` (report, plain text, tokens).
 
 ## Baseline
 

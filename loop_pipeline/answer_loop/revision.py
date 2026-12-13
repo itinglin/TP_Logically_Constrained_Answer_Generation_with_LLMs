@@ -105,7 +105,7 @@ Decide yourself, based on the rules text, whether your files need a change.
   (or a reduced version of it) to the TESTS as a valid example for that rule. The revised SHACL must
   accept it.
 - If your files need another change, reply with all three sections, complete and revised.
-- In both cases keep every name that does not need to change, and keep a valid and an invalid example
+- In both cases keep every name that does not need to change, and keep (or write) a valid and an invalid example
   for every rule.
 - If no change is needed, name the exact sentence of the rules text that your shape checks and say,
   with the triples of the answer, why your SHACL is right. End your reply with a last line containing
@@ -178,10 +178,13 @@ def described_rules(shacl_text):
     return {int(n) for n in _RULE_DESCRIPTION.findall(shacl_text or "")}
 
 
+NO_TESTS = "(No examples were written for these files yet.)"
+
+
 def loop1_files_reply(ontology, shacl, tests_markdown):
     """The Loop 1 files in the Loop 1 reply format (used as the assistant turn of call A')."""
     return (f"### ONTOLOGY\n```turtle\n{ontology.strip()}\n```\n### SHACL\n```turtle\n{shacl.strip()}\n```\n"
-            f"### TESTS\n{tests_markdown.strip()}\n")
+            f"### TESTS\n{tests_markdown.strip() or NO_TESTS}\n")
 
 
 def answer_turtle(answer, graded_block):
@@ -196,6 +199,8 @@ def answer_turtle(answer, graded_block):
 
 
 def tests_markdown(tests):
+    if not tests:
+        return ""
     return "\n\n".join(f"#### Rule {t['rule']} {'valid' if t['valid'] else 'invalid'}\n```turtle\n{t['turtle']}\n```"
                        for t in tests) + "\n"
 
@@ -214,15 +219,17 @@ class RevisionChecker:
                  temperature=0.2, meta_shacl=True, inference="light", score_vocabulary=None,
                  defer_gold=False, max_requests=MAX_REQUESTS):
         tests_file = bundle.ontology.parent / TESTS_FILE
-        if bundle.status.get("gate") != "self" or not tests_file.is_file():
-            raise ValueError(f"{bundle.ontology.parent}: C+R needs a Loop 1 result of the self-test gate "
-                             f"with {TESTS_FILE}")
         self.self_gate, self.prompts = load_shape_modules()
         self.difficulty = bundle.status["difficulty"]
         self.naming = bundle.status["naming"]
-        self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty)
-        if problems:
-            raise ValueError(f"{tests_file}: " + " ".join(problems))
+        if tests_file.is_file():   # self-test gate result: its own examples
+            self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty)
+            if problems:
+                raise ValueError(f"{tests_file}: " + " ".join(problems))
+        else:
+            # A Loop 1 result without Tests.md (e.g. setting J): the author writes its own examples with the
+            # first revision, and the revised files must pass them (no gold knowledge either way).
+            self.tests = []
         self.loop1_rules = (SHAPES_DIR / "rules" / f"rules_{self.difficulty.lower()}.txt").read_text(encoding="utf-8")
         self.concepts = json.loads((SHAPES_DIR / f"concepts_{self.difficulty.lower()}.json").read_text(encoding="utf-8"))
         self.original = bundle

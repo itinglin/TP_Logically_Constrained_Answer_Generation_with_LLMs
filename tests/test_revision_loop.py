@@ -214,14 +214,6 @@ def test_summary_of_self_gate_runs(tmp_path, monkeypatch):
     assert "| scripted | 2 | 1 | 1 | 0 | 1 | 1 / 0 / 0 | 1 | 0 | 15 |" in text
 
 
-def test_cli_requires_self_gate_results(monkeypatch):
-    from loop_pipeline.answer_loop import runner
-    monkeypatch.setenv("MAKI_API_KEY", "test")
-    with pytest.raises(SystemExit):
-        runner.main(gold_in_loop=False, revisable=True,
-                    argv=["--difficulty", "Easy", "--shape-gate", "gold", "--naming", "fixed"])
-
-
 def test_partially_verified_loop1_run_needs_an_explicit_decision(tmp_path):
     bundle = self_bundle(tmp_path)
     directory = bundle.ontology.parent
@@ -399,3 +391,19 @@ def test_last_history_keeps_only_the_latest_round(tmp_path):
     assert [len(call["messages"]) for call in model.calls] == [2, 4, 4, 4]
     assert model.calls[3]["messages"][1]["content"] == case.text
     assert result["feedback_history"] == "last"
+
+
+def test_c_r_runs_on_a_loop1_result_without_tests(tmp_path):
+    # Setting J results have no Tests.md: the author writes its own examples with the revision,
+    # and the revised files must pass them.
+    case, _ = case_for("Easy", "csv")
+    answer = answer_for(case)
+    bundle = self_bundle(tmp_path, TOO_STRICT)
+    (bundle.ontology.parent / "Tests.md").unlink()
+    no_tests = ShapeBundle.load(bundle.ontology.parent, "Easy")
+    result, model = run(tmp_path, no_tests, [answer, request(), loop1_reply()])
+    loop1_call = model.calls[2]["messages"]
+    assert "No examples were written for these files yet." in loop1_call[2]["content"]
+    assert "keep (or write) a valid and an invalid example" in loop1_call[3]["content"]
+    assert result["outcome"] == "solved" and result["revision"]["n_revised"] == 1
+    assert (tmp_path / "out" / "revisions" / "rev1" / "Tests.md").is_file()
