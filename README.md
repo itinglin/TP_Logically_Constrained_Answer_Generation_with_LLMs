@@ -15,7 +15,7 @@ Each sprint README has the flow, the conclusions and links to the experiment res
 ```
 Problem_instance_generator/   generator, exact solver, problem-set validation              (Sprint 1)
 Problem Sets/                 20 Hard problems in six wordings = dev set                    (Sprint 2)
-Problem Sets Heldout/         40 held-out problems in PV1, PV2a, PV3b                       (Sprint 2)
+Problem Sets Heldout/         30 held-out problems in PV1, PV2a, PV3b                       (Sprint 2)
 loop_pipeline/                Sprint 1 loop (run_batch.py, loop_checker.py, gold shacl.ttl) and results
   answer_loop/                Loop 2 (call B): variants A, C, C+R, mapping-first            (Sprint 2)
   results_*/                  Loop 2 results                                                (Sprint 2)

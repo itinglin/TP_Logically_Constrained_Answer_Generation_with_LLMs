@@ -1,6 +1,6 @@
 # Loop 2 run plan for the team (held-out set, setting J)
 
-All runs use the 40 held-out problems (`Problem Sets Heldout/`: 30 Hard + 10 Harder; wordings PV1, PV2a, PV3b),
+All runs use the 30 held-out problems (`Problem Sets Heldout/`: 20 Hard + 10 Harder; wordings PV1, PV2a, PV3b),
 free naming, mapping-first, at most 5 rounds, T = 0.7, gold only after the run (`--defer-gold`).
 Loop 1 is always setting J, run1 of each model, no reruns:
 

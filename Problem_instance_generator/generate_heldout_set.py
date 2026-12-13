@@ -22,8 +22,8 @@ The `solvable` and `solution` columns are the gold answer. They are used for sco
 never shown to Loop 1 or Loop 2.
 
 Run from the repository root:
-    python Problem_instance_generator/generate_heldout_set.py                  # 30 Hard + 10 Harder, seed 3001
-    python Problem_instance_generator/generate_heldout_set.py --hard 30 --harder 10 --seed 3001
+    python Problem_instance_generator/generate_heldout_set.py                  # 20 Hard + 10 Harder, cut from 26 + 24
+    python Problem_instance_generator/generate_heldout_set.py --hard 20 --harder 10 --seed 3001
 Output: Problem_instance_generator/generated_data/heldout_instances.csv
 Then write the three wordings with render_problem_texts.py and audit them with validate_problem_sets.py.
 """
@@ -78,15 +78,28 @@ def generate_tier(tier, number_of_cases, rng, known_seeds, known_contents, max_a
     return found[True] + found[False]
 
 
-def generate_heldout(counts=None, seed=3001, known=(set(), set())):
-    """New held-out instances: {tier: number of cases}, none of them in `known` (seeds, content keys)."""
-    counts = counts or {"Hard": 30, "Harder": 10}
+# The first held-out set (26 Hard + 24 Harder, seed 3001); the set in use is cut from it.
+POOL = {"Hard": 26, "Harder": 24}
+DEFAULT_COUNTS = {"Hard": 20, "Harder": 10}
+
+
+def generate_heldout(counts=None, seed=3001, known=(set(), set()), pool=None):
+    """New held-out instances: {tier: number of cases}, none of them in `known` (seeds, content keys).
+
+    pool  {tier: number}: draw this many per tier first and keep the first counts[tier] (half solvable,
+          in draw order), so the set is a subset of the larger pool.
+    """
+    counts = counts or dict(DEFAULT_COUNTS)
     rng = random.Random(seed)
     known_seeds, known_contents = set(known[0]), set(known[1])
     dataset = []
     for tier in TIERS:
         if counts.get(tier):
-            dataset += generate_tier(tier, counts[tier], rng, known_seeds, known_contents)
+            drawn = generate_tier(tier, max(counts[tier], (pool or {}).get(tier, 0)), rng, known_seeds,
+                                  known_contents)
+            keep = {True: counts[tier] - counts[tier] // 2, False: counts[tier] // 2}
+            dataset += ([i for i in drawn if i["solvable"]][:keep[True]]
+                        + [i for i in drawn if not i["solvable"]][:keep[False]])
     rng.shuffle(dataset)
     for i, instance in enumerate(dataset):
         instance["case_id"] = f"{CASE_PREFIX}_{i + 1:03d}"
@@ -120,15 +133,18 @@ def save_heldout_csv(dataset, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--hard", type=int, default=30, help="number of Hard instances (half solvable)")
+    parser.add_argument("--hard", type=int, default=20, help="number of Hard instances (half solvable)")
     parser.add_argument("--harder", type=int, default=10, help="number of Harder instances (half solvable)")
     parser.add_argument("--seed", type=int, default=3001)
+    parser.add_argument("--no-pool", action="store_true",
+                        help="draw only the requested numbers (default: cut them from the 26 + 24 pool)")
     parser.add_argument("--out", default=None, help="output folder (default: generated_data/)")
     args = parser.parse_args()
 
     out_path = (Path(args.out) if args.out else HERE / "generated_data") / OUTPUT_NAME
     data = generate_heldout({"Hard": args.hard, "Harder": args.harder}, args.seed,
-                            known_instances(KNOWN_FILES, output=out_path))
+                            known_instances(KNOWN_FILES, output=out_path),
+                            pool=None if args.no_pool else POOL)
     path = save_heldout_csv(data, out_path)
     for tier in TIERS:
         rows = [i for i in data if i["tier"] == tier]
