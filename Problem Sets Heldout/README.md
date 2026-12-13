@@ -2,8 +2,8 @@
 
 30 new bookshelf problems for the final Loop 2 evaluation, each in three wordings
 (90 texts). The 20 problems in [`Problem Sets/`](../Problem%20Sets/README.md) were
-used while the pipeline was developed and stay the **dev set**; this folder is the
-**held-out set**. Report dev and held-out results separately.
+used to choose the best Loop 1 method (setting J) and are not used again; this folder is the
+**held-out set**, the only set the Loop 2 experiments run on.
 
 | | Hard tier | Harder tier |
 |---|---|---|

@@ -26,7 +26,7 @@ Evaluation        final answer ──► Call C mapping ──► Gold SHACL / e
 Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answer_loop/` (Loop 2),
 `evaluation/` (scoring), `run_pipeline.py`, `run_loop2_self.sh`, `rescore_loop2.py`.
 
-## Conclusions so far (20 Hard problems = dev set)
+## Conclusions so far (20 Hard problems, used to choose the Loop 1 method)
 
 1. **Showing the SHACL does not matter much (A vs C).** Gold-gate shapes, 4 models × 6 wordings: success
    92–100% in both arms, McNemar p ≥ 0.55.
