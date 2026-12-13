@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from rdflib import Graph, URIRef
+from rdflib.compare import isomorphic
 
 from evaluation.call_c import PROMPT, PROTOCOL, inventory, run as call_c, parse_response, write_json
 from evaluation.mapping_generator import ROOT, load_llm_config
@@ -115,8 +116,9 @@ def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable):
 class MappingRegistry:
     """Exact-input cache. Missing mappings cause an explicit pending result unless enabled."""
 
-    def __init__(self, source, cache, llm, generate=False):
+    def __init__(self, source, cache, llm, generate=False, reuse_equivalent_ontology=False):
         self.source, self.cache, self.generate = source, cache, generate
+        self.reuse_equivalent_ontology = reuse_equivalent_ontology
         self.llm = {k: v for k, v in llm.items() if k in ("model", "base_url", "temperature", "max_tokens", "timeout")}
         self.reference = source / "loop_pipeline/pipeline_input/Ontology.ttl"
         self.reference_inventory = inventory(self.reference)
@@ -226,6 +228,21 @@ class MappingRegistry:
                 except (ValueError, KeyError, TypeError, OSError) as exc:
                     record.update(status="mapping_invalid", error=str(exc))
                     record["scoring_scopes"][scope] = {"scoring_usable": False, "error": str(exc)}
+        if result is None and record["status"] == "mapping_missing" and self.reuse_equivalent_ontology:
+            # Only ontology correspondences transfer. Shape-to-rule claims never do.
+            current_graph = Graph().parse(source, format="turtle")
+            for (donor_bundle, donor_scope), (donor, donor_record) in self.resolved.items():
+                if (donor is None or donor_scope != scope or donor_record.get("borrowed_mapping_key")
+                        or not isomorphic(current_graph, Graph().parse(donor_bundle / "Ontology.ttl", format="turtle"))):
+                    continue
+                record.update(status="mapping_reused_for_equivalent_ontology", mapping_origin="ontology_equivalent_scoring_reuse",
+                              borrowed_mapping_key=donor_record["key"], donor_bundle=donor_record["bundle"],
+                              ontology_graph_isomorphic=True, shape_correspondences_transferred=False,
+                              placement_reviewed=False, llm_mapping_valid=None)
+                record["scoring_scopes"][scope] = {"scoring_usable": True, "donor_scope": scope,
+                    "note": "Identical ontology RDF graph; changed SHACL is not mapped or certified."}
+                result = {**donor, "record": record}
+                break
         self.records[key] = record
         self.resolved[resolved_key] = (result, record)
         return result, record
@@ -605,6 +622,8 @@ def main(argv=None):
     parser.add_argument("--mapping-cache", type=Path)
     parser.add_argument("--reuse-gold-from", type=Path,
                         help="Reuse saved trusted-graph checks for the same pinned source revision and identical graphs")
+    parser.add_argument("--reuse-equivalent-ontology-mappings", action="store_true",
+                        help="Reuse resolved scoring correspondences for isomorphic ontology graphs; never transfer shape mappings")
     parser.add_argument("--config", type=Path, default=ROOT / "evaluation/configs/mapping.toml")
     parser.add_argument("--generate-missing", action="store_true", help="Authorize one Call C per missing exact-input cache entry")
     parser.add_argument("--run-loop2-model", help="Opt-in: run Eden's script for this model before automatic evaluation (new experiment calls)")
@@ -625,8 +644,9 @@ def main(argv=None):
         run_loop2_hook(args.source_root, args.run_loop2_model)
     args.output.mkdir(parents=True, exist_ok=True)
     with source_tree(args.source_root, args.source_ref, args.results) as (root, commit):
+        extra = {"reuse_equivalent_ontology": True} if args.reuse_equivalent_ontology_mappings else {}
         registry = MappingRegistry(root, args.mapping_cache or args.output / "mapping_cache",
-                                   load_llm_config(args.config), args.generate_missing)
+                                   load_llm_config(args.config), args.generate_missing, **extra)
         reuse = {"reuse_gold": args.reuse_gold_from} if args.reuse_gold_from else {}
         finals, summaries, choices, revisions = evaluate(root, args.results, args.output, registry, **reuse)
         write_report(args.output, finals, summaries, choices, revisions, registry)
@@ -636,6 +656,7 @@ def main(argv=None):
                    "statuses": dict(counts), "gold_rdf_checked": sum(r["gold_conforms"] is not None for r in finals),
                    "original_results_unchanged": True, "loop_experiments_rerun": args.run_loop2_model is not None,
                    "started_loop2_model": args.run_loop2_model, "strict_fact_policy": FACT_POLICY,
+                   "equivalent_ontology_mapping_reuse_enabled": args.reuse_equivalent_ontology_mappings,
                    "reused_gold_from": str(args.reuse_gold_from) if args.reuse_gold_from else None,
                    "reused_gold_details_sha256": digest((args.reuse_gold_from / "gold_details.jsonl").read_bytes())
                        if args.reuse_gold_from else None})

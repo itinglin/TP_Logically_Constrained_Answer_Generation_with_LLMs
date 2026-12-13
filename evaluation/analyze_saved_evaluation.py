@@ -137,7 +137,7 @@ def complete_request_ledger(choices, revisions):
     return rows
 
 
-def analyze(source, connected, output):
+def analyze(source, connected, output, report=True):
     connected_run = json.loads((connected / "run.json").read_text())
     finals = read_csv(connected / "per_final_results.csv")
     events = read_csv(connected / "per_answer_results.csv")
@@ -331,7 +331,8 @@ def analyze(source, connected, output):
                 "protocol_sha256": hashlib.sha256((Path(__file__).parent / "EVALUATION_PROTOCOL.md").read_bytes()).hexdigest(),
                 "analysis_code_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     (output / "analysis_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    write_report(output, connected, finals, pairs, bundle_rows, repair_rows, manifest)
+    if report:
+        write_report(output, connected, finals, pairs, bundle_rows, repair_rows, manifest)
     print(json.dumps(manifest, indent=2))
 
 
@@ -752,6 +753,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connected", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--tables-only", action="store_true", help="Write reusable tables without the historical report narrative")
     args = parser.parse_args()
     run = json.loads((args.connected / "run.json").read_text())
     if not run["source_commit"]:
@@ -760,7 +762,7 @@ def main():
         parser.error("Output must be new or empty")
     args.output.mkdir(parents=True, exist_ok=True)
     with source_tree(None, run["source_commit"], run["result_roots"]) as (source, _):
-        analyze(source, args.connected, args.output)
+        analyze(source, args.connected, args.output, report=not args.tables_only)
 
 
 if __name__ == "__main__":

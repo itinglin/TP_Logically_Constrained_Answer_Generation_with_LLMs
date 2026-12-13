@@ -1,5 +1,9 @@
 # Sprint 2: LLM Mapping Generator and Reliability Testing
 
+Start with the [latest integrated evaluation](results/evaluation_2026-12-13_latest/REPORT.md):
+1,731 Loop 2 problem-runs, including 551 newly replayed owl2shacl/cross-validator
+results, plus a separate Loop 1 feedback-study export. Historical results remain intact.
+
 For the additional raw-answer fact audit and separate strict answer score, see
 [strict restated-fact scoring](FACT_CONSISTENCY.md). Historical assignment scores
 and mapping benchmarks remain unchanged.

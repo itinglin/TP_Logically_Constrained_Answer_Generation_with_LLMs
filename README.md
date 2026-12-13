@@ -1,5 +1,10 @@
 # Logically Constrained Answer Generation with LLMs
 
+Latest evaluation: [integrated Sprint 2 results](evaluation/results/evaluation_2026-12-13_latest/REPORT.md)
+and [offline reproduction](evaluation/results/evaluation_2026-12-13_latest/REPRODUCE.md).
+The report includes the new owl2shacl and cross-validator runs, with separate
+assignment and strict fact-consistency scores.
+
 An LLM assigns books to library shelves under a set of rules and answers in Turtle (RDF). Answers are
 checked with an OWL ontology and SHACL shapes, and the violations are fed back to the model.
 

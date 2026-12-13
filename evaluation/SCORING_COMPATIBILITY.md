@@ -1,5 +1,17 @@
 # Mapping compatibility for saved-result scoring
 
+The newer [integrated report](results/evaluation_2026-12-13_latest/REPORT.md)
+recovers the owl2shacl Call C caches from commit `694e778d` and rechecks the
+available saved answers. The historical availability notes below are retained.
+
+The connected runner also offers `--reuse-equivalent-ontology-mappings`:
+resolved placement/profile correspondences may transfer only when the ontology
+RDF graphs are isomorphic, under the same registry reference/prompt/model
+configuration. This opt-in never transfers shape-to-rule claims or full bundle
+validation. Changed ontology triples remain pending; donor keys, graph-equivalence
+proof and lack of a new semantic review are logged. See the latest report's
+reproduction commands. Raw caches and assessments remain unchanged.
+
 This update addresses the four reported issues in the new owl2shacl runs.
 The named `owl_free_1209_int` and `analysis_owl_int_gold/` artifacts were not
 available in the repository when this fix was prepared. Validation therefore

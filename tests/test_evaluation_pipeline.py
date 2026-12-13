@@ -142,6 +142,36 @@ def test_offline_missing_mapping_is_pending_without_a_request(tmp_path):
     assert registry.new_calls == 0
 
 
+def test_equivalent_ontology_reuse_is_opt_in_and_does_not_transfer_shape_claims(tmp_path, monkeypatch):
+    source, bundle, expected = setup_registry(tmp_path)
+    monkeypatch.setenv("MAKI_API_KEY", "offline-fixture")
+    def fake(source_path, reference_path, output, **kwargs):
+        return offline_call_c(source_path, reference_path, output, shacl_path=kwargs["shacl_path"],
+                              llm=kwargs["llm"], response_text=json.dumps(expected))
+    monkeypatch.setattr(pipeline, "call_c", fake)
+    llm, cache = {"model": "offline", "temperature": 0}, tmp_path / "cache"
+    first = pipeline.MappingRegistry(source, cache, llm, True)
+    assert first.resolve(bundle)[0]
+    revised = source / "revision"
+    revised.mkdir()
+    Graph().parse(bundle / "Ontology.ttl", format="turtle").serialize(destination=revised / "Ontology.ttl", format="turtle")
+    (revised / "SHACL.ttl").write_text("<urn:new> <urn:rule> <urn:changed> .")
+    conservative = pipeline.MappingRegistry(source, cache, llm)
+    assert conservative.resolve(revised)[0] is None
+    scoped = pipeline.MappingRegistry(source, cache, llm, reuse_equivalent_ontology=True)
+    donor, _ = scoped.resolve(bundle)
+    transferred, record = scoped.resolve(revised)
+    assert transferred["mapping"] == donor["mapping"]
+    assert record["ontology_graph_isomorphic"] is True
+    assert record["shape_correspondences_transferred"] is False
+    assert record["placement_reviewed"] is False and record["llm_mapping_valid"] is None
+    assert scoped.new_calls == 0
+    (revised / "Ontology.ttl").write_text((bundle / "Ontology.ttl").read_text() + '\n<urn:new> <urn:meaning> <urn:changed> .')
+    fresh = pipeline.MappingRegistry(source, cache, llm, reuse_equivalent_ontology=True)
+    fresh.resolve(bundle)
+    assert fresh.resolve(revised)[0] is None
+
+
 def test_pending_mapping_is_excluded_from_score_denominator_and_conditions_stay_separate():
     base = {"dataset": "main", "model": "model", "variant": "C", "wording": "pv1", "difficulty": "Hard",
             "condition": "verified", "shape_model": "model", "shape_run": "run", "gold_conforms": None}
