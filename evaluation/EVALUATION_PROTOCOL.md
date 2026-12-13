@@ -186,7 +186,7 @@ where available; it neither guesses missing rule IDs nor proves rule correctness
 
 ### Existing connection and remaining analysis
 
-The optional [connected evaluator](CONNECTED_EVALUATION.md) already joins
+The optional connected evaluator (`evaluation_pipeline.py`, see [README.md](README.md)) already joins
 [Call C](call_c.py), [RDFLib/SPARQL conversion](rdf_placements.py) and the existing
 gold/solver checks through [evaluation_pipeline.py](evaluation_pipeline.py).
 It operates after saved experiments and has an optional run-then-evaluate hook;

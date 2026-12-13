@@ -21,5 +21,5 @@ python -m evaluation.placement_pipeline --pilot thinking --output /tmp/thinking-
 python -m evaluation.placement_pipeline --pilot maki --output /tmp/maki-placements
 ```
 
-See [the pipeline guide](../../PIPELINE.md) and
+See [the evaluation README](../../README.md) and
 [the scoped review](../../reviews/eden_pilot_2026-12-09/REPORT.md).

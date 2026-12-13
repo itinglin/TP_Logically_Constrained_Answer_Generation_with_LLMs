@@ -10,7 +10,7 @@ No paid API calls or generation reruns. Cached Call C settings remain qwen3.5-12
 
 The old assignment-only Gold check remains intact. A new audit reads the raw RDF before its restated facts are replaced with trusted problem facts. The strict result requires both assignment correctness and fact consistency. UNSOLVABLE still uses the exact solver. Checked-denominator strict H is conditional when any outcome is unknown.
 
-The audit checks the seven restated attributes, Rule 9 ancestor links, invented books/shelves/topics and multiple distinct values on single-valued attributes. Missing restatements are allowed. Defaults and anonymous-book alignment reuse the existing checker. See the [exact policy and commands](../../FACT_CONSISTENCY.md).
+The audit checks the seven restated attributes, Rule 9 ancestor links, invented books/shelves/topics and multiple distinct values on single-valued attributes. Missing restatements are allowed. Defaults and anonymous-book alignment reuse the existing checker. See the [exact policy and commands](../../README.md) (policy file removed on 2026-12-13; see git history).
 
 ## Final-answer results
 

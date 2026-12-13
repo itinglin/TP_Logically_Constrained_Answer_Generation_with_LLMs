@@ -116,7 +116,7 @@ reasons are nonempty; no fields or prose were added.
 
 Full-mapping audit results and raw failures are preserved. The current scoring
 adapter additionally checks only the correspondences needed for placement or
-anonymous-profile scoring; see [scoring compatibility](SCORING_COMPATIBILITY.md).
+anonymous-profile scoring; see [the evaluation README](README.md).
 This postprocessing does not change the prompt or turn a raw failed full mapping
 into a successful unaided LLM mapping. Reviewed overrides remain separately labelled.
 

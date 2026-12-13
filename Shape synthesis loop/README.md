@@ -84,16 +84,8 @@ It stops at the first failing step:
 | 3. Shapes per rule | every rule has a shape (the SHACL names it `Rule N`); hints: every rule mentions its terms, no property used backwards | no shape for Rule 6; `$this :storedOn ?book` in a shape for shelves |
 | 4. Behaviour (level 3) | the SHACL accepts every correct test answer and rejects every wrong one | missing rule, forgotten default, too-strict rule |
 
-### Behaviour tests
-
-- **Random correct worlds** (books, shelves, topics, sizes, series, capacities) for the level, new every
-  round, so the LLM cannot pass by fixing only the examples it was shown.
-- **Valid edge cases** that must be accepted: a shelf that is exactly full, an empty shelf with capacity 0,
-  a book without a size, sibling topics on one shelf, two series sharing a shelf, ...
-- **Wrong answers** that each break one rule and must be rejected: one book too many, a Large book on a
-  shelf without a size, a capacity written as `"3"`, a series split over two shelves, ...
-- **An independent judge:** which answers are right is decided by a separate Python implementation of the
-  rules, never by the SHACL under test.
+The behaviour tests (level 3) use random correct worlds, valid edge cases and wrong answers that each
+break one rule; which answers are right is decided by an independent Python judge, never by the SHACL.
 
 ### Verdicts
 
@@ -108,19 +100,10 @@ The gate passes only if every rule is `OK`.
 
 ## Output of a run
 
-```
-results/{date_time}_{tag}/
-    summary.md                    outcome per model and level + per-round table
-    stats.jsonl                   one line per round: stage, verdicts, tokens, time
-    {model}/{level}/
-        round{n}_response.txt     raw reply
-        round{n}_ontology.ttl, round{n}_shacl.ttl
-        round{n}_examples.md      the LLM's own example answers (verifier level 2)
-        round{n}_feedback.txt     what went back to the LLM
-        gate_round{n}/            log.txt, report.json, failures/
-        final/                    last ontology + SHACL + status.json (+ level3_score/ at levels 1-2)
-Loop1_output/{model}/verifier_level{n}/{level}/   final ontology + SHACL (+ status.json), the input of Loop 2
-```
+`results/{date_time}_{tag}/` holds `summary.md`, `stats.jsonl` and per model and level the replies,
+feedback and gate logs of every round. The published files (the input of Loop 2) go to `Loop1_output/`
+(gold gate) or `Loop1_output_self/<model>/<naming>/<level>/<run>/` (self gate). Flow, conclusions and
+results: [sprint2/README.md](../sprint2/README.md).
 
 ## Files
 
