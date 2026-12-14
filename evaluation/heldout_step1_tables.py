@@ -14,11 +14,13 @@ parser.add_argument("--connected", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent,
                     help="repository root with loop_pipeline/results_bundle (for rounds and tokens)")
+parser.add_argument("--min-case", type=int, default=1, help="lowest held-out case number to include (ho_NNN)")
 parser.add_argument("--max-case", type=int, default=30, help="highest held-out case number to include (ho_NNN)")
 args = parser.parse_args()
 conn, repo, out = args.connected, args.repo, args.output
-finals = list(csv.DictReader(open(conn / "per_final_results.csv", encoding="utf-8")))
-answers = list(csv.DictReader(open(conn / "per_answer_results.csv", encoding="utf-8")))
+in_range = lambda cid: cid.startswith("ho_") and args.min_case <= int(cid[3:]) <= args.max_case
+finals = [r for r in csv.DictReader(open(conn / "per_final_results.csv", encoding="utf-8")) if in_range(r["problem_id"])]
+answers = [r for r in csv.DictReader(open(conn / "per_answer_results.csv", encoding="utf-8")) if in_range(r["problem_id"])]
 ARM = lambda r: "Gold" if r["experiment_family"] == "gold_upper_bound" else r["variant"]
 MODELS = ["maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.8-27b-short"]
 ARMS = ["A", "C", "C+R", "Gold"]
@@ -40,7 +42,7 @@ def pct(x): return "–" if x != x else f"{100 * x:.1f}%"
 cost = collections.defaultdict(lambda: [0, 0, 0])
 for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
     cid = p.parent.name.split("_pv")[0]
-    if not cid.startswith("ho_") or int(cid[3:]) > args.max_case:
+    if not in_range(cid):
         continue
     rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     r0 = rows[0]
@@ -65,12 +67,15 @@ def table(title, keyf, groups):
                 cells.append(f"{pct(x['H'])} ({x['cs']}/{x['ns']} · {x['cu']}/{x['nu']})")
             lines.append(f"| {m} | {a} | " + " | ".join(cells) + " |")
 
-lines.append(f"# Step 1 held-out analysis (ho_001-ho_{args.max_case:03d}, own J A/C/C+R and Gold-in-loop)\n")
+lines.append(f"# Step 1 held-out analysis (ho_{args.min_case:03d}-ho_{args.max_case:03d}, own J A/C/C+R and Gold-in-loop)\n")
 lines.append("Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One score: Call C mapping + trusted problem facts + Gold SHACL; UNSOLVABLE checked by the exact solver.")
-table("All 90 cases and per wording", lambda r: r["wording"], ["all", "pv1", "pv2a", "pv3b"])
-table("Per tier (Hard: 20 problems = 60 cases; Harder: 10 problems = 30 cases)", lambda r: r["problem_tier"], ["Hard", "Harder"])
+_tiers = {r["problem_id"]: r["problem_tier"] for r in finals}
+N_PROBLEMS = len(_tiers); N_CASES = 3 * N_PROBLEMS
+_n = lambda t: sum(v == t for v in _tiers.values())
+table(f"All {N_CASES} cases and per wording", lambda r: r["wording"], ["all", "pv1", "pv2a", "pv3b"])
+table(f"Per tier (Hard: {_n('Hard')} problems = {3 * _n('Hard')} cases; Harder: {_n('Harder')} problems = {3 * _n('Harder')} cases)", lambda r: r["problem_tier"], ["Hard", "Harder"])
 
-lines.append("\n## Errors, rounds and tokens (final answers, 90 cases each)\n")
+lines.append(f"\n## Errors, rounds and tokens (final answers, {N_CASES} cases each)\n")
 lines.append("| Model | Arm | False UNSOLVABLE (solvable) | Rule violations left (solvable) | Assignment for unsolvable | Avg rounds | Avg tokens / case |")
 lines.append("|---|---|---|---|---|---|---|")
 for m in MODELS:
@@ -101,7 +106,7 @@ def mcnemar(b, c):
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n)
 
 key = lambda r: (r["problem_id"], r["wording"])
-lines.append("\n## Matched comparisons (exact McNemar on the 90 matched cases)\n")
+lines.append(f"\n## Matched comparisons (exact McNemar on the {N_CASES} matched cases)\n")
 lines.append("| Model | Left | Right | Left H | Right H | Only left correct | Only right correct | p |")
 lines.append("|---|---|---|---|---|---|---|---|")
 for m in MODELS:
