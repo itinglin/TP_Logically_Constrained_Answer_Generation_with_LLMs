@@ -11,7 +11,8 @@ def portable_path(root, value):
     root = Path(root).resolve()
     text = str(value).replace("\\", "/")
     path = Path(text)
-    if path.is_absolute() or re.match(r"^[A-Za-z]:/", text):
+    # A POSIX path saved on macOS/Linux ("/Users/...") is not absolute for Windows pathlib: check the text too.
+    if path.is_absolute() or text.startswith("/") or re.match(r"^[A-Za-z]:/", text):
         if path.is_absolute() and path.resolve().is_relative_to(root):
             return path.resolve()
         for marker in ("loop_pipeline/", "Shape synthesis loop/"):
