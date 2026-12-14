@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import csv
 import hashlib
 import importlib
 import io
@@ -25,6 +26,8 @@ from evaluation.rdf_placements import STORED_ON, construct_placements
 from evaluation.anonymous_books import construct_profile, reviewed_profile
 from evaluation.scoring_mapping import scoring_projection
 from evaluation.text_provenance import hash_matches, inputs_match, text_hash
+from evaluation.saved_inputs import portable_path, resolve_bundle, bindings
+from evaluation.legacy_call_c import legacy_projection, verify_logged_mapping, sha
 from evaluation.rule_violation_analysis import GoldAdapter, encode_rules, rule_ids, write_csv
 
 DEFAULT_ROOTS = ("loop_pipeline/results_self", "loop_pipeline/results_self_free", "loop_pipeline/results_stress_free")
@@ -33,6 +36,7 @@ RUNTIME_PATHS = ("loop_pipeline/answer_loop", "loop_pipeline/loop_checker.py", "
                  "loop_pipeline/shacl.ttl", "loop_pipeline/pipeline_input", "Problem_instance_generator", "Problem Sets",
                  "Problem Sets Heldout",
                  "Shape synthesis loop/Loop1_output_self", "Shape synthesis loop/Loop1_output",
+                 "Shape synthesis loop/Loop1_output_J",
                  "Shape synthesis loop/concepts_easy.json", "Shape synthesis loop/concepts_medium.json",
                  "Shape synthesis loop/concepts_hard.json")
 PILOTS = ROOT / "evaluation/results/call_c_v2_eden_pilot_2026-12-08"
@@ -45,10 +49,7 @@ def digest(value):
 
 def local_path(root, value):
     """Normalize saved Windows separators without allowing a path outside the source."""
-    path = (root / str(value).replace("\\", "/")).resolve()
-    if not path.is_relative_to(root.resolve()):
-        raise ValueError("Saved path escapes the source tree")
-    return path
+    return portable_path(root, value)
 
 
 @contextmanager
@@ -58,6 +59,8 @@ def source_tree(source_root, source_ref, result_roots):
         return
     commit = subprocess.check_output(["git", "rev-parse", source_ref], cwd=ROOT, text=True).strip()
     paths = list(dict.fromkeys((*RUNTIME_PATHS, *result_roots)))
+    paths = [p for p in paths if subprocess.run(["git", "cat-file", "-e", f"{commit}:{p}"], cwd=ROOT,
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
     data = subprocess.check_output(["git", "archive", "--format=tar", commit, *paths], cwd=ROOT)
     with tempfile.TemporaryDirectory(prefix="evaluation-source-") as temporary:
         root = Path(temporary).resolve()
@@ -72,27 +75,25 @@ def source_tree(source_root, source_ref, result_roots):
         yield root, commit
 
 
-def initial_bundle(root, meta):
-    parent = "Loop1_output_self" if meta["shape_gate"] == "self" else "Loop1_output"
-    parts = ["Shape synthesis loop", parent, meta["shape_model"]]
-    if parent == "Loop1_output_self":
-        parts += [meta["naming"], meta["difficulty"], meta["shape_run"]]
-    else:
-        parts += [meta["difficulty"]]
-    return local_path(root, "/".join(parts))
+def initial_bundle(root, meta, episode=None):
+    return resolve_bundle(root, meta, episode)
 
 
-def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable):
+def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable, bundle_override=None):
     """Answer origin is before a same-reply revision; validation can use the new bundle."""
     records = [json.loads(s) for s in (folder / "stats.jsonl").read_text().splitlines() if s.strip()]
     if [r["round"] for r in records] != list(range(1, meta["rounds"] + 1)):
         raise ValueError("Incomplete or duplicate round history")
-    active, last, origin, origin_round = initial_bundle(root, meta), None, None, None
+    episode = folder.relative_to(root).as_posix() if folder.is_relative_to(root) else None
+    active, last, origin, origin_round = bundle_override or initial_bundle(root, meta, episode), None, None, None
     revisions = (meta.get("revision") or {}).get("revisions", [])
     timeline = {}
     for record in records:
         number = record["round"]
-        raw = local_path(root, str((folder / record["answer_file"]).relative_to(root))).read_text(encoding="utf-8")
+        answer_file = (folder / record["answer_file"]).resolve()
+        if not answer_file.is_relative_to(folder.resolve()):
+            raise ValueError("Saved answer path escapes its case folder")
+        raw = answer_file.read_text(encoding="utf-8")
         before = active
         new_answer = meta["loop2_variant"] != "C+R" or contains_answer(raw)
         if new_answer:
@@ -100,7 +101,8 @@ def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable):
         current = last if new_answer or (last is not None and not claims_unsolvable(last)) else None
         for revision in revisions:
             if revision["reply"] == number and revision["accepted"]:
-                active = local_path(root, revision["files"])
+                copied = folder / "revisions" / f"rev{int(revision['revision'])}" if revision.get("revision") is not None else None
+                active = copied if copied is not None and copied.is_dir() else local_path(root, revision["files"])
                 if not (active / "Ontology.ttl").is_file() or not (active / "SHACL.ttl").is_file():
                     raise ValueError("Accepted revision bundle is missing")
         timeline[number] = {"answer": current, "answer_bundle": origin, "answer_origin_round": origin_round,
@@ -116,26 +118,73 @@ def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable):
 class MappingRegistry:
     """Exact-input cache. Missing mappings cause an explicit pending result unless enabled."""
 
-    def __init__(self, source, cache, llm, generate=False, reuse_equivalent_ontology=False):
+    def __init__(self, source, cache, llm, generate=False, reuse_equivalent_ontology=False, external_mapping=None, external_bundle=None):
         self.source, self.cache, self.generate = source, cache, generate
         self.reuse_equivalent_ontology = reuse_equivalent_ontology
+        self.external_mapping, self.external_bundle = external_mapping, external_bundle
         self.llm = {k: v for k, v in llm.items() if k in ("model", "base_url", "temperature", "max_tokens", "timeout")}
         self.reference = source / "loop_pipeline/pipeline_input/Ontology.ttl"
         self.reference_inventory = inventory(self.reference)
         self.records, self.resolved, self.new_calls = {}, {}, 0
         cache.mkdir(parents=True, exist_ok=True)
 
+    def _legacy(self, bundle, scope):
+        """Use explicit independent artifacts only; never read call A's mapping.json."""
+        selected = next((b for b in bindings() if local_path(self.source, b["bundle"]) == bundle), None)
+        if selected is not None and not selected.get("call_c_mapping"):
+            selected = None
+        if self.external_mapping is not None and bundle == self.external_bundle:
+            logged = selected is not None and local_path(self.source, selected["call_c_mapping"]) == Path(self.external_mapping).resolve()
+            if not logged:
+                selected = {"call_c_mapping": str(self.external_mapping), "explicit": True}
+        if selected is None:
+            return None
+        record = {"bundle": bundle.relative_to(self.source).as_posix() if bundle.is_relative_to(self.source) else str(bundle),
+                  "protocol": "legacy_namespace_terms", "mapping_origin": "explicit_external_mapping" if selected.get("explicit") else "legacy_call_c_logged",
+                  "status": "mapping_invalid", "placement_reviewed": False, "scoring_scopes": {}, "llm_mapping_valid": None}
+        try:
+            path = Path(selected["call_c_mapping"]) if selected.get("explicit") else local_path(self.source, selected["call_c_mapping"])
+            log_path = None if selected.get("explicit") else local_path(self.source, selected["call_c_log"])
+            record["hashes"] = {"source": text_hash(bundle / "Ontology.ttl"), "shacl": text_hash(bundle / "SHACL.ttl"),
+                                "reference": text_hash(self.reference), "mapping": text_hash(path)}
+            record["key"] = digest(json.dumps(record["hashes"], sort_keys=True).encode())
+            if log_path is not None:
+                for field, file in (("ontology_sha256", bundle / "Ontology.ttl"), ("reference_sha256", self.reference),
+                                    ("mapping_sha256", path), ("log_sha256", log_path)):
+                    if not hash_matches(selected[field], file):
+                        raise ValueError("Legacy Call C snapshot binding mismatch: " + field)
+                log = verify_logged_mapping(path, log_path)
+                record.update(llm_mapping_valid=log["valid"], llm={"model": log["mapping_model"], "temperature": None},
+                              log_sha256=sha(log_path), binding_origin=selected["binding_origin"],
+                              original_call_input_hash_recorded=False, temperature_recorded=False,
+                              archived_rounds=log["round_log"])
+            projection, audit, full = legacy_projection(path.read_text(), inventory(bundle / "Ontology.ttl"), self.reference_inventory, scope)
+            record.update(status="mapping_valid" if audit["full_mapping_valid"] else "mapping_usable_with_diagnostics",
+                          mapping_file=str(path.relative_to(self.source)) if path.is_relative_to(self.source) else str(path))
+            record["scoring_scopes"][scope] = audit
+            result = {"mapping": projection, "full_mapping": full, "record": record, "path": path.parent}
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            record.setdefault("key", digest((str(bundle) + "legacy").encode()))
+            record["error"] = str(exc)
+            result = None
+        self.records[record["key"]] = record
+        return result, record
+
     def resolve(self, bundle, scope="placements"):
         resolved_key = (bundle, scope)
         if resolved_key in self.resolved:
             return self.resolved[resolved_key]
+        legacy = self._legacy(bundle, scope)
+        if legacy is not None:
+            self.resolved[resolved_key] = legacy
+            return legacy
         source, shacl = bundle / "Ontology.ttl", bundle / "SHACL.ttl"
         paths = {"source": source, "shacl": shacl, "reference": self.reference, "prompt": PROMPT}
         hashes = {k: text_hash(path) for k, path in paths.items()}
         signature = {"protocol": PROTOCOL, "hashes": hashes, "llm": self.llm}
         key = digest(json.dumps(signature, sort_keys=True).encode())
         target = self.cache / key
-        record = self.records.get(key, {"key": key, "bundle": bundle.relative_to(self.source).as_posix(), **signature,
+        record = self.records.get(key, {"key": key, "bundle": bundle.relative_to(self.source).as_posix() if bundle.is_relative_to(self.source) else str(bundle), **signature,
                   "status": "mapping_missing", "placement_reviewed": False, "scoring_scopes": {},
                   "hash_policy": "LF_CRLF_equivalent_only"})
         if not (target / "assessment.json").exists():
@@ -239,6 +288,9 @@ class MappingRegistry:
                               borrowed_mapping_key=donor_record["key"], donor_bundle=donor_record["bundle"],
                               ontology_graph_isomorphic=True, shape_correspondences_transferred=False,
                               placement_reviewed=False, llm_mapping_valid=None)
+                record["mapping_artifact_protocol"] = donor_record.get("protocol", PROTOCOL)
+                record["requested_new_call_config"] = self.llm
+                record["llm"] = donor_record.get("llm", {})
                 record["scoring_scopes"][scope] = {"scoring_usable": True, "donor_scope": scope,
                     "note": "Identical ontology RDF graph; changed SHACL is not mapped or certified."}
                 result = {**donor, "record": record}
@@ -316,7 +368,7 @@ class Evaluator:
             mapping = {"property_mappings": [{"source_uri": str(STORED_ON), "target_uri": str(STORED_ON),
                                               "direction": "same", "status": "mapped"}]}
             result["mapping_reviewed"] = True
-        elif meta.get("mapping_source") == "own":
+        elif meta.get("mapping_source") in ("own", "call_b"):
             entry, record = (self.registry.resolve(bundle, scope="profiles") if meta["variant"] == "pv2c"
                              else self.registry.resolve(bundle))
             result.update(mapping_key=record["key"], mapping_reviewed=record["placement_reviewed"])
@@ -391,8 +443,10 @@ class Evaluator:
 def summary_rows(finals):
     groups = defaultdict(list)
     keys = ("dataset", "model", "variant", "wording", "difficulty", "condition", "shape_model", "shape_run")
+    keys += tuple(k for k in ("problem_dataset", "problem_tier", "experiment_family", "answer_content")
+                  if any(k in r for r in finals))
     for row in finals:
-        groups[tuple(row[k] for k in keys)].append(row)
+        groups[tuple(row.get(k, "") for k in keys)].append(row)
     rows = []
     for key, cases in sorted(groups.items()):
         checked = [r for r in cases if r["task_correct"] is not None]
@@ -419,6 +473,8 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                     if "revisions" not in p.relative_to(source).parts})
     if not paths:
         raise ValueError("No saved result.json files were found")
+    tier_path = source / "Problem_instance_generator/generated_data/heldout_instances.csv"
+    tiers = {r["case_id"]: r.get("tier", r["difficulty"]) for r in csv.DictReader(tier_path.open())} if tier_path.exists() else {}
     details = (output / "gold_details.jsonl").open("w", encoding="utf-8")
     try:
         for index, path in enumerate(paths):
@@ -430,6 +486,13 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                       "variant": meta["loop2_variant"], "wording": meta["variant"], "shape_model": meta["shape_model"],
                       "shape_run": meta["shape_run"], "expected_solvable": meta["expected_solvable"],
                       "condition": f"gate={meta['shape_gate']}|naming={meta['naming']}|verified={meta['shape_verified']}|mapping={meta['mapping_source']}|validator={meta['validator']}|prompt={meta['prompt_version']}|checker={meta['checker_version']}"}
+            heldout = meta["case_id"].startswith("ho_")
+            family = ("gold_upper_bound" if meta.get("prompt_ontology") == "gold" or meta.get("shape_model") == "gold"
+                      else "J_mapping_first" if episode.startswith("loop_pipeline/results_bundle/") else "legacy")
+            shared.update(problem_dataset="heldout" if heldout else "legacy", problem_tier=tiers.get(meta["case_id"], meta["difficulty"]),
+                          experiment_family=family, answer_content=meta.get("answer_content", "full_graph"))
+            if heldout:
+                shared["condition"] += f"|family={family}|check={meta.get('check')}|prompt_ontology={meta.get('prompt_ontology')}"
             try:
                 case, applicable = evaluator.gold.case(meta, (path.parent / "problem.txt").read_text())
                 history, final = answer_timeline(source, path.parent, meta, evaluator.revision.contains_answer,
@@ -443,6 +506,14 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                            "validation_bundle": item["validation_bundle"].relative_to(source).as_posix(),
                            **{k: scored.get(k) for k in ("validation_status", "gold_conforms", "task_correct", "rule8_error", "violated_rule_ids",
                               "checked_rule_ids", "mapping_key", "mapping_reviewed", "profile_mapping_reviewed", "placement_count", "graded_block", "artifact_path")}}
+                    saved = meta.get("round_validator_result") or {} if label == "final" else item["record"]
+                    issues = saved.get("violations") or []
+                    mapping_failed = any(v.get("rule") == "Mapping" for v in issues)
+                    precheck_failed = any(v.get("source") in ("parse", "compare", "revision") for v in issues)
+                    stage = ("unsolvable" if saved.get("unsolvable") else "mapping_failure" if mapping_failed
+                             else "input_failure" if precheck_failed else "shacl_checked" if type(saved.get("conforms")) is bool else "unknown")
+                    row.update(loop_validation_stage=stage, loop_conforms=meta.get("loop_conforms") if label == "final" else saved.get("conforms"),
+                               own_shacl_conforms=saved.get("conforms") if stage == "shacl_checked" else None)
                     rows.append(row)
                     details.write(json.dumps({**row, "details": scored.get("details"), "error": scored.get("error")}) + "\n")
                     if label == "final":
@@ -557,8 +628,9 @@ def write_report(output, finals, summaries, choices, revisions, registry):
               f"wordings: {', '.join(sorted({r['wording'] for r in finals}))}; "
               f"underlying problems: {len({r['problem_id'] for r in finals})}. Model comparisons "
               "also differ in the generated shapes and are descriptive. PV2c uses the existing anonymous-book "
-              "profile/count matcher; free naming requires a separate scoped profile review. Missing "
-              "correspondences remain pending. The older call-B mapping condition remains unsupported.", "",
+              "profile/count matcher. Missing correspondences remain pending. Both own-vocabulary and "
+              "call-B mapping-first answers are interpreted through independent Call C artifacts; "
+              "the answer's own mapping is not used for Gold scoring.", "",
               "per_answer_results.csv includes replies and final selections; use per_final_results.csv for final metrics. "
               "gold_details.jsonl preserves reports/failures. summary.csv, choice_results.csv, revision_results.csv and "
               "mapping_registry.json preserve denominators, decisions and exact cache provenance. answers/ contains placements.ttl "

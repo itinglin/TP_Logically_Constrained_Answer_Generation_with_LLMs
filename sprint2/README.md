@@ -44,6 +44,7 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 
 | Topic | Results |
 |---|---|
+| Held-out mapping-first: independent replay of 720 cases | [REPORT](../evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md), [scoring commands](../evaluation/MAPPING_FIRST.md) |
 | Latest integrated evaluation (1,731 runs) | [REPORT](../evaluation/results/evaluation_2026-12-13_latest/REPORT.md) |
 | A vs C, gold-gate shapes | [analysis/ac](../analysis/ac/summary.md) |
 | C+R, self-gate shapes, fixed naming | [analysis/self](../analysis/self/summary.md) |

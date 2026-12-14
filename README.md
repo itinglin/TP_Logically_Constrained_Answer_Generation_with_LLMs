@@ -10,6 +10,9 @@ checked with an OWL ontology and SHACL shapes, and the violations are fed back t
 
 Each sprint README has the flow, the conclusions and links to the experiment results.
 
+New held-out evaluation: [independent mapping-first results](evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md)
+and [offline scoring commands](evaluation/MAPPING_FIRST.md).
+
 ## Code map
 
 ```

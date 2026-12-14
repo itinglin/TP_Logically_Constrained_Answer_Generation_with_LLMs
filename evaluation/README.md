@@ -1,6 +1,11 @@
 # Evaluation (Sprint 2)
 
-Scores saved Loop 2 answers after all answers are written. Gold is used only here, never inside a loop.
+For the new J mapping-first/held-out results, use the
+[independent scoring guide](MAPPING_FIRST.md) and
+[720-case report](results/heldout_mapping_first_2026-12-14/REPORT.md).
+
+Scores saved Loop 2 answers after all answers are written. Generated-SHACL conditions
+use Gold only for evaluation; explicitly labelled Gold upper-bound controls use it inside Loop 2.
 
 ```
 saved answer ──► Call C mapping (model's terms -> reference terms) ──► placements (RDFLib + SPARQL CONSTRUCT)

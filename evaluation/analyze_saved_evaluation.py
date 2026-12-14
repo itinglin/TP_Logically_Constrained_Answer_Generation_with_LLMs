@@ -146,6 +146,7 @@ def analyze(source, connected, output, report=True):
         revision = meta.get("revision") or {}
         rec = {**{k: final[k] for k in ("episode_id", "dataset", "model", "variant", "wording", "difficulty",
                                        "naming", "gate", "verified", "shape_model", "shape_run")},
+               **{k: final[k] for k in ("problem_dataset", "problem_tier", "experiment_family", "answer_content") if k in final},
                "run_folder": folder.parent.name, "rounds": meta["rounds"],
                "expected_solvable": final["expected_solvable"], "status": final["validation_status"],
                "task_correct": final["task_correct"], "first_task_correct": first["task_correct"] if first else None,
@@ -162,10 +163,22 @@ def analyze(source, connected, output, report=True):
         inventory.append(rec)
     write_csv(output / "case_metrics.csv", inventory)
     keys = ("dataset", "model", "naming", "variant", "wording", "shape_run")
+    keys += tuple(k for k in ("problem_dataset", "problem_tier", "experiment_family", "answer_content") if any(k in r for r in finals))
     write_csv(output / "answer_summary.csv", metric_table(finals, keys))
     # All wordings are a descriptive aggregate, not independent experiment repeats.
     write_csv(output / "answer_summary_all_wordings.csv", metric_table(finals, tuple(k for k in keys if k != "wording")))
     write_csv(output / "operational_agreement.csv", [{**key, **agreement(values)} for key, values in group_rows(finals, keys)])
+    write_csv(output / "shacl_only_agreement.csv", [{**key, **agreement([{**r, "loop_conforms": r.get("own_shacl_conforms")} for r in values])}
+                                                  for key, values in group_rows(finals, keys)])
+    write_csv(output / "validation_stage_summary.csv", [{**key, "attempts": len(values),
+               **{stage: sum(r.get("loop_validation_stage", "unknown") == stage for r in values)
+                  for stage in ("shacl_checked", "mapping_failure", "input_failure", "unsolvable", "unknown")}}
+               for key, values in group_rows(finals, keys)])
+    replies = [{**r, "naming": episodes[r["episode_id"]][0]["naming"]} for r in events if r["event"] == "reply"]
+    write_csv(output / "round_validation_stage_summary.csv", [{**key, "reply_events": len(values),
+               **{stage: sum(r.get("loop_validation_stage", "unknown") == stage for r in values)
+                  for stage in ("shacl_checked", "mapping_failure", "input_failure", "unsolvable", "unknown")}}
+               for key, values in group_rows(replies, keys)])
     costs, corrections, rules, normalization = [], [], [], []
     for key, values in group_rows(finals, keys):
         records = [r["inventory"] for r in values]
@@ -329,11 +342,15 @@ def controlled_fixed_checks(source, connected, finals, events, choices, episodes
         episode = row["episode_id"]
         meta, _ = episodes[episode]
         result = {**{k: final[k] for k in ("dataset", "model", "variant", "wording", "naming", "shape_run")},
+                  **{k: final[k] for k in ("problem_dataset", "problem_tier", "experiment_family", "answer_content") if k in final},
                   "episode_id": episode, "event": row["event"], "round_id": int(row["round_id"]),
                   "gold_conforms": row.get("gold_conforms"), "loop_conforms": None,
                   "status": "uncheckable_non_rdf_or_failed_conversion", "error": ""}
         rows.append(result)
         if row.get("gold_conforms") is None:
+            continue
+        if meta.get("prompt_ontology") == "gold":
+            result.update(loop_conforms=row["gold_conforms"], status="reference_upper_bound_same_trusted_graph")
             continue
         if meta["naming"] != "fixed":
             result["status"] = "pending_full_fact_mapping_for_free_vocabulary"
@@ -400,7 +417,7 @@ def paired_comparisons(finals):
 
 
 def saved_shape_tests(source, episodes):
-    bundles = {initial_bundle(source, meta) for meta, _ in episodes.values()}
+    bundles = {initial_bundle(source, meta, episode) for episode, (meta, _) in episodes.items() if meta.get("prompt_ontology") != "gold"}
     bundle_rows, test_rows, repairs = [], [], []
     for bundle in sorted(bundles):
         status = json.loads((bundle / "status.json").read_text())
@@ -408,7 +425,8 @@ def saved_shape_tests(source, episodes):
         report = json.loads(report_path.read_text()) if report_path.exists() else {}
         tests = report.get("tests", [])
         row = {"bundle": bundle.relative_to(source).as_posix(), "model": status["model"], "naming": status["naming"],
-               "difficulty": status["difficulty"], "self_verified": status["verified"], "rounds": status["rounds"],
+               "difficulty": status["difficulty"], "self_verified": status["verified"],
+               "published_verified": status["verified"], "reported_gate": status.get("gate"), "rounds": status["rounds"],
                "independent_status": "saved_heldout_tests" if tests else "unavailable", **heldout_metrics(tests)}
         bundle_rows.append(row)
         for test in tests:
@@ -416,7 +434,7 @@ def saved_shape_tests(source, episodes):
                               "target": test["target"], "expected_rules": ";".join(test["expected"]),
                               "expected_valid": not test["expected"], "own_conforms": test["shacl_conforms"]})
     for episode, (meta, _) in episodes.items():
-        active = initial_bundle(source, meta)
+        active = initial_bundle(source, meta, episode)
         for revision in (meta.get("revision") or {}).get("revisions", []):
             if not revision["accepted"]:
                 continue
@@ -491,6 +509,12 @@ def call_c_method_lines(records, output, connected):
 
 
 def write_report(output, connected, finals, pairs, bundles, repairs, manifest):
+    if any(r["problem_id"].startswith("ho_") for r in finals):
+        if not all(r["problem_id"].startswith("ho_") for r in finals):
+            raise ValueError("Report held-out and historical selection-panel results separately")
+        from evaluation.heldout_report import write_heldout_report
+        write_heldout_report(output, connected, finals, manifest)
+        return
     def fmt(value):
         return "N/A" if value is None else f"{100 * value:.1f}%"
     def delta(value):

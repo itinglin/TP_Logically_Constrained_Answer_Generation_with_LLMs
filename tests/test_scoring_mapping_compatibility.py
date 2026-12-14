@@ -163,6 +163,53 @@ def test_pv2c_new_free_bundle_scores_without_a_hardcoded_review(fixture, tmp_pat
     assert evaluator.registry.new_calls == 0
 
 
+def test_call_b_claim_cannot_override_independent_call_c(fixture, tmp_path):
+    f = fixture
+    evaluator = pipeline.Evaluator.__new__(pipeline.Evaluator)
+    evaluator.source, evaluator.artifacts, evaluator.gold_cache = f.source, tmp_path / "scored", {}
+    evaluator.registry = pipeline.MappingRegistry(f.source, f.cache, f.llm)
+    evaluator.gold = SimpleNamespace(lc=loop_checker, checking=checking, vocabulary=vocabulary)
+    case = SimpleNamespace(variant="pv1", expected_solvable=True,
+        facts={"books": {"B1": {"topic": "Physics"}}, "shelves": {"S1": {"capacity": 2}}, "topics": {"Physics": []}})
+    answer = '### MAPPING\n```json\n{"storedOn":"invented_wrong_relation"}\n```\n```turtle\n' + \
+             f'@prefix : <{SRC}> . :B1 :storedOn :S1 .\n```'
+    meta = {"variant": "pv1", "naming": "free", "mapping_source": "call_b"}
+    result = evaluator.score(meta, case, answer, f.bundle, "good-c")
+    assert result["task_correct"] is True
+    changed = {"property_mappings": [{"source_uri": str(SRC.bookTopic), "target_uri": str(EX.storedOn),
+                "status": "mapped", "direction": "same"}]}
+    (f.folder / "llm_response.txt").write_text(json.dumps(changed))
+    evaluator.registry = pipeline.MappingRegistry(f.source, f.cache, f.llm)
+    result = evaluator.score(meta, case, answer, f.bundle, "different-c")
+    assert result["task_correct"] is False and result["validation_status"] == "gold_violations"
+
+
+def test_rescore_call_b_uses_external_mapping_on_a_copy(fixture, tmp_path, monkeypatch):
+    import rescore_loop2
+    f = fixture
+    case = SimpleNamespace(variant="pv1", expected_solvable=True,
+        facts={"books": {"B1": {"topic": "Physics"}}, "shelves": {"S1": {"capacity": 2}}, "topics": {"Physics": []}})
+    bundle = vocabulary.ShapeBundle(f.bundle / "Ontology.ttl", f.bundle / "SHACL.ttl",
+                {"difficulty": "Hard", "naming": "free"}, vocabulary.Vocabulary(SRC, {}), mapping_source="call_b")
+    monkeypatch.setattr(rescore_loop2, "bundle_of", lambda meta: bundle)
+    monkeypatch.setattr(rescore_loop2.ProblemCase, "load", lambda *a, **k: [case])
+    folder = tmp_path / "copied-results"
+    folder.mkdir()
+    answer = '### MAPPING\n```json\n{"storedOn":"wrong"}\n```\n```turtle\n' + f'@prefix : <{SRC}> . :B1 :storedOn :S1 .\n```'
+    record = {"mapping_source": "call_b", "naming": "free", "difficulty": "Hard", "case_id": "case", "variant": "pv1",
+              "loop2_variant": "C", "rounds": 1, "answer": answer, "gold_pending": True, "model": "offline",
+              "round_validator_result": {"conforms": False, "unsolvable": False}, "revision": None}
+    (folder / "round.txt").write_text(answer)
+    (folder / "stats.jsonl").write_text(json.dumps({"round": 1, "answer_file": "round.txt"}))
+    path = folder / "result.json"
+    path.write_text(json.dumps(record))
+    mapping = tmp_path / "independent.json"
+    mapping.write_text(json.dumps({"namespace": str(SRC), "terms": {"storedOn": "storedOn"}}))
+    result = rescore_loop2.rescore(path, vocabulary.load_mapping(mapping), mapping)
+    assert result["gold_conforms"] is True and result["outcome"] == "solved"
+    assert result["evaluation_mapping_registry"][0]["mapping_origin"] == "explicit_external_mapping"
+
+
 def test_eden_uncertain_term_is_blocked_instead_of_silently_renamed(fixture, tmp_path):
     f = fixture
     projection, _, _ = scoring_projection(f.raw, f.source_inventory, f.reference_inventory, "profiles")

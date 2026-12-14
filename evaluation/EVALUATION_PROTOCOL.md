@@ -148,6 +148,11 @@ within each naming setting; different starting shape quality remains a confound.
 Read actual Loop 1/2 temperatures, round limits and model IDs from saved configs
 and logs. The slide's example settings do not override recorded settings.
 
+The setting J held-out experiment uses the legacy independent namespace/terms
+Call C artifacts described in [MAPPING_FIRST.md](MAPPING_FIRST.md). Their actual
+temperature is not recorded. The v2 configuration and prompt below describe
+the earlier evaluation and new v2 calls, not retroactive settings for that run.
+
 For Call C, the versioned system prompt is [call_c_v2.txt](prompts/call_c_v2.txt).
 Its recorded SHA256 is `7d6fbb13a868c57a82aaf865709a3b92ae3df2b7e085bf4185d6d8ded1fa575f`.
 The user prompt is JSON with the source/reference term inventories and source
@@ -175,9 +180,9 @@ come from the problem. Any valid allocation may pass. Conversion does not fill
 missing placements or repair incorrect answers, and it does not feed gold facts
 back into Loop 1/2.
 
-Before discarding restated facts for that trusted graph, the strict audit checks
-them separately and preserves the raw RDF and diagnostic details. Its errors do
-not alter the assignment-only Gold verdict or create numbered Gold rule violations.
+Restated facts are not scored under the current one-score protocol. Raw RDF is
+preserved for audit; Gold receives only independently mapped placements plus
+trusted facts. The earlier strict audit remains historical evidence only.
 
 An answer must use its generation-time ontology mapping; its loop verdict may
 use a later accepted SHACL version. Track both. Do not apply a revised vocabulary

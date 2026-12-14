@@ -4,6 +4,12 @@ Call C maps a generated ontology to the Sprint 1 reference vocabulary for
 independent evaluation. It is separate from Loop 1, Loop 2 and answering variant C.
 It does not generate a Gold answer or judge answer correctness.
 
+The new J held-out runs use a separate legacy `namespace + terms` Call C
+protocol. Their logs identify qwen3.5-122b but do not record actual temperature,
+token limits or original input hashes. Do not apply the historical v2 settings
+below to those calls. See [the mapping-first guide](MAPPING_FIRST.md) and
+[artifact bindings](configs/bundle_manifest.json).
+
 ## Recorded settings for the published evaluation
 
 These values are verified against all four selected mapping-cache records and
