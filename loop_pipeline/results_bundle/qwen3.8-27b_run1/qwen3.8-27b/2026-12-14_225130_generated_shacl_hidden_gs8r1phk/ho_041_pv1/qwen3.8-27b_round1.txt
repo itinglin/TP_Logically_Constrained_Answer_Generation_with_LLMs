@@ -1,0 +1,119 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step derivation:**
+
+1.  **Analyze Constraints:**
+    *   **Rule 5 (Large Books):** B2, B9, B15, B16, B17, B18 are `:Large`. They must be on `:Oversized` shelves.
+        *   Oversized Shelves: S1 (Cap 2), S2 (Cap 3), S4 (Cap 3).
+        *   S5, S6, S7 are not Oversized (default or explicit Normal).
+    *   **Rule 6 (Rare Books):** B5, B7, B9, B17 are `:isRare true`. They must be on `:Special` shelves.
+        *   Special Shelves: S4 (Cap 3, Oversized), S7 (Cap 4, Normal).
+    *   **Intersection (Large + Rare):** B9 and B17 are both Large and Rare. They *must* go on a shelf that is both `:Oversized` and `:Special`.
+        *   Only **S4** fits this description.
+        *   So, **B9 -> S4** and **B17 -> S4**.
+    *   **Rule 7 (Series):**
+        *   **Series2:** B3, B9. They must be on the same shelf. Since B9 is on S4, **B3 -> S4**.
+        *   **Series1:** B10, B18. They must be on the same shelf.
+            *   B18 is Large, so it needs an Oversized shelf.
+            *   B10 is Normal.
+            *   Shelves available for Series1: Must be Oversized. Options: S1, S2, S4.
+            *   S4 already has B9, B17, B3. Capacity is 3. It is full. So Series1 cannot go to S4.
+            *   So Series1 (B10, B18) must go to S1 or S2.
+    *   **Rule 3 (Topics):**
+        *   **S4 Contents:** B9 (Biology), B17 (MolecularBiology), B3 (Physics).
+            *   Wait. Rule 3 says: "All books stored on the same shelf must have the same top-level topic".
+            *   B9 is Biology. B17 is MolecularBiology (Parent: Biology). Top-level: Biology.
+            *   B3 is Physics. Top-level: Physics.
+            *   Biology != Physics. **Conflict!**
+            *   Let's re-read Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   B3 is in Series2. B9 is in Series2.
+            *   If B3 and B9 are on S4, S4 holds books of Series2.
+            *   Does B17 belong to a series? The problem states: "B17: topic MolecularBiology, size Large, rare true". It does *not* list a series.
+            *   Therefore, S4 (holding B3 and B9 from Series2) **cannot** hold B17 because B17 is not in a series.
+            *   This implies B17 cannot be on S4 if B3/B9 are there? Or rather, B17 cannot be on *any* shelf that contains series books if B17 is not in a series.
+            *   Let's check B17's constraints again.
+                *   B17 is Large -> Needs Oversized shelf (S1, S2, S4).
+                *   B17 is Rare -> Needs Special shelf (S4, S7).
+                *   B17 is not in a series.
+                *   Therefore, B17 must be on an Oversized, Special shelf that does *not* contain any books from a series (because if it did, Rule 7 says it can *only* hold books that belong to a series).
+                *   S4 is the only Oversized Special shelf.
+                *   If B17 goes to S4, S4 cannot hold any series books.
+                *   However, B9 (Series2) and B17 are both Large and Rare.
+                *   If B9 goes to S4, S4 contains a series book. Then B17 (non-series) cannot go to S4.
+                *   If B9 goes to S4, where does B17 go?
+                    *   B17 needs Oversized + Special. Only S4 fits.
+                    *   So B17 *must* go to S4.
+                    *   If B17 is on S4, S4 cannot hold any series books.
+                    *   Therefore, B9 (Series2) *cannot* go to S4.
+                    *   But B9 is Large and Rare. B9 also needs Oversized + Special. Only S4 fits.
+                    *   Contradiction: B9 needs S4. B17 needs S4. If both are on S4, S4 holds B9 (series) and B17 (non-series). Rule 7 violation: "A shelf that holds a book of a series may only hold books that belong to a series." B17 does not belong to a series.
+    
+    Let's double check if I missed any shelves.
+    Shelves:
+    S1: Cap 2, Oversized, General
+    S2: Cap 3, Oversized, General
+    S3: Cap 3, Normal, General
+    S4: Cap 3, Oversized, Special
+    S5: Cap 2, (Normal), (General/Unspecified) -> Not Special, Not Oversized.
+    S6: Cap 2, Normal, (Unspecified) -> Not Special, Not Oversized.
+    S7: Cap 4, Normal, Special -> Special, but Not Oversized.
+
+    Books requiring Oversized + Special:
+    - B9: Large, Rare, Series2.
+    - B17: Large, Rare, No Series.
+
+    Both B9 and B17 must be on S4 (the only Oversized Special shelf).
+    
+    Case 1: B9 and B17 are on S4.
+    - S4 contains B9 (Series2).
+    - Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+    - B17 is on S4. B17 does not have a series.
+    - Violation of Rule 7.
+
+    Case 2: Is it possible B9 is not on S4?
+    - B9 is Large -> Must be on Oversized (S1, S2, S4).
+    - B9 is Rare -> Must be on Special (S4, S7).
+    - Intersection is S4. So B9 *must* be on S4.
+
+    Case 3: Is it possible B17 is not on S4?
+    - B17 is Large -> Must be on Oversized (S1, S2, S4).
+    - B17 is Rare -> Must be on Special (S4, S7).
+    - Intersection is S4. So B17 *must* be on S4.
+
+    Therefore, B9 and B17 are forced onto S4.
+    B9 belongs to Series2. B17 does not belong to a series.
+    S4 holds B9 (a series book) and B17 (a non-series book).
+    Rule 7 states: "A shelf that holds a book of a series may only hold books that belong to a series."
+    This condition is violated.
+
+    Thus, the problem is unsolvable.
+
+Rule 7: B9 (Series2) and B17 (No Series) are both Large and Rare, forcing them onto the only Oversized Special shelf (S4). However, S4 would then contain a series book (B9) and a non-series book (B17), violating the rule that shelves holding series books may only hold series books.
+
+UNSOLVABLE
