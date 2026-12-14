@@ -1,13 +1,13 @@
 # Held-out problem set
 
-30 new bookshelf problems for the final Loop 2 evaluation, each in three wordings
-(90 texts). The 20 problems in [`Problem Sets/`](../Problem%20Sets/README.md) were
+50 new bookshelf problems for the final Loop 2 evaluation, each in three wordings
+(150 texts). The 20 problems in [`Problem Sets/`](../Problem%20Sets/README.md) were
 used to choose the best Loop 1 method (setting J) and are not used again; this folder is the
 **held-out set**, the only set the Loop 2 experiments run on.
 
 | | Hard tier | Harder tier |
 |---|---|---|
-| Problems | 20 (10 solvable, 10 unsolvable) | 10 (5 solvable, 5 unsolvable) |
+| Problems | 26 (13 solvable, 13 unsolvable) | 24 (12 solvable, 12 unsolvable) |
 | Books | 11–14 (mean 12.5) | 15–18 (mean 16.4) |
 | Shelves | 5–6 | 6–8 |
 | Series per problem | 0–2 (mean 0.9) | 1–3 (mean 2.0) |
@@ -17,6 +17,10 @@ used to choose the best Loop 1 method (setting J) and are not used again; this f
 Cut from the first set of 26 + 24 to 20 + 10 on 2026-12-13 (Eden): the generator draws the same
 26 + 24 (seed 3001) and keeps the first 10 + 10 Hard and 5 + 5 Harder (solvable + unsolvable) in draw order.
 
+Extended to 50 on 2026-12-14 (Eden): the 20 problems left out of that cut (3 + 3 Hard, 7 + 7 Harder) were
+appended as `ho_031` … `ho_050` (`--add-rest-of-pool`). `ho_001` … `ho_030` and their texts are unchanged, so the
+earlier results stay valid.
+
 Both tiers use the unchanged Hard rules
 ([`rules_hard.txt`](../loop_pipeline/pipeline_input/rules_hard.txt), Rules 1–9). Loop 1
 only sees the rules, so its ontology and SHACL do not depend on this set.
@@ -24,7 +28,7 @@ only sees the rules, so its ontology and SHACL do not depend on this set.
 ## Source and gold
 
 - Source: [`heldout_instances.csv`](../Problem_instance_generator/generated_data/heldout_instances.csv),
-  case ids `ho_001` … `ho_030`. Tiers are shuffled together, so an id does not reveal
+  case ids `ho_001` … `ho_050`. Tiers are shuffled together, so an id does not reveal
   the tier; the `tier` column records it. `difficulty` is `Hard` for both tiers.
 - Gold: the `solvable` and `solution` columns, computed by the exact solver
   (`solver.solve`); any answer can be checked with `solver.check_assignment`. The gold
@@ -55,6 +59,7 @@ From the repository root:
 
 ```bash
 python Problem_instance_generator/generate_heldout_set.py --hard 20 --harder 10 --seed 3001
+python Problem_instance_generator/generate_heldout_set.py --add-rest-of-pool   # ho_031 ... ho_050
 python Problem_instance_generator/render_problem_texts.py
 python Problem_instance_generator/validate_problem_sets.py --dataset heldout \
   --report "Problem Sets Heldout/validation_report.json"

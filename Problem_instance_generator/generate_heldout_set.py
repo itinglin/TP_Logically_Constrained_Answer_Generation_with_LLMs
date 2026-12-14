@@ -36,10 +36,10 @@ from pathlib import Path
 
 try:  # imported as a package (tests) or run as a script
     from .generate_hard_holdout import KNOWN_CSV_FILES, content_key, known_instances
-    from .generate_instances import CSV_FIELDS, generate_instance, label
+    from .generate_instances import CSV_FIELDS, generate_instance, label, load_csv
 except ImportError:
     from generate_hard_holdout import KNOWN_CSV_FILES, content_key, known_instances
-    from generate_instances import CSV_FIELDS, generate_instance, label
+    from generate_instances import CSV_FIELDS, generate_instance, label, load_csv
 
 HERE = Path(__file__).resolve().parent
 CASE_PREFIX = "ho"
@@ -106,6 +106,31 @@ def generate_heldout(counts=None, seed=3001, known=(set(), set()), pool=None):
     return dataset
 
 
+def extend_with_rest_of_pool(existing, seed=3001, known=(set(), set()), pool=None, shuffle_seed=3002):
+    """The existing held-out set plus every other instance of the same pool draw.
+
+    Added on 2026-12-14: the 30 problems (ho_001 ... ho_030) were cut from a draw of 26 Hard + 24 Harder.
+    The 20 instances left out of that cut (6 Hard + 14 Harder, half solvable per tier) are appended as
+    ho_031 ... ho_050 in a fixed shuffled order, so the existing case ids, texts and results stay unchanged.
+    `known` must not contain the existing instances (use known_instances(..., output=<held-out CSV>)).
+    """
+    pool = pool or dict(POOL)
+    rng = random.Random(seed)
+    known_seeds, known_contents = set(known[0]), set(known[1])
+    existing_seeds = {int(row["seed"]) for row in existing}
+    rest = []
+    for tier in TIERS:
+        drawn = generate_tier(tier, pool[tier], rng, known_seeds, known_contents)
+        inside = [i for i in drawn if i["seed"] in existing_seeds]
+        if len(inside) != sum(row["tier"] == tier for row in existing):
+            raise RuntimeError(f"The existing {tier} problems are not all in the pool draw (seed {seed})")
+        rest += [i for i in drawn if i["seed"] not in existing_seeds]
+    random.Random(shuffle_seed).shuffle(rest)
+    for i, instance in enumerate(rest):
+        instance["case_id"] = f"{CASE_PREFIX}_{len(existing) + i + 1:03d}"
+    return rest
+
+
 def save_heldout_csv(dataset, path):
     """Like generate_instances.save_to_csv, with the extra `tier` column (load_csv reads it as text)."""
     path = Path(path)
@@ -139,12 +164,19 @@ if __name__ == "__main__":
     parser.add_argument("--no-pool", action="store_true",
                         help="draw only the requested numbers (default: cut them from the 26 + 24 pool)")
     parser.add_argument("--out", default=None, help="output folder (default: generated_data/)")
+    parser.add_argument("--add-rest-of-pool", action="store_true",
+                        help="keep the existing held-out CSV and append the other instances of the pool draw "
+                             "(ho_031 ... ho_050)")
     args = parser.parse_args()
 
     out_path = (Path(args.out) if args.out else HERE / "generated_data") / OUTPUT_NAME
-    data = generate_heldout({"Hard": args.hard, "Harder": args.harder}, args.seed,
-                            known_instances(KNOWN_FILES, output=out_path),
-                            pool=None if args.no_pool else POOL)
+    if args.add_rest_of_pool:
+        existing = load_csv(out_path)
+        data = existing + extend_with_rest_of_pool(existing, args.seed, known_instances(KNOWN_FILES, output=out_path))
+    else:
+            data = generate_heldout({"Hard": args.hard, "Harder": args.harder}, args.seed,
+                                known_instances(KNOWN_FILES, output=out_path),
+                                pool=None if args.no_pool else POOL)
     path = save_heldout_csv(data, out_path)
     for tier in TIERS:
         rows = [i for i in data if i["tier"] == tier]
