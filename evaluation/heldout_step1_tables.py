@@ -2,7 +2,7 @@
 
 H per model x arm (all cases, per wording, per tier), the no-loop baseline (first reply), error types, average
 rounds and tokens (from the saved stats.jsonl), exact McNemar tests on matched cases (A vs C, C vs C+R, own J vs
-Gold) and the problems that fail most often. Reads saved files only; no LLM calls.
+Gold placements-only, Gold full-graph vs Gold placements-only) and the problems that fail most often. Reads saved files only; no LLM calls.
 
     python -m evaluation.heldout_step1_tables --connected <connected dir> --output STEP1_ANALYSIS.md [--max-case 30]
 """
@@ -21,9 +21,12 @@ conn, repo, out = args.connected, args.repo, args.output
 in_range = lambda cid: cid.startswith("ho_") and args.min_case <= int(cid[3:]) <= args.max_case
 finals = [r for r in csv.DictReader(open(conn / "per_final_results.csv", encoding="utf-8")) if in_range(r["problem_id"])]
 answers = [r for r in csv.DictReader(open(conn / "per_answer_results.csv", encoding="utf-8")) if in_range(r["problem_id"])]
-ARM = lambda r: "Gold" if r["experiment_family"] == "gold_upper_bound" else r["variant"]
+# Gold arms: "Gold-FG" = Gold full-graph loop (reference, Sprint 1 contract: the answer restates every fact);
+# "Gold-P" = Gold placements-only (upper bound: same answer contract as own J, the loop check is the final score)
+ARM = lambda r: (("Gold-P" if r.get("answer_content") == "placements_only" else "Gold-FG")
+                 if r["experiment_family"] == "gold_upper_bound" else r["variant"])
 MODELS = ["maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.8-27b-short"]
-ARMS = ["A", "C", "C+R", "Gold"]
+ARMS = ["A", "C", "C+R", "Gold-FG", "Gold-P"]
 
 def metrics(rows):
     s = [r for r in rows if r["expected_solvable"] == "True"]
@@ -46,7 +49,8 @@ for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
         continue
     rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     r0 = rows[0]
-    arm = "Gold" if r0.get("prompt_ontology") == "gold" else r0["loop2_variant"]
+    arm = (("Gold-P" if r0.get("answer_content") == "placements_only" else "Gold-FG")
+           if r0.get("prompt_ontology") == "gold" else r0["loop2_variant"])
     if arm == "C" and r0.get("max_revision_requests"): arm = "C+R"
     c = cost[(r0["model"], arm)]
     c[0] += 1; c[1] += max(r["round"] for r in rows); c[2] += sum(r.get("total_tokens") or 0 for r in rows)
@@ -68,6 +72,10 @@ def table(title, keyf, groups):
             lines.append(f"| {m} | {a} | " + " | ".join(cells) + " |")
 
 lines.append(f"# Step 1 held-out analysis (ho_{args.min_case:03d}-ho_{args.max_case:03d}, own J A/C/C+R and Gold-in-loop)\n")
+lines.append("Arms: A / C / C+R = own J SHACL (mapping-first, placements only). Gold-FG = Gold full-graph loop "
+             "(reference; Sprint 1 contract: the answer restates every fact and the loop compares them with the "
+             "given facts). Gold-P = Gold placements-only (upper bound; same answer contract as own J, Gold ontology "
+             "and SHACL, the loop check is the final score).\n")
 lines.append("Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One score: Call C mapping + trusted problem facts + Gold SHACL; UNSOLVABLE checked by the exact solver.")
 _tiers = {r["problem_id"]: r["problem_tier"] for r in finals}
 N_PROBLEMS = len(_tiers); N_CASES = 3 * N_PROBLEMS
@@ -110,7 +118,8 @@ lines.append(f"\n## Matched comparisons (exact McNemar on the {N_CASES} matched 
 lines.append("| Model | Left | Right | Left H | Right H | Only left correct | Only right correct | p |")
 lines.append("|---|---|---|---|---|---|---|---|")
 for m in MODELS:
-    for l, rr in (("A", "C"), ("C", "C+R"), ("A", "Gold"), ("C", "Gold")):
+    for l, rr in (("A", "C"), ("C", "C+R"), ("A", "Gold-P"), ("C", "Gold-P"), ("C+R", "Gold-P"),
+                  ("Gold-FG", "Gold-P")):
         L = {key(r): r for r in finals if r["model"] == m and ARM(r) == l}
         R = {key(r): r for r in finals if r["model"] == m and ARM(r) == rr}
         common = L.keys() & R.keys()

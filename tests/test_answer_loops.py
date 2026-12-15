@@ -505,3 +505,59 @@ def test_llm_verbalizer_rewrites_the_feedback_in_plain_english(tmp_path):
     assert result["verbalizer_model"] == "thinking" and result["rounds"] == 2 and result["outcome"] == "solved"
     log = [json.loads(line) for line in (tmp_path / "out" / "stats_verbalizer.jsonl").read_text().splitlines()]
     assert len(log) == 1 and log[0]["fallback"] is False and log[0]["tokens"] == 15
+
+
+def gold_placements_answer(case, shelves):
+    """A gold placements-only answer: only the :storedOn triples, in the gold names."""
+    lines = "".join(f":{book} :storedOn :{shelf} .\n" for book, shelf in sorted(shelves.items()))
+    return f"```turtle\n@prefix : <{EX}> .\n{lines}```"
+
+
+def test_gold_placements_prompt_has_no_mapping_and_asks_for_placements_only():
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    from loop_pipeline.answer_loop.runner import GOLD_PLACEMENTS_ONLY, UNSOLVABLE_V3, make_prompt
+    case, rules = case_for()
+    bundle = replace(gold_bundle("Hard"), placements_only=True)
+    prompt = make_prompt(rules, bundle.ontology.read_text(encoding="utf-8"), bundle, case)
+    assert GOLD_PLACEMENTS_ONLY in prompt and UNSOLVABLE_V3 in prompt
+    assert "### MAPPING" not in prompt and "Include every book and every shelf of the problem" not in prompt
+    assert "SHACL shapes for this ontology" in prompt
+
+
+def test_gold_placements_loop_checks_like_the_final_score(tmp_path):
+    from loop_pipeline.answer_loop.checking import gold_bundle
+    case, rules = case_for("Easy", "csv", "easy_001")
+    if not case.expected_solvable:
+        case, rules = case_for("Easy", "csv", "easy_002")
+    solution = solve(case.facts)
+    one_shelf = {book: sorted(case.facts["shelves"])[0] for book in solution}
+    bundle = replace(gold_bundle("Easy"), placements_only=True)
+    checker = AnswerChecker(bundle, case, defer_gold=True)
+    # The loop check runs while the final score is deferred, and it rejects a crowded shelf and a missing book.
+    assert not checker.gold_placements(gold_placements_answer(case, one_shelf))["conforms"]
+    missing = dict(list(solution.items())[1:])
+    assert not checker.gold_placements(gold_placements_answer(case, missing))["conforms"]
+    assert checker.gold_placements(gold_placements_answer(case, solution))["conforms"]
+
+    client = FakeLLM([gold_placements_answer(case, one_shelf), gold_placements_answer(case, solution)])
+    cfg = config(tmp_path)
+    from loop_pipeline.answer_loop.runner import LOOP2_FOOTER
+    cfg["feedback"]["footer"] = LOOP2_FOOTER
+    result = run_case(case, bundle, rules, cfg, check="gold", client=client)
+    assert result["answer_content"] == "placements_only" and result["validator"] == "gold_shacl_placements"
+    assert result["prompt_version"].endswith("_placements_only") and result["loop2_variant"] == "B"
+    assert result["rounds"] == 2 and result["outcome"] == "solved" and result["loop_vs_gold"] == "both_pass"
+    feedback = client.calls[1]["messages"][-1]["content"]
+    assert "corrected placements" in feedback and "### MAPPING" not in feedback
+
+
+def test_gold_answer_placements_needs_the_gold_check(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    answer_file = tmp_path / "answer.txt"
+    answer_file.write_text("UNSOLVABLE", encoding="utf-8")
+    base = ["--difficulty", "Easy", "--answer-file", str(answer_file), "--output-dir", str(tmp_path),
+            "--gold-answer", "placements"]
+    with pytest.raises(SystemExit):
+        runner.main(check="python", argv=base)
+    output = runner.main(check="gold", argv=base + ["--prompt-ontology", "gold"])
+    assert "_gold_shacl_placements_" in output.name

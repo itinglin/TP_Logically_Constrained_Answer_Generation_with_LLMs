@@ -94,6 +94,7 @@ class AnswerChecker:
     gold()       V2 loop check: the full answer + given facts, gold SHACL (Sprint 1 style)
     python()     Python loop check: model decisions + trusted facts, the independent Python judge
                  (solver.check_assignment), no SHACL
+    gold_placements()  gold placements-only loop check: the same graph and shapes as score()
     score()      final score of every version: model decisions + trusted facts, gold SHACL
 
     With bundle.mapping_source == "call_b" every answer must carry its own ### MAPPING section;
@@ -152,6 +153,17 @@ class AnswerChecker:
             return result
         if self.own:
             vocabulary = self.score_vocabulary
+        data, facts, issues = self._decision_graph(graph, vocabulary)
+        if issues:
+            return self._with_issues(result, issues, vocabulary)
+        return self._validate(result, data + build_expected_graph(facts), GOLD_SHACL, GOLD_ONTOLOGY, vocabulary)
+
+    def gold_placements(self, answer):
+        """Gold placements-only round: the final-score check (decisions + trusted facts, gold SHACL) as the
+        loop validator, so the loop and the final score cannot disagree. Runs also with defer_gold."""
+        graph, result, vocabulary = self._parse(answer)
+        if graph is None:
+            return result
         data, facts, issues = self._decision_graph(graph, vocabulary)
         if issues:
             return self._with_issues(result, issues, vocabulary)

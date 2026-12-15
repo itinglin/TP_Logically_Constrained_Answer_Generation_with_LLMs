@@ -106,6 +106,9 @@ class ShapeBundle:
     mapping_source: str = "none"
     # Own vocabulary only: also compare the answer graph with the problem text (consistency.py)
     consistency_check: bool = False
+    # Fixed names (the gold bundle): the answer gives only its :storedOn placements and the checker adds the
+    # trusted problem facts, as in mapping-first but without a mapping (--gold-answer placements)
+    placements_only: bool = False
 
     @property
     def name(self):

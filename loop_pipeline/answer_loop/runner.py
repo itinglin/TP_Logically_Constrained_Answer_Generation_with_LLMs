@@ -118,6 +118,19 @@ STEP4_V3 = """4. Compare your graph with the problem text, book by book and shel
 STEP4_PLACEMENTS = """4. Compare your placements with the problem text: every book ID of the problem appears exactly once,
    on a shelf ID of the problem.
 """
+# Gold placements-only (2026-12-15): the gold arm with the answer contract of mapping-first. The names are the
+# gold names, so there is no ### MAPPING; the checker adds the problem facts and the loop check is the final score.
+GOLD_PLACEMENTS_ONLY = """Give only your placements: one :storedOn triple for every book of the problem, from the book ID to
+the shelf ID (for example :B1 :storedOn :S2 .).
+Do not restate the facts of the problem (topics, sizes, rarity, series, capacities, collections, the topic
+hierarchy): the checker adds them from the problem itself.
+"""
+GOLD_PLACEMENTS_SUFFIX = "_placements_only"
+GOLD_PLACEMENTS_FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, with the values of the problem "
+                          "text. End your reply with your corrected placements in a ```turtle block. Answer "
+                          "UNSOLVABLE only if you can show that no assignment satisfies all rules: name the rule or "
+                          "rules and the count from the numbers of the problem that cannot be met. The problems "
+                          "listed above are not such a reason.")
 MAPPING_FIRST_SUFFIX = "_mapping_first"
 MAPPING_FIRST_FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, with the values of the problem text, "
                         "and check that every term of your ### MAPPING has the meaning of its name. End your reply "
@@ -127,20 +140,28 @@ MAPPING_FIRST_FOOTER = ("Fix all problems. Check every rule again, shelf by shel
                         "above are not such a reason.")
 
 
-def placements_only(answer_format):
-    """Turn a v3 answer format (after loop2_format) into the mapping-first placements-only format."""
+def placements_only(answer_format, text=PLACEMENTS_ONLY):
+    """Turn a v3 answer format (after loop2_format) into the placements-only format.
+
+    text: PLACEMENTS_ONLY (mapping-first, names through the ### MAPPING) or GOLD_PLACEMENTS_ONLY (gold names).
+    """
     for old in (FULL_GRAPH_START, FULL_GRAPH_END, STEP4_V3, "; the graph contains only the books, shelves, topics and series."):
         if old not in answer_format:
             raise ValueError(f"answer format changed, cannot apply the mapping-first text: {old[:40]!r}")
     start = answer_format.index(FULL_GRAPH_START)
     end = answer_format.index(FULL_GRAPH_END) + len(FULL_GRAPH_END)
-    return (answer_format[:start] + PLACEMENTS_ONLY + answer_format[end:]).replace(STEP4_V3, STEP4_PLACEMENTS).replace(
+    return (answer_format[:start] + text + answer_format[end:]).replace(STEP4_V3, STEP4_PLACEMENTS).replace(
         "; the graph contains only the books, shelves, topics and series.", ".")
 
 
 def is_mapping_first(bundle, case):
     """Mapping in the loop written by call B, and a variant whose books have IDs."""
     return bundle.mapping_source == "call_b" and case.variant != "pv2c"
+
+
+def is_gold_placements(bundle, case):
+    """Gold names, placements-only answers (--gold-answer placements), and a variant whose books have IDs."""
+    return bundle.placements_only and bundle.mapping_source == "none" and case.variant != "pv2c"
 
 
 def loop2_format(answer_format, anonymous):
@@ -199,6 +220,8 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False,
         return prompt + extra
     rules = vocabulary.model_terms(rules)
     answer_format = vocabulary.model_terms(loop2_format(answer_format, case.variant == "pv2c"))
+    if is_gold_placements(bundle, case):
+        answer_format = placements_only(answer_format, GOLD_PLACEMENTS_ONLY)
     prompt = build_system_prompt(rules, ontology, output_format=answer_format)
     if vocabulary.terms:
         renamed = [f"{canonical} -> :{name}" for canonical, name in vocabulary.terms.items() if canonical != name]
@@ -257,8 +280,13 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
     if is_mapping_first(bundle, case) and cfg["feedback"].get("footer") == LOOP2_FOOTER:
         # The v3 footer asks for the complete graph; a mapping-first answer gives its mapping and placements.
         cfg = {**cfg, "feedback": {**cfg["feedback"], "footer": MAPPING_FIRST_FOOTER}}
-    mode = {"gold": "gold_shacl", "python": "python_check"}.get(
-        check, "revision_shacl" if revisable else "generated_shacl")
+    gold_placements = is_gold_placements(bundle, case)
+    if gold_placements and check != "gold":
+        raise ValueError("placements-only answers with the gold names need the gold SHACL check (--gold-answer)")
+    if gold_placements and cfg["feedback"].get("footer") == LOOP2_FOOTER:
+        cfg = {**cfg, "feedback": {**cfg["feedback"], "footer": GOLD_PLACEMENTS_FOOTER}}
+    mode = {"gold": "gold_shacl_placements" if is_gold_placements(bundle, case) else "gold_shacl",
+            "python": "python_check"}.get(check, "revision_shacl" if revisable else "generated_shacl")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
                                 score_vocabulary=score_vocabulary, defer_gold=defer_gold,
                                 max_requests=max_requests) if revisable else None)
@@ -292,10 +320,12 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         # v3 (2026-12-13): fact check step, ID names, reason for UNSOLVABLE, request limit, revised files in
         # the prompt; v2: Loop 1 SHACL shown in V1 and V2
         "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3")
-                          + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else ""),
-        # placements_only: mapping-first answer (### MAPPING + :storedOn triples); full_graph: the answer restates
-        # the facts of the problem (own vocabulary, fixed naming, PV2c)
-        "answer_content": "placements_only" if is_mapping_first(bundle, case) else "full_graph",
+                          + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else "")
+                          + (GOLD_PLACEMENTS_SUFFIX if gold_placements else ""),
+        # placements_only: mapping-first answer (### MAPPING + :storedOn triples) or gold placements-only
+        # (:storedOn triples in the gold names); full_graph: the answer restates the facts of the problem
+        # (own vocabulary, fixed naming, the Sprint 1 gold loop, PV2c)
+        "answer_content": "placements_only" if is_mapping_first(bundle, case) or gold_placements else "full_graph",
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
@@ -308,7 +338,8 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
         system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests),
-        check_answer={"gold": checker.gold, "python": checker.python}.get(check) or revision or checker.generated,
+        check_answer=({"gold": checker.gold_placements if gold_placements else checker.gold,
+                       "python": checker.python}.get(check) or revision or checker.generated),
         refresh_system_prompt=refresh,
     )
 
@@ -387,6 +418,11 @@ def build_parser(check, revisable=False):
     parser.add_argument("--mapping", type=Path,
                         help="mapping.json from call C (variant); without it, free naming lets call B "
                              "write the mapping in every answer")
+    parser.add_argument("--gold-answer", choices=("full_graph", "placements"), default="full_graph",
+                        help="Gold check with --prompt-ontology gold only. full_graph (default, Sprint 1 contract): "
+                             "the answer restates every fact and the loop compares them with the given facts; "
+                             "placements: the answer gives only its :storedOn placements, the checker adds the "
+                             "problem facts, and the loop check is the final score (gold placements-only arm)")
     parser.add_argument("--max-rounds", type=int, help="Default: 3, or 1 when checking a saved answer")
     parser.add_argument("--max-tokens", type=int, help="Optional completion token limit per round")
     parser.add_argument("--temperature", type=float, default=0.7)
@@ -483,8 +519,10 @@ def prepare(args, parser, check, revisable=False):
         if own and check != "loop1":
             parser.error("--loop-mapping none applies to the Loop 1 SHACL check only: the gold and Python "
                          "checks need the answer in the standard names.")
+        if args.gold_answer == "placements" and not (check == "gold" and gold_prompt):
+            parser.error("--gold-answer placements needs the gold SHACL check with --prompt-ontology gold.")
         if gold_prompt:
-            bundles = [gold_bundle(level)]
+            bundles = [replace(gold_bundle(level), placements_only=args.gold_answer == "placements")]
         else:
             # Mapping-first (call_b): a mapping.json in the Loop 1 folder is ignored, call B writes the mapping.
             bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
@@ -523,7 +561,8 @@ def prepare(args, parser, check, revisable=False):
 def run(args, prepared, check, revisable=False):
     """Run every case with every bundle; returns the new output folder."""
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    mode = {"gold": "gold_shacl", "python": "python_check"}.get(check) or (
+    mode = {"gold": "gold_shacl_placements" if args.gold_answer == "placements" else "gold_shacl",
+            "python": "python_check"}.get(check) or (
         "revision_shacl" if revisable else "generated_shacl_hidden" if args.hide_shacl else "generated_shacl")
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output = Path(mkdtemp(prefix=f"{stamp}_{mode}_", dir=args.output_dir))
