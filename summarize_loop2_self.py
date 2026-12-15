@@ -3,8 +3,8 @@
 
 Usage (from the repo root, standard library only):
     python summarize_loop2_self.py                    # reads loop_pipeline/results_self
-    python summarize_loop2_self.py --root merged_results_self --out analysis_self
-    python summarize_loop2_self.py --root loop_pipeline/results_level2/<tag> --out analysis_level2/<tag> --by-bundle
+    python summarize_loop2_self.py --root merged_results_self --out analysis/self
+    python summarize_loop2_self.py --root loop_pipeline/results_level2/<tag> --out analysis/level2/<tag> --by-bundle
                                                       # Loop 2 on Loop 1 bundle folders (run_loop2_action_plan.sh)
 
 Inputs
@@ -145,7 +145,7 @@ def main():
     ap.add_argument("--root", default="loop_pipeline/results_self")
     ap.add_argument("--upper-root", default="loop_pipeline/results_ac")
     ap.add_argument("--loop1-root", default="Shape synthesis loop/Loop1_output_self")
-    ap.add_argument("--out", default="analysis_self")
+    ap.add_argument("--out", default="analysis/self")
     ap.add_argument("--by-bundle", action="store_true",
                     help="keep runs on different Loop 1 bundles of one model apart (repeats)")
     ap.add_argument("--min-cases", type=int, help=f"ignore runs with fewer cases (default {MIN_CASES})")

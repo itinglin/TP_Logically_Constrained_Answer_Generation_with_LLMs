@@ -187,12 +187,14 @@ def test_cr_on_a_level2_bundle_uses_its_own_examples(tmp_path):
     assert "level3_score" not in status and status["revision_gate"] == "self" and status["verified"] is True
 
 
-def test_cr_cli_refuses_a_bundle_without_own_examples(tmp_path, monkeypatch):
+def test_bundle_without_own_examples_starts_cr_with_no_tests(tmp_path):
+    # Since the merge with main (setting J): C+R also runs on a folder without own examples; the Loop 1
+    # model then writes its examples with its first revision.
+    from loop_pipeline.answer_loop.revision import loop1_tests_file
     final = level2_bundle(tmp_path)
     (final.parent / "round2_examples.md").unlink()
-    monkeypatch.setenv("MAKI_API_KEY", "test")
-    with pytest.raises(SystemExit):
-        runner.main(gold_in_loop=False, revisable=True, argv=["--difficulty", "Easy", "--bundle", str(final)])
+    status = json.loads((final / "status.json").read_text(encoding="utf-8"))
+    assert loop1_tests_file(final, status) is None
 
 
 # ---------------------------------------------------------------- summary of several bundles

@@ -56,25 +56,38 @@ _RULE_DESCRIPTION = re.compile(r"sh:description\s+\"[^\"]*?Rule\s*(\d+)", re.IGN
 
 REVISION_INSTRUCTIONS = """
 ## The SHACL can be revised
-The SHACL above was written from the rules text and checks your answers. It may be wrong: too strict
-(it rejects a correct answer) or too lenient (it does not check a rule and accepts a wrong answer).
-Before every answer, judge whether the SHACL checks the rules correctly. If you think it does not,
-add this section to your reply, before your answer:
+The SHACL above was written from the rules text and checks your answers. It is usually right: when it
+reports a violation, first fix your answer. In rare cases it is wrong: too strict (it rejects a correct
+answer) or too lenient (it does not check a rule and accepts a wrong answer).
+
+Request a revision only when you have checked, triple by triple, that your answer graph in this reply
+satisfies a sentence of the rules text and the SHACL still reports a violation for it (too strict), or
+when your answer breaks a sentence of the rules text and the SHACL reports nothing (too lenient).
+Then add this section to your reply, before your answer:
 
 ### SHACL REVISION REQUEST
 > the exact sentence of the rules text (or of the problem text) that the SHACL gets wrong
-What is wrong: which shape, and what it should check instead.
+What is wrong: the shape, the violation message, the triples of your answer that the quoted sentence
+is about, and what the shape should check instead.
 
-Request a revision only for a specific answer graph in this reply: name the shape, the violation
-message, and the triples of your answer that the quoted sentence is about.
+You can make at most MAX_REQUESTS revision requests for this problem; further requests are ignored.
 If you cannot find any assignment that satisfies all rules, answer UNSOLVABLE; that is not a reason
 to request a revision.
 If the author keeps the SHACL, do not request again for the same rule; answer instead.
 
 The author of the SHACL then decides whether to revise it; revised files must pass the author's own
-tests. Your answer is checked with the files that result. Without an answer graph in the reply, your
-previous answer is checked. The files hold for this problem only."""
+tests. If they are revised, the ontology and SHACL above are replaced by the revised files, and your
+answer is checked with them. Without an answer graph in the reply, your previous answer is checked.
+The files hold for this problem only."""
+MAX_REQUESTS = 2   # revision requests per problem that are sent to the Loop 1 model (call A')
 
+
+def revision_instructions(max_requests=MAX_REQUESTS):
+    """The C+R part of the call B prompt, with the request limit filled in."""
+    return REVISION_INSTRUCTIONS.replace("MAX_REQUESTS", str(max_requests))
+
+# Kept for older imports only: no longer added to the feedback (it made weak models request revisions
+# after every failed answer, 41 requests and 14 accepted for maki-chat in the 2026-12-11 run).
 FAILED_HINT = "If you think the SHACL itself is wrong, add a ### SHACL REVISION REQUEST to your reply."
 NO_ANSWER = "Your reply has no answer graph yet. Give your answer: the complete graph in a ```turtle block."
 
@@ -92,7 +105,7 @@ Decide yourself, based on the rules text, whether your files need a change.
   (or a reduced version of it) to the TESTS as a valid example for that rule. The revised SHACL must
   accept it.
 - If your files need another change, reply with all three sections, complete and revised.
-- In both cases keep every name that does not need to change, and keep a valid and an invalid example
+- In both cases keep every name that does not need to change, and keep (or write) a valid and an invalid example
   for every rule.
 - If no change is needed, name the exact sentence of the rules text that your shape checks and say,
   with the triples of the answer, why your SHACL is right. End your reply with a last line containing
@@ -183,10 +196,13 @@ def described_rules(shacl_text):
     return {int(n) for n in _RULE_DESCRIPTION.findall(shacl_text or "")}
 
 
+NO_TESTS = "(No examples were written for these files yet.)"
+
+
 def loop1_files_reply(ontology, shacl, tests_markdown):
     """The Loop 1 files in the Loop 1 reply format (used as the assistant turn of call A')."""
     return (f"### ONTOLOGY\n```turtle\n{ontology.strip()}\n```\n### SHACL\n```turtle\n{shacl.strip()}\n```\n"
-            f"### TESTS\n{tests_markdown.strip()}\n")
+            f"### TESTS\n{tests_markdown.strip() or NO_TESTS}\n")
 
 
 def answer_turtle(answer, graded_block):
@@ -201,6 +217,8 @@ def answer_turtle(answer, graded_block):
 
 
 def tests_markdown(tests):
+    if not tests:
+        return ""
     return "\n\n".join(f"#### Rule {t['rule']} {'valid' if t['valid'] else 'invalid'}\n```turtle\n{t['turtle']}\n```"
                        for t in tests) + "\n"
 
@@ -217,23 +235,27 @@ class RevisionChecker:
 
     def __init__(self, bundle, case, rules, work_dir, *, client=None, max_gate_rounds=3,
                  temperature=0.2, meta_shacl=True, inference="light", score_vocabulary=None,
-                 defer_gold=False):
+                 defer_gold=False, max_requests=MAX_REQUESTS):
+        # The Loop 1 model's own examples: Tests.md of a self-test gate result, or the round<n>_examples.md
+        # of a verifier-level-2 result (None: e.g. setting J; the author writes examples with the first revision)
         tests_file = loop1_tests_file(bundle.ontology.parent, bundle.status)
-        if tests_file is None:
-            raise ValueError(f"{bundle.ontology.parent}: C+R needs the Loop 1 model's own examples: a self-test "
-                             f"gate result with {TESTS_FILE}, or a verifier-level-2 result whose "
-                             "round<n>_examples.md is next to its final/ folder")
         self.tests_file = tests_file
         self.self_gate, self.prompts = load_shape_modules()
         self.difficulty = bundle.status["difficulty"]
         self.naming = bundle.status["naming"]
         # a verifier-level-2 bundle has no Rule 9 shape or examples (Rule 3's shapes use the hierarchy)
-        level2 = bundle.status.get("verifier_level") == 2 or tests_file.name.endswith("_examples.md")
+        level2 = bundle.status.get("verifier_level") == 2 or (tests_file is not None
+                                                              and tests_file.name.endswith("_examples.md"))
         self.rules = ([n for n in self.self_gate.RULE_NUMBERS[self.difficulty] if n != 9] if level2 else None)
-        self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"), self.difficulty,
-                                                          rules=self.rules)
-        if problems:
-            raise ValueError(f"{tests_file}: " + " ".join(problems))
+        if tests_file is not None:
+            self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"),
+                                                              self.difficulty, rules=self.rules)
+            if problems:
+                raise ValueError(f"{tests_file}: " + " ".join(problems))
+        else:
+            # A Loop 1 result without own examples (e.g. setting J): the author writes its own examples with the
+            # first revision, and the revised files must pass them (no gold knowledge either way).
+            self.tests = []
         self.loop1_rules = (SHAPES_DIR / "rules" / f"rules_{self.difficulty.lower()}.txt").read_text(encoding="utf-8")
         self.concepts = json.loads((SHAPES_DIR / f"concepts_{self.difficulty.lower()}.json").read_text(encoding="utf-8"))
         self.original = bundle
@@ -248,6 +270,8 @@ class RevisionChecker:
         self.score_vocabulary = score_vocabulary
         self.defer_gold = defer_gold   # True: right choices are filled in after the run (rescore_loop2.py)
         self.checker = AnswerChecker(bundle, case, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
+        self.max_requests = max_requests
+        self.prompt_stale = False   # True after an accepted revision until the runner rebuilds the prompt
         self.last_answer = None
         self.reply_no = 0
         self.revisions = []
@@ -278,22 +302,38 @@ class RevisionChecker:
 
         notes = []
         if request is not None:
-            notes.append(self._revise(request, answer, before, gold))
+            if sum(r["decision"] != "ignored" for r in self.revisions) >= self.max_requests:
+                notes.append(self._ignore(request))
+            else:
+                notes.append(self._revise(request, answer, before, gold))
         if answer is None:
             return {"conforms": False, "unsolvable": False, "raw_report": "", "format_followed": True,
                     "graded_block": None, "violations": [violation("revision", "Answer", None, NO_ANSWER)],
                     "feedback_note": "\n".join(notes) or None}
         result = before if request is None and before is not None else self.checker.generated(answer)
         self.last_answer = answer
-        if not result["conforms"] and not result["unsolvable"]:
-            notes.append(FAILED_HINT)
         result["feedback_note"] = "\n".join(notes) or None
         return result
+
+    def _ignore(self, request):
+        """A request over the limit: logged, not sent to the Loop 1 model."""
+        self.revisions.append({"reply": self.reply_no, "revision": None, "critique": request["critique"][:3000],
+                               "decision": "ignored", "accepted": False, "loop1_rounds": 0,
+                               "loop1_tokens": 0, "loop1_seconds": 0.0})
+        return (f"You have used all {self.max_requests} revision requests for this problem, so this request "
+                "was not sent to the SHACL author. Your answer is checked with the current files.")
+
+    def system_prompt_update(self, build):
+        """New call B system prompt after an accepted revision, else None. build(bundle) -> prompt text."""
+        if not self.prompt_stale:
+            return None
+        self.prompt_stale = False
+        return build(self.bundle)
 
     # ---------------------------------------------------------------- re-running Loop 1 (call A')
 
     def _revise(self, request, answer, before, gold):
-        number = len(self.revisions) + 1
+        number = sum(r["decision"] != "ignored" for r in self.revisions) + 1
         directory = self.work_dir / f"rev{number}"
         directory.mkdir(parents=True, exist_ok=True)
         current = {"ontology": self.bundle.ontology.read_text(encoding="utf-8"),
@@ -387,14 +427,16 @@ class RevisionChecker:
                                   vocabulary=vocabulary)
             self.checker = AnswerChecker(self.bundle, self.case, score_vocabulary=self.score_vocabulary,
                                          defer_gold=self.defer_gold)
+            self.prompt_stale = True   # the answering model must see the revised files from the next round
             if before is not None:
                 after = self.checker.generated(answer)
                 entry["answer_after"] = {"loop_conforms": bool(after["conforms"]), "gold_conforms": gold}
         self.revisions.append(entry)
 
         if entry["decision"] == "revised":
-            return (f"The SHACL author revised the files (revision {number}); they passed its tests and are "
-                    "used from now on.")
+            return (f"The SHACL author revised the files (revision {number}); they passed its tests. The "
+                    "ontology and SHACL in your instructions are now the revised files: use the revised "
+                    "ontology's names in your next answer. Your answer is checked with the revised files.")
         if entry["decision"] == "keep":
             explanation = " ".join(entry.get("explanation", "").split())[-400:]
             return f"The SHACL author kept the files unchanged: {explanation}"
@@ -427,7 +469,8 @@ def revision_summary(choices, revisions, final_shapes=None):
     disagreements = [c for c in judged if c["loop_conforms"] != c["gold_conforms"]]
     return {
         "n_replies_judged": len(judged),
-        "n_requests": len(revisions),
+        "n_requests": sum(r["decision"] != "ignored" for r in revisions),
+        "n_requests_ignored": sum(r["decision"] == "ignored" for r in revisions),   # over the limit
         "n_requests_right": sum(c["right_choice"] for c in requests),
         "n_requests_unneeded": sum(not c["right_choice"] for c in requests),
         "n_missed": sum(c["choice"] == "no_request" for c in disagreements),

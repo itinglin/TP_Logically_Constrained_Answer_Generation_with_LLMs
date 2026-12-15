@@ -142,6 +142,36 @@ def test_offline_missing_mapping_is_pending_without_a_request(tmp_path):
     assert registry.new_calls == 0
 
 
+def test_equivalent_ontology_reuse_is_opt_in_and_does_not_transfer_shape_claims(tmp_path, monkeypatch):
+    source, bundle, expected = setup_registry(tmp_path)
+    monkeypatch.setenv("MAKI_API_KEY", "offline-fixture")
+    def fake(source_path, reference_path, output, **kwargs):
+        return offline_call_c(source_path, reference_path, output, shacl_path=kwargs["shacl_path"],
+                              llm=kwargs["llm"], response_text=json.dumps(expected))
+    monkeypatch.setattr(pipeline, "call_c", fake)
+    llm, cache = {"model": "offline", "temperature": 0}, tmp_path / "cache"
+    first = pipeline.MappingRegistry(source, cache, llm, True)
+    assert first.resolve(bundle)[0]
+    revised = source / "revision"
+    revised.mkdir()
+    Graph().parse(bundle / "Ontology.ttl", format="turtle").serialize(destination=revised / "Ontology.ttl", format="turtle")
+    (revised / "SHACL.ttl").write_text("<urn:new> <urn:rule> <urn:changed> .")
+    conservative = pipeline.MappingRegistry(source, cache, llm)
+    assert conservative.resolve(revised)[0] is None
+    scoped = pipeline.MappingRegistry(source, cache, llm, reuse_equivalent_ontology=True)
+    donor, _ = scoped.resolve(bundle)
+    transferred, record = scoped.resolve(revised)
+    assert transferred["mapping"] == donor["mapping"]
+    assert record["ontology_graph_isomorphic"] is True
+    assert record["shape_correspondences_transferred"] is False
+    assert record["placement_reviewed"] is False and record["llm_mapping_valid"] is None
+    assert scoped.new_calls == 0
+    (revised / "Ontology.ttl").write_text((bundle / "Ontology.ttl").read_text() + '\n<urn:new> <urn:meaning> <urn:changed> .')
+    fresh = pipeline.MappingRegistry(source, cache, llm, reuse_equivalent_ontology=True)
+    fresh.resolve(bundle)
+    assert fresh.resolve(revised)[0] is None
+
+
 def test_pending_mapping_is_excluded_from_score_denominator_and_conditions_stay_separate():
     base = {"dataset": "main", "model": "model", "variant": "C", "wording": "pv1", "difficulty": "Hard",
             "condition": "verified", "shape_model": "model", "shape_run": "run", "gold_conforms": None}
@@ -254,6 +284,38 @@ def test_answer_facts_cannot_replace_trusted_facts_in_gold_input(tmp_path, monke
     assert result["gold_conforms"] is True and result["task_correct"] is True
     assert len(calls) == 1
     assert (tmp_path / "answers/example/gold_data.ttl").exists()
+    assert "strict_task_correct" not in result   # one score only
+
+
+def test_changed_capacity_in_the_answer_does_not_change_the_score(tmp_path, monkeypatch):
+    evaluator, case, meta, _ = fake_evaluator(tmp_path, monkeypatch)
+    entry, record = evaluator.registry.resolve(tmp_path)
+    entry["mapping"]["property_mappings"].append({"source_uri": "https://source.example/#capacity",
+        "target_uri": "http://example.org/bookshelf#capacity", "status": "mapped", "direction": "same"})
+    result = evaluator.score(meta, case, "RDF answer", tmp_path, "changed-capacity")
+    assert result["gold_conforms"] is result["task_correct"] is True
+    assert (tmp_path / "answers/changed-capacity/raw_answer.ttl").exists()
+
+
+def test_saved_gold_cache_requires_equal_graphs_and_consistent_verdicts(tmp_path):
+    connected = tmp_path / "old"
+    artifact = connected / "answers/case"
+    artifact.mkdir(parents=True)
+    graph = Graph().parse(data="<urn:b> <urn:on> <urn:s> .", format="turtle")
+    graph.serialize(destination=artifact / "gold_data.ttl", format="turtle")
+    row = {"gold_conforms": True, "artifact_path": "answers/case",
+           "details": {"violations": [], "raw_report": "conforms"}}
+    path = connected / "gold_details.jsonl"
+    path.write_text(json.dumps(row) + "\n")
+    evaluator = pipeline.Evaluator.__new__(pipeline.Evaluator)
+    evaluator.gold_cache = {}
+    assert evaluator.reuse_gold(connected) == 1
+    assert frozenset(graph) in evaluator.gold_cache
+    assert frozenset(Graph().parse(data="<urn:b> <urn:on> <urn:other> .", format="turtle")) not in evaluator.gold_cache
+    row["gold_conforms"] = False
+    path.write_text(json.dumps(row) + "\n")
+    with pytest.raises(ValueError, match="verdict and report disagree"):
+        evaluator.reuse_gold(connected)
 
 
 def test_broken_gold_shapes_are_not_counted_as_answer_rule_violations(tmp_path, monkeypatch):

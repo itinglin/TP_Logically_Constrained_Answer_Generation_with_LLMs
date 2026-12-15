@@ -1,0 +1,691 @@
+The quoted sentence "The SHACL correctly identifies the constraints. The issue is in the problem data itself which creates a logical contradiction. No revision of SHACL is needed; the problem is unsolvable as defined." is not part of the provided rules text. The rules text defines a set of constraints for a book-assignment problem. Rule 8 states: "If no assignment satisfies all rules at the same time, explain why, and end your reply with a last line that contains only the word UNSOLVABLE."
+
+The prompt asks me to model the rules and write SHACL shapes to check if an *answer* follows the rules. It does not ask me to solve a specific instance of the problem, nor does it provide a specific problem instance (specific books, shelves, capacities, etc.) that might be unsolvable. The "UNSOLVABLE" instruction in Rule 8 applies to the *solver* of a specific instance if no solution exists. My task is to provide the ontology and SHACL shapes that *define* the rules, and test cases that demonstrate the shapes work correctly on valid and invalid examples.
+
+The previous response provided the ontology, SHACL, and tests. The user's message seems to be a feedback loop where a hypothetical solver claimed the *problem* was unsolvable, but since no specific problem data was given in the prompt to solve, this claim is vacuous or refers to a misunderstanding of the task. The task is to *define* the rules, not to solve a specific instance. The SHACL shapes I provided are correct for checking any given answer graph against the rules.
+
+However, I must double-check my SHACL logic for correctness, especially regarding Rule 3 (compatible topics) and Rule 7 (series).
+
+**Reviewing Rule 3:**
+"All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+My previous SHACL for Rule 3:
+```sparql
+FILTER NOT EXISTS {
+    ?topic1 book:parentTopic ?p1 .
+    ?topic2 book:parentTopic ?p2 .
+    FILTER(?p1 = ?p2)
+}
+FILTER NOT EXISTS {
+    ?topic1 book:parentTopic ?topic2 .
+}
+FILTER NOT EXISTS {
+    ?topic2 book:parentTopic ?topic1 .
+}
+```
+This checks if they are *incompatible*. It fails (reports violation) if they are NOT compatible.
+Compatibility conditions:
+1. `?topic1 = ?topic2` (handled by `FILTER(?topic1 != ?topic2)` in the main query, so we only check distinct topics).
+2. `?topic1` is parent of `?topic2` OR `?topic2` is parent of `?topic1`.
+3. `?topic1` and `?topic2` have the same parent.
+
+My `FILTER NOT EXISTS` blocks check for the *absence* of these conditions. If *none* of the compatibility conditions hold, the `FILTER NOT EXISTS` blocks all pass (i.e., the conditions are false), so the `SELECT $this` returns a result, triggering a violation. This logic seems correct.
+
+**Reviewing Rule 7:**
+"Books of the same series must be shelved together" AND "A shelf that holds a book of a series may only hold books that belong to a series."
+
+My previous SHACL had two shapes for Rule 7.
+1. `book:SeriesTogetherShape`: Checks if two books of the same series are on different shelves.
+2. `book:SeriesShelfShape`: Checks if a shelf has a book with a series and another book *without* a series.
+
+This looks correct.
+
+**Reviewing Rule 9:**
+"Topics and their parent topics". The rule lists specific topics. The ontology should define the hierarchy. The SHACL check I wrote ensures that if a topic has a parent, that parent is an instance of `book:Topic`. This is a basic integrity check. The rule text implies the hierarchy is fixed (Biology -> MolecularBiology, etc.). However, the prompt says "Do not declare books, shelves, topics or series: they belong to the answers." This means the *specific* topics (Biology, Chemistry, etc.) are not named individuals in the ontology, but rather instances created in the answer graph. The ontology defines the *class* `book:Topic` and the property `book:parentTopic`. The SHACL check ensures structural integrity of the topic hierarchy provided in the answer. This is appropriate.
+
+**Potential Issue:**
+The prompt says: "Do not declare books, shelves, topics or series: they belong to the answers."
+My ontology declares `book:Topic`, `book:Book`, etc. as *classes*. This is correct. It does *not* declare individuals like `book:Biology`. This is correct.
+
+**Potential Issue with Rule 5 and 6 defaults:**
+Rule 5: "A book without a size is :Normal. A shelf without a size is not :Oversized."
+Rule 6: "A book without :isRare is not rare. A shelf without a collection is not :Special."
+
+My SHACL for Rule 5:
+```sparql
+$this book:bookSize book:Large .
+$this book:storedOn ?shelf .
+FILTER NOT EXISTS {
+    ?shelf book:shelfSize book:Oversized .
+}
+```
+This only triggers if the book *is* Large. If the book has no size, it is Normal, so no constraint is violated. This is correct.
+
+My SHACL for Rule 6:
+```sparql
+$this book:isRare true .
+$this book:storedOn ?shelf .
+FILTER NOT EXISTS {
+    ?shelf book:collection book:Special .
+}
+```
+This only triggers if the book *is* Rare. If the book has no `isRare` or `isRare false`, it is not rare, so no constraint is violated. This is correct.
+
+**Conclusion:**
+The files appear correct. The "UNSOLVABLE" message in the prompt is likely a distractor or a result of a previous interaction where a specific (unsolvable) instance was tested. Since I am asked to "Decide yourself... whether your files need a change", and the rules themselves are satisfiable (e.g., one book, one shelf, one topic), the ontology and SHACL are valid.
+
+I will keep the files as they are, but I will ensure the tests are robust. I will re-verify the "Rule 9 invalid" test.
+In the "Rule 9 invalid" test, I used `book:series1` as a parent topic. `book:series1` is an instance of `book:Series`, not `book:Topic`. The SHACL check `FILTER NOT EXISTS { ?parent a book:Topic . }` will correctly flag this.
+
+One minor improvement: The prompt asks for "exactly these three sections". I will output them again to be safe, ensuring no typos.
+
+### ONTOLOGY
+```turtle
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix book: <http://example.org/bookshelf#> .
+
+book: a owl:Ontology .
+
+# Classes
+book:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+book:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf for storing books." .
+
+book:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+book:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+book:Size a owl:Class ;
+    rdfs:label "Size" ;
+    rdfs:comment "Size of a book or shelf." .
+
+book:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "Collection type of a shelf." .
+
+# Object Properties
+book:bookTopic a owl:ObjectProperty ;
+    rdfs:label "bookTopic" ;
+    rdfs:comment "The topic of a book." ;
+    rdfs:domain book:Book ;
+    rdfs:range book:Topic .
+
+book:storedOn a owl:ObjectProperty ;
+    rdfs:label "storedOn" ;
+    rdfs:comment "The shelf where a book is stored." ;
+    rdfs:domain book:Book ;
+    rdfs:range book:Shelf .
+
+book:series a owl:ObjectProperty ;
+    rdfs:label "series" ;
+    rdfs:comment "The series a book belongs to." ;
+    rdfs:domain book:Book ;
+    rdfs:range book:Series .
+
+book:shelfSize a owl:ObjectProperty ;
+    rdfs:label "shelfSize" ;
+    rdfs:comment "The size of a shelf." ;
+    rdfs:domain book:Shelf ;
+    rdfs:range book:Size .
+
+book:collection a owl:ObjectProperty ;
+    rdfs:label "collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    rdfs:domain book:Shelf ;
+    rdfs:range book:Collection .
+
+book:parentTopic a owl:ObjectProperty ;
+    rdfs:label "parentTopic" ;
+    rdfs:comment "The parent topic of a topic." ;
+    rdfs:domain book:Topic ;
+    rdfs:range book:Topic .
+
+book:bookSize a owl:ObjectProperty ;
+    rdfs:label "bookSize" ;
+    rdfs:comment "The size of a book." ;
+    rdfs:domain book:Book ;
+    rdfs:range book:Size .
+
+# Datatype Properties
+book:isRare a owl:DatatypeProperty ;
+    rdfs:label "isRare" ;
+    rdfs:comment "Whether a book is rare." ;
+    rdfs:domain book:Book ;
+    rdfs:range xsd:boolean .
+
+book:capacity a owl:DatatypeProperty ;
+    rdfs:label "capacity" ;
+    rdfs:comment "The capacity of a shelf." ;
+    rdfs:domain book:Shelf ;
+    rdfs:range xsd:nonNegativeInteger .
+
+# Named Individuals
+book:Normal a book:Size ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+book:Large a book:Size ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+book:Oversized a book:Size ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+book:General a book:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+book:Special a book:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+
+# OWL Axioms
+
+# Rule 1: Every book has exactly one topic
+book:Book rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty book:bookTopic ;
+    owl:cardinality 1 ;
+    rdfs:comment "Rule 1"
+] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+book:Book rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty book:storedOn ;
+    owl:cardinality 1 ;
+    rdfs:comment "Rule 2"
+] .
+
+# Rule 4: Shelf capacity (exactly one non-negative integer)
+book:Shelf rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty book:capacity ;
+    owl:cardinality 1 ;
+    rdfs:comment "Rule 4"
+] .
+```
+### SHACL
+```turtle
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix book: <http://example.org/bookshelf#> .
+
+# Rule 3: A shelf contains books of compatible topics
+book:ShelfShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 book:storedOn $this .
+                ?book2 book:storedOn $this .
+                ?book1 book:bookTopic ?topic1 .
+                ?book2 book:bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                FILTER(?topic1 != ?topic2)
+                # Check if they are NOT compatible
+                # Compatible if same parent, or one is parent of other
+                FILTER NOT EXISTS {
+                    ?topic1 book:parentTopic ?p1 .
+                    ?topic2 book:parentTopic ?p2 .
+                    FILTER(?p1 = ?p2)
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 book:parentTopic ?topic2 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic2 book:parentTopic ?topic1 .
+                }
+            }
+        """ ;
+        sh:description "Rule 3"
+    ] .
+
+# Rule 4: Shelf capacity
+book:ShelfCapacityShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:capacity ?cap .
+                {
+                    SELECT $this (COUNT(?book) AS ?count) WHERE {
+                        ?book book:storedOn $this .
+                    } GROUP BY $this
+                }
+                FILTER(?count > ?cap)
+            }
+        """ ;
+        sh:description "Rule 4"
+    ] .
+
+# Rule 5: Large books must be stored on oversized shelves
+book:LargeBookShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:bookSize book:Large .
+                $this book:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf book:shelfSize book:Oversized .
+                }
+            }
+        """ ;
+        sh:description "Rule 5"
+    ] .
+
+# Rule 6: Rare books must be stored in the special collection
+book:RareBookShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:isRare true .
+                $this book:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf book:collection book:Special .
+                }
+            }
+        """ ;
+        sh:description "Rule 6"
+    ] .
+
+# Rule 7: Books of the same series must be shelved together
+book:SeriesTogetherShape a sh:NodeShape ;
+    sh:targetClass book:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:series ?series .
+                $this book:storedOn ?shelf1 .
+                ?otherBook book:series ?series .
+                ?otherBook book:storedOn ?shelf2 .
+                FILTER($this != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """ ;
+        sh:description "Rule 7"
+    ] .
+
+# Rule 7 (part 2): A shelf that holds a book of a series may only hold books that belong to a series.
+book:SeriesShelfShape a sh:NodeShape ;
+    sh:targetClass book:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 book:storedOn $this .
+                ?book1 book:series ?series1 .
+                ?book2 book:storedOn $this .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 book:series ?series2 .
+                }
+            }
+        """ ;
+        sh:description "Rule 7"
+    ] .
+
+# Rule 9: Topics and their parent topics
+# The rule implies that if a topic has a parent, that parent must be a Topic.
+# We add a SPARQL constraint to ensure that any object of book:parentTopic is an instance of book:Topic.
+book:TopicShape a sh:NodeShape ;
+    sh:targetClass book:Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX book: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this book:parentTopic ?parent .
+                FILTER NOT EXISTS {
+                    ?parent a book:Topic .
+                }
+            }
+        """ ;
+        sh:description "Rule 9"
+    ] .
+```
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 1 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:bookTopic book:topic2 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+book:topic2 a book:Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 2 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 ;
+    book:storedOn book:shelf2 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:shelf2 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:book2 a book:Book ;
+    book:bookTopic book:topic2 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "2"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+book:topic2 a book:Topic ;
+    book:parentTopic book:topic1 .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:book2 a book:Book ;
+    book:bookTopic book:topic2 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "2"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+book:topic2 a book:Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:book2 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:bookSize book:Large ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger ;
+    book:shelfSize book:Oversized .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:bookSize book:Large ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger ;
+    book:shelfSize book:Normal .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:isRare true ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger ;
+    book:collection book:Special .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:isRare true ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger ;
+    book:collection book:General .
+
+book:topic1 a book:Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:series book:series1 ;
+    book:storedOn book:shelf1 .
+
+book:book2 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:series book:series1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "2"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+book:series1 a book:Series .
+```
+
+#### Rule 7 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:series book:series1 ;
+    book:storedOn book:shelf1 .
+
+book:book2 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:series book:series1 ;
+    book:storedOn book:shelf2 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:shelf2 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic .
+book:series1 a book:Series .
+```
+
+#### Rule 9 valid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic ;
+    book:parentTopic book:topic2 .
+
+book:topic2 a book:Topic .
+```
+
+#### Rule 9 invalid
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+book:book1 a book:Book ;
+    book:bookTopic book:topic1 ;
+    book:storedOn book:shelf1 .
+
+book:shelf1 a book:Shelf ;
+    book:capacity "1"^^xsd:nonNegativeInteger .
+
+book:topic1 a book:Topic ;
+    book:parentTopic book:series1 .
+
+book:series1 a book:Series .
+```
+KEEP

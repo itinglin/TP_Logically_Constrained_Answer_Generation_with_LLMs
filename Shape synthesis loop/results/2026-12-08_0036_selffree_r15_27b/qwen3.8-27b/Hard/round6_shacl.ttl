@@ -1,0 +1,155 @@
+@prefix ex: <http://example.org/ontology#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+ex:Rule1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:description "Rule 1"
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+ex:Rule2Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:property [
+        sh:path ex:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:description "Rule 2"
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?shelf WHERE {
+                ?book1 ex:storedOn ?shelf .
+                ?book2 ex:storedOn ?shelf .
+                ?book1 ex:bookTopic ?topic1 .
+                ?book2 ex:bookTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    { ?topic1 = ?topic2 }
+                    UNION
+                    { ?topic1 ex:parentTopic* ?topic2 }
+                    UNION
+                    { ?topic2 ex:parentTopic* ?topic1 }
+                    UNION
+                    { ?topic1 ex:parentTopic ?p . ?topic2 ex:parentTopic ?p }
+                }
+            }
+        """
+        sh:message "Books on the same shelf have incompatible topics."
+    ] ;
+    sh:description "Rule 3" .
+
+# Rule 4: Shelf capacity
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?shelf WHERE {
+                ?shelf ex:capacity ?cap .
+                {
+                    SELECT ?shelf (COUNT(?book) AS ?count) WHERE {
+                        ?book ex:storedOn ?shelf .
+                    } GROUP BY ?shelf
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+        sh:message "Shelf capacity exceeded."
+    ] ;
+    sh:description "Rule 4" .
+
+# Rule 5: Large books must be stored on oversized shelves
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?book WHERE {
+                ?book ex:bookSize ex:Large .
+                ?book ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:shelfSize ex:Oversized .
+                }
+            }
+        """
+        sh:message "Large book stored on non-oversized shelf."
+    ] ;
+    sh:description "Rule 5" .
+
+# Rule 6: Rare books must be stored in the special collection
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?book WHERE {
+                ?book ex:isRare true .
+                ?book ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf ex:collection ex:Special .
+                }
+            }
+        """
+        sh:message "Rare book stored on non-special shelf."
+    ] ;
+    sh:description "Rule 6" .
+
+# Rule 7a: Books of the same series must be shelved together
+ex:Rule7aShape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?book WHERE {
+                ?book ex:series ?series .
+                ?book ex:storedOn ?shelf1 .
+                ?otherBook ex:series ?series .
+                ?otherBook ex:storedOn ?shelf2 .
+                FILTER(?book != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+        sh:message "Books of the same series are on different shelves."
+    ] ;
+    sh:description "Rule 7" .
+
+# Rule 7b: A shelf that holds a book of a series may only hold books that belong to a series
+ex:Rule7bShape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX ex: <http://example.org/ontology#>
+            SELECT ?shelf WHERE {
+                ?book1 ex:storedOn ?shelf .
+                ?book1 ex:series ?s1 .
+                ?book2 ex:storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?book2 ex:series ?s2 .
+                }
+            }
+        """
+        sh:message "Shelf with series books also holds non-series books."
+    ] ;
+    sh:description "Rule 7" .
+
+# Rule 9: Topics and their parent topics
+ex:Rule9Shape a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:property [
+        sh:path ex:parentTopic ;
+        sh:targetClass ex:Topic ;
+        sh:description "Rule 9"
+    ] .

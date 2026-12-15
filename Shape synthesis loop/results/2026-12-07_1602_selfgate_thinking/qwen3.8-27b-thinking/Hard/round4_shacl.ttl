@@ -1,0 +1,132 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :bookTopic ;
+    sh:minCount 1 ;
+    sh:maxCount 1
+  ] ;
+  sh:description "Rule 1"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:property [
+    sh:path :storedOn ;
+    sh:minCount 1 ;
+    sh:maxCount 1
+  ] ;
+  sh:description "Rule 2"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Shelf ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        ?b1 :storedOn $this .
+        ?b2 :storedOn $this .
+        ?b1 :bookTopic ?t1 .
+        ?b2 :bookTopic ?t2 .
+        FILTER(?b1 != ?b2)
+        FILTER(?t1 != ?t2)
+        FILTER NOT EXISTS { ?t2 :ParentTopic ?t1 . }
+        FILTER NOT EXISTS { ?t1 :ParentTopic ?t2 . }
+        FILTER NOT EXISTS { ?t1 :ParentTopic ?p . ?t2 :ParentTopic ?p . }
+      }
+    """
+  ] ;
+  sh:description "Rule 3"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Shelf ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        $this :capacity ?cap .
+        { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b :storedOn ?shelf } GROUP BY ?shelf }
+        FILTER(?shelf = $this)
+        FILTER(?count > ?cap)
+      }
+    """
+  ] ;
+  sh:description "Rule 4"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        $this :bookSize :Large .
+        $this :storedOn ?shelf .
+        FILTER NOT EXISTS { ?shelf :shelfSize :Oversized . }
+      }
+    """
+  ] ;
+  sh:description "Rule 5"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        $this :isRare true .
+        $this :storedOn ?shelf .
+        FILTER NOT EXISTS { ?shelf :collection :Special . }
+      }
+    """
+  ] ;
+  sh:description "Rule 6"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Book ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        {
+          $this :series ?s .
+          $this :storedOn ?shelf1 .
+          ?other :series ?s .
+          ?other :storedOn ?shelf2 .
+          FILTER($this != ?other)
+          FILTER(?shelf1 != ?shelf2)
+        }
+        UNION
+        {
+          ?seriesBook :storedOn ?shelf .
+          ?seriesBook :series ?_ .
+          $this :storedOn ?shelf .
+          FILTER NOT EXISTS { $this :series ?_ }
+        }
+      }
+    """
+  ] ;
+  sh:description "Rule 7"
+] .
+
+[ a sh:NodeShape ;
+  sh:targetClass :Topic ;
+  sh:sparql [
+    sh:select """
+      PREFIX : <http://example.org/bookshelf#>
+      SELECT $this WHERE {
+        $this :ParentTopic+ $this .
+      }
+    """
+  ] ;
+  sh:description "Rule 9"
+] .

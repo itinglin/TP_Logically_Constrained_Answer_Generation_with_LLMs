@@ -49,4 +49,4 @@ review. They make zero API calls. The expected converted placement counts are
 12 and 11. Missing/multiple placements remain missing/multiple; unknown IDs fail.
 They do not add trusted facts, run Gold SHACL or establish answer correctness.
 
-See [the pipeline guide](../../PIPELINE.md) for boundaries and next steps.
+See [the evaluation README](../../README.md) for boundaries and next steps.

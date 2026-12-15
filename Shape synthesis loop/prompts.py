@@ -678,7 +678,9 @@ def parse_reply(text, naming, concepts, verifier_level=3, difficulty="Hard", nee
             sections["spec_info"] = {"stage": "spec_format", "spec": None, "rules": [], "stats": None}
 
     keys = concept_keys(concepts)
-    if naming == "fixed":
+    if naming == "free" and not need_mapping:
+        sections["mapping"] = None
+    elif naming == "fixed":
         sections["mapping"] = {"namespace": GOLD_NS, "terms": {k: k for k in keys}}
     elif need_mapping and sections.get("mapping"):
         try:

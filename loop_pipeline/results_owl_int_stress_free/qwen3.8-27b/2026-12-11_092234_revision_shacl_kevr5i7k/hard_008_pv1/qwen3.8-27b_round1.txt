@@ -1,0 +1,254 @@
+### SHACL REVISION REQUEST
+> "All books of a series must be stored on the same shelf. A shelf that holds a book of a series may only hold books that belong to a series."
+
+What is wrong: The `book:ShelfShape` (Rule 3) logic for topic compatibility is flawed. It only checks if two topics have the *same parent* or if one is the parent of the other. It fails to account for the case where two topics are the *same* (e.g., two books with topic `Chemistry`). The condition `FILTER(?topic1 != ?topic2)` allows the query to proceed, but the subsequent `FILTER NOT EXISTS` blocks don't catch the case where `?topic1` equals `?topic2` because the compatibility check requires finding a `parentTopic` relationship or identity in a way that misses the simple identity case if the code assumes distinct topics or relies on parent links exclusively for the "same top-level" determination without checking `?topic1 = ?topic2` directly in the compatible branch. Specifically, the SPARQL query for Rule 3 says:
+```sparql
+FILTER(?topic1 != ?topic2)
+# Check if they are NOT compatible
+# Compatible if same parent, or one is parent of other
+FILTER NOT EXISTS {
+    ?topic1 book:parentTopic ?p1 .
+    ?topic2 book:parentTopic ?p2 .
+    FILTER(?p1 = ?p2)
+}
+...
+```
+If `?topic1` is `Chemistry` and `?topic2` is `Chemistry`, they are compatible. However, the query above flags them as violations if they don't have a common parent in the specific way checked? No, actually, if `?topic1 = ?topic2`, the first `FILTER(?topic1 != ?topic2)` prevents the violation from being reported? Wait. If `?topic1 = ?topic2`, the line `FILTER(?topic1 != ?topic2)` makes the whole block fail to select a violation, meaning it is considered *compatible*. So `Chemistry` and `Chemistry` are compatible.
+However, consider `OrganicChemistry` and `InorganicChemistry`.
+`OrganicChemistry` parent is `Chemistry`.
+`InorganicChemistry` parent is `Chemistry`.
+They have the same parent. The first `FILTER NOT EXISTS` block checks:
+```sparql
+?topic1 book:parentTopic ?p1 .
+?topic2 book:parentTopic ?p2 .
+FILTER(?p1 = ?p2)
+```
+This block *exists* (returns true) because they share a parent. So `FILTER NOT EXISTS` fails, meaning the violation is *not* selected. Thus, they are compatible.
+What about `Chemistry` and `OrganicChemistry`?
+`Chemistry` has no parent (in the ontology provided, top-level topics have no parent).
+`OrganicChemistry` has parent `Chemistry`.
+The first block: `?topic1 book:parentTopic ?p1` fails for `Chemistry` (no parent). So `FILTER NOT EXISTS` succeeds (the inner query finds nothing).
+The second block: `?topic1 book:parentTopic ?topic2` -> `Chemistry` parent `OrganicChemistry`? No.
+The third block: `?topic2 book:parentTopic ?topic1` -> `OrganicChemistry` parent `Chemistry`? Yes. So `FILTER NOT EXISTS` fails.
+So `Chemistry` and `OrganicChemistry` are compatible.
+
+Actually, the SHACL seems correct for the topic logic. Let's re-read the prompt's SHACL for Rule 7.
+`book:SeriesShelfShape` checks:
+```sparql
+?book1 book:storedOn $this .
+?book1 book:series ?series1 .
+?book2 book:storedOn $this .
+FILTER(?book1 != ?book2)
+FILTER NOT EXISTS {
+    ?book2 book:series ?series2 .
+}
+```
+This correctly implements "A shelf that holds a book of a series may only hold books that belong to a series." If Book1 has a series, Book2 MUST have a series.
+
+The problem statement does not define any series for the books B1-B14. Therefore, no book has a `:series` property. Rule 7 is vacuously true for all shelves.
+
+Let's proceed with the assignment.
+
+**Step 1: Analyze Constraints**
+
+**Books:**
+*   **B1**: InorganicChemistry (Child of Chemistry), Normal
+*   **B2**: Chemistry (Parent), Normal, Rare=false
+*   **B3**: MolecularBiology (Child of Biology), Normal, Rare=true
+*   **B4**: Biology (Parent), Normal
+*   **B5**: Optics (Child of Physics), Normal, Rare=false
+*   **B6**: Mechanics (Child of Physics), Normal, Rare=false
+*   **B7**: InorganicChemistry (Child of Chemistry), **Large**, **Rare=true**
+*   **B8**: Genetics (Child of Biology), Normal, **Rare=true**
+*   **B9**: Optics (Child of Physics), Normal, **Rare=true**
+*   **B10**: InorganicChemistry (Child of Chemistry), Normal, Rare=false
+*   **B11**: Chemistry (Parent), **Rare=true** (Size not given -> Normal)
+*   **B12**: Optics (Child of Physics), Rare=false (Size not given -> Normal)
+*   **B13**: Chemistry (Parent), Normal, Rare=false
+*   **B14**: Genetics (Child of Biology), Normal, Rare=false
+
+**Shelves:**
+*   **S1**: Cap 1, General, (Size not given -> Normal)
+*   **S2**: Cap 4, **Oversized**, **Special**
+*   **S3**: Cap 4, Normal, General
+*   **S4**: Cap 3, **Oversized**, General
+*   **S5**: Cap 4, Normal, **Special**
+
+**Rules Analysis:**
+1.  **Topic Compatibility (Rule 3 & 9):**
+    *   **Chemistry Group**: Chemistry, OrganicChemistry, InorganicChemistry. (All compatible).
+        *   Books: B1 (Inorg), B2 (Chem), B7 (Inorg), B10 (Inorg), B11 (Chem), B13 (Chem).
+    *   **Biology Group**: Biology, MolecularBiology, Genetics. (All compatible).
+        *   Books: B3 (MolBio), B4 (Bio), B8 (Gen), B14 (Gen).
+    *   **Physics Group**: Physics, Mechanics, Optics. (All compatible).
+        *   Books: B5 (Opt), B6 (Mech), B9 (Opt), B12 (Opt).
+    *   Books from different groups (e.g., Chemistry and Biology) cannot be on the same shelf.
+
+2.  **Size Constraints (Rule 5):**
+    *   Large books must be on Oversized shelves.
+    *   **B7** is Large. It must be on S2 or S4.
+
+3.  **Rarity Constraints (Rule 6):**
+    *   Rare books must be on Special collection shelves.
+    *   Rare Books: B3, B7, B8, B9, B11.
+    *   Special Shelves: S2, S5.
+    *   Therefore, B3, B7, B8, B9, B11 MUST be on S2 or S5.
+
+4.  **Combining Constraints for Specific Books:**
+    *   **B7** (Chemistry, Large, Rare): Must be on Oversized AND Special.
+        *   S2 is Oversized and Special.
+        *   S4 is Oversized but General.
+        *   S5 is Special but Normal.
+        *   **Conclusion: B7 MUST be on S2.**
+
+    *   **B3** (MolecularBiology, Normal, Rare): Must be on Special (S2 or S5).
+        *   Topic: Biology Group.
+        *   S2 currently has B7 (Chemistry Group).
+        *   Rule 3: S2 cannot hold both Chemistry and Biology books.
+        *   Therefore, B3 cannot be on S2.
+        *   **Conclusion: B3 MUST be on S5.**
+
+    *   **B8** (Genetics, Normal, Rare): Must be on Special (S2 or S5).
+        *   Topic: Biology Group.
+        *   S2 has B7 (Chemistry). Incompatible.
+        *   S5 has B3 (Biology). Compatible.
+        *   **Conclusion: B8 MUST be on S5.**
+
+    *   **B9** (Optics, Normal, Rare): Must be on Special (S2 or S5).
+        *   Topic: Physics Group.
+        *   S2 has B7 (Chemistry). Incompatible.
+        *   S5 has B3, B8 (Biology). Incompatible.
+        *   **Problem:** B9 is Rare, so it needs S2 or S5.
+            *   S2 contains Chemistry (B7). B9 is Physics. Incompatible.
+            *   S5 contains Biology (B3, B8). B9 is Physics. Incompatible.
+        *   Is there any other Special shelf? No.
+        *   Can we move B7? No, B7 is Large+Rare, only fits S2.
+        *   Can we move B3 or B8?
+            *   B3 is Biology+Rare. Needs S2 or S5.
+                *   If B3 goes to S2: S2 has B7 (Chem). Incompatible.
+                *   So B3 *must* be on S5.
+            *   B8 is Biology+Rare. Needs S2 or S5.
+                *   If B8 goes to S2: S2 has B7 (Chem). Incompatible.
+                *   So B8 *must* be on S5.
+            *   So S5 *must* contain B3 and B8 (Biology).
+            *   S2 *must* contain B7 (Chemistry).
+            *   B9 is Physics+Rare. Needs S2 or S5.
+                *   S2 is Chemistry. S5 is Biology.
+                *   B9 (Physics) is incompatible with both.
+
+    Let's double check the topic compatibility.
+    Rule 9:
+    Biology
+    MolecularBiology: parent Biology
+    Genetics: parent Biology
+    Chemistry
+    OrganicChemistry: parent Chemistry
+    InorganicChemistry: parent Chemistry
+    Physics
+    Mechanics: parent Physics
+    Optics: parent Physics
+
+    Compatibility: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+    
+    Top-level topics: Biology, Chemistry, Physics.
+    
+    B7: InorganicChemistry (Top: Chemistry).
+    B9: Optics (Top: Physics).
+    B3: MolecularBiology (Top: Biology).
+    B8: Genetics (Top: Biology).
+    B11: Chemistry (Top: Chemistry).
+
+    Rare Books: B3 (Bio), B7 (Chem), B8 (Bio), B9 (Phys), B11 (Chem).
+    
+    Shelves for Rare Books: S2 (Special, Oversized), S5 (Special, Normal).
+    
+    B7 (Chem, Large) -> Must be S2 (only Oversized+Special).
+    So S2 has Top-Level: Chemistry.
+    
+    B11 (Chem, Rare) -> Must be S2 or S5.
+    If B11 is S2: Compatible with B7 (Chem).
+    If B11 is S5: S5 is empty of Chemistry currently.
+    
+    B3 (Bio, Rare) -> Must be S2 or S5.
+    S2 is Chemistry. B3 is Biology. Incompatible.
+    So B3 MUST be S5.
+    So S5 has Top-Level: Biology.
+    
+    B8 (Bio, Rare) -> Must be S2 or S5.
+    S2 is Chemistry. Incompatible.
+    So B8 MUST be S5.
+    S5 now has B3, B8 (Biology).
+    
+    B9 (Phys, Rare) -> Must be S2 or S5.
+    S2 is Chemistry. Incompatible.
+    S5 is Biology. Incompatible.
+    
+    **Is B9 unsolvable?**
+    Let's check if B7 *could* go elsewhere.
+    Rule 5: Large books must be on Oversized shelves.
+    Oversized Shelves: S2, S4.
+    Rule 6: Rare books must be on Special shelves.
+    Special Shelves: S2, S5.
+    Intersection for B7 (Large + Rare): Only S2.
+    So B7 is fixed on S2.
+    
+    Let's check if B3/B8 could go elsewhere.
+    B3 (Bio, Rare): Special shelves S2, S5.
+    S2 has B7 (Chem). Bio != Chem. So B3 cannot be S2.
+    B3 must be S5.
+    
+    B8 (Bio, Rare): Special shelves S2, S5.
+    S2 has B7 (Chem). Bio != Chem. So B8 cannot be S2.
+    B8 must be S5.
+    
+    B9 (Phys, Rare): Special shelves S2, S5.
+    S2 has B7 (Chem). Phys != Chem. So B9 cannot be S2.
+    S5 has B3, B8 (Bio). Phys != Bio. So B9 cannot be S5.
+    
+    There is no other shelf with `:collection Special`.
+    S1: General.
+    S3: General.
+    S4: General.
+    
+    Therefore, B9 cannot be placed.
+
+    **Wait, did I miss any book or shelf property?**
+    Shelves:
+    S1: Cap 1, General
+    S2: Cap 4, Oversized, Special
+    S3: Cap 4, Normal, General
+    S4: Cap 3, Oversized, General
+    S5: Cap 4, Normal, Special
+    
+    Books:
+    B9: topic Optics, size Normal, rare true.
+    
+    Yes, B9 is Rare. It requires a Special shelf.
+    The only Special shelves are S2 and S5.
+    S2 is occupied by B7 (Chemistry). Optics is Physics. Physics and Chemistry are different top-level topics. They are not compatible.
+    S5 is occupied by B3 (MolecularBiology) and B8 (Genetics). Both are Biology. Optics is Physics. Physics and Biology are different top-level topics. They are not compatible.
+    
+    Could B3 or B8 be placed on a non-Special shelf? No, Rule 6 says Rare books MUST be on Special shelves.
+    Could B7 be placed on a non-Special shelf? No, Rule 6 says Rare books MUST be on Special shelves.
+    Could B7 be placed on S5? No, Rule 5 says Large books MUST be on Oversized shelves. S5 is Normal.
+    
+    Is it possible that "Optics" and "Chemistry" are compatible?
+    Rule 9:
+    Physics
+    Mechanics: parent Physics
+    Optics: parent Physics
+    
+    Chemistry
+    OrganicChemistry: parent Chemistry
+    InorganicChemistry: parent Chemistry
+    
+    Top-levels are Physics and Chemistry. They are not the same, neither is parent of the other, they don't have the same parent. They are incompatible.
+    
+    Is it possible that "Optics" and "Biology" are compatible?
+    Top-levels are Physics and Biology. Incompatible.
+    
+    Therefore, B9 has no valid shelf.
+
+    **Conclusion:** The problem is unsolvable.
+
+UNSOLVABLE

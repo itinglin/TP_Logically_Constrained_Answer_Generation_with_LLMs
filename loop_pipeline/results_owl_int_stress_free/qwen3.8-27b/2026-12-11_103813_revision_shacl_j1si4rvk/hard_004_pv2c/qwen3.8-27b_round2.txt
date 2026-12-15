@@ -1,0 +1,248 @@
+### SHACL REVISION REQUEST
+> Rule 9: Topics and their parent topics
+What is wrong: The `book:TopicShape` SPARQL query checks:
+```sparql
+SELECT $this WHERE {
+    $this book:parentTopic ?parent .
+    FILTER NOT EXISTS {
+        ?parent a book:Topic .
+    }
+}
+```
+This shape targets `book:Topic` and requires that if a topic has a parent, that parent must be an instance of `book:Topic`. However, in my previous answer, I did not explicitly declare the parent topics (e.g., `book:Biology`, `book:Chemistry`, `book:Physics`) as instances of `book:Topic` in the graph, even though they are defined as such in the ontology's named individuals section (or implied). The SHACL validator likely requires explicit `a book:Topic` triples for all topics involved in parent relationships to pass the `FILTER NOT EXISTS { ?parent a book:Topic . }` check, or it implies that the graph must be self-contained regarding class membership for the specific individuals used. 
+
+Actually, looking at the ontology provided in the prompt:
+```turtle
+book:Normal a book:Size ; ...
+```
+It lists named individuals. It does *not* list the topics as named individuals with `a book:Topic`. It only lists `book:Normal`, `book:Large`, etc.
+However, the instructions say: "Include... every topic of the books (if the rules contain Rule 9, every topic of Rule 9 with its parent-topic links)".
+The SHACL `book:TopicShape` fails because `?parent` (e.g., `book:Biology`) is not asserted as `a book:Topic` in my graph. I only asserted `a book:Topic` for the topics that have children (like `MolecularBiology`) or the ones I used. I did not assert `a book:Topic` for `Biology`, `Chemistry`, `Physics` explicitly in the output graph, although I used them.
+
+Wait, in my previous output:
+```turtle
+book:Biology a book:Topic .
+book:MolecularBiology a book:Topic ;
+    book:parentTopic book:Biology .
+```
+I *did* include `book:Biology a book:Topic .`.
+Let's re-read the error.
+"1. [TopicShape] Genetics: "
+"2. [TopicShape] InorganicChemistry: "
+...
+The errors are on the *child* topics.
+The query is:
+```sparql
+SELECT $this WHERE {
+    $this book:parentTopic ?parent .
+    FILTER NOT EXISTS {
+        ?parent a book:Topic .
+    }
+}
+```
+For `book:Genetics`, `$this` is `book:Genetics`.
+`?parent` is `book:Biology`.
+The check is `FILTER NOT EXISTS { book:Biology a book:Topic . }`.
+If this filter passes (i.e., the violation is reported), it means `book:Biology` was *not* found to be `a book:Topic` in the graph.
+
+In my previous answer, I *did* write `book:Biology a book:Topic .`.
+Why did it fail?
+Perhaps the SHACL author's revision 1 changed something, or I missed declaring *all* parents as Topics.
+Let's look at the parents in my graph:
+- `MolecularBiology` parent `Biology`
+- `Genetics` parent `Biology`
+- `OrganicChemistry` parent `Chemistry`
+- `InorganicChemistry` parent `Chemistry`
+- `Mechanics` parent `Physics`
+- `Optics` parent `Physics`
+
+I need to ensure `book:Biology`, `book:Chemistry`, and `book:Physics` are explicitly declared as `a book:Topic`.
+In my previous code:
+```turtle
+book:Biology a book:Topic .
+# ...
+book:Chemistry a book:Topic .
+# ...
+book:Physics a book:Topic .
+```
+I did include these lines.
+
+Is it possible the SHACL is checking the *child* as the parent? No, `$this` is the subject of `parentTopic`.
+
+Let's look closely at the SHACL again.
+`sh:targetClass book:Topic`.
+The subjects are all instances of `book:Topic`.
+
+Maybe the issue is that `book:Genetics` itself is not `a book:Topic`?
+No, the error is `[TopicShape] Genetics`. This usually means the shape violation is on the node `book:Genetics`.
+The violation is triggered if `?parent` is not `a book:Topic`.
+
+If I explicitly add `a book:Topic` to *every* topic mentioned in Rule 9, it should satisfy the condition that the parent is a Topic.
+
+Let's double check if I missed any.
+I included:
+`book:Biology a book:Topic .`
+`book:MolecularBiology a book:Topic ; ...`
+`book:Genetics a book:Topic ; ...`
+`book:Chemistry a book:Topic .`
+`book:OrganicChemistry a book:Topic ; ...`
+`book:InorganicChemistry a book:Topic ; ...`
+`book:Physics a book:Topic .`
+`book:Mechanics a book:Topic ; ...`
+`book:Optics a book:Topic ; ...`
+
+This looks correct. Why did it fail?
+Perhaps the "revision 1" implies the SHACL was *changed*?
+"The SHACL author revised the files (revision 1); they passed its tests and are used from now on."
+This implies the SHACL *is* the one I should satisfy.
+If the SHACL is the one shown in the prompt, and my previous answer failed, maybe the previous answer I provided in the thought block wasn't the one submitted? Or maybe I made a typo?
+
+Let's look at the generated SHACL in the prompt again.
+`book:TopicShape`
+```sparql
+SELECT $this WHERE {
+    $this book:parentTopic ?parent .
+    FILTER NOT EXISTS {
+        ?parent a book:Topic .
+    }
+}
+```
+This requires the parent to be an instance of `book:Topic`.
+
+I will ensure that **every** topic listed in Rule 9 is explicitly declared as `a book:Topic`.
+
+Let's re-verify the assignment logic.
+Books:
+- Chem: 3
+- Bio: 1 Large, 1 Normal
+- Phys: 3
+- Optics: 1
+- MolBio: 1 Normal, 1 Rare
+
+Shelves:
+- S1: Cap 4, General
+- S2: Cap 1, Oversized, Special
+- S3: Cap 2, Oversized, Special
+- S4: Cap 3, Special
+- S5: Cap 1, Special
+
+Assignment:
+- S1 (General, Cap 4): 3 Phys + 1 Optics. (All Normal, Not Rare). Compatible (Phys/Optics). OK.
+- S2 (Special, Oversized, Cap 1): 1 Large Bio. (Large, Not Rare). OK.
+- S3 (Special, Oversized, Cap 2): 1 Normal Bio + 1 Normal MolBio. (Normal, Not Rare). Compatible (Bio/MolBio). OK.
+- S4 (Special, Cap 3): 3 Chem. (Normal, Not Rare). Compatible. OK.
+- S5 (Special, Cap 1): 1 Rare MolBio. (Normal, Rare). OK.
+
+This assignment is valid.
+
+The only issue is the Topic declarations. I will be very explicit.
+
+```turtle
+@prefix book: <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Topics
+# Top-level topics must be declared as book:Topic
+book:Biology a book:Topic .
+book:Chemistry a book:Topic .
+book:Physics a book:Topic .
+
+# Sub-topics must be declared as book:Topic and linked to parents
+book:MolecularBiology a book:Topic ;
+    book:parentTopic book:Biology .
+    
+book:Genetics a book:Topic ;
+    book:parentTopic book:Biology .
+    
+book:OrganicChemistry a book:Topic ;
+    book:parentTopic book:Chemistry .
+    
+book:InorganicChemistry a book:Topic ;
+    book:parentTopic book:Chemistry .
+    
+book:Mechanics a book:Topic ;
+    book:parentTopic book:Physics .
+    
+book:Optics a book:Topic ;
+    book:parentTopic book:Physics .
+
+# Shelves
+book:S1 a book:Shelf ;
+    book:capacity 4 ;
+    book:collection book:General .
+
+book:S2 a book:Shelf ;
+    book:capacity 1 ;
+    book:shelfSize book:Oversized ;
+    book:collection book:Special .
+
+book:S3 a book:Shelf ;
+    book:capacity 2 ;
+    book:shelfSize book:Oversized ;
+    book:collection book:Special .
+
+book:S4 a book:Shelf ;
+    book:capacity 3 ;
+    book:collection book:Special .
+
+book:S5 a book:Shelf ;
+    book:capacity 1 ;
+    book:collection book:Special .
+
+# Books
+# Chemistry books (3) -> S4
+book:B1 a book:Book ;
+    book:bookTopic book:Chemistry ;
+    book:storedOn book:S4 .
+
+book:B2 a book:Book ;
+    book:bookTopic book:Chemistry ;
+    book:storedOn book:S4 .
+
+book:B3 a book:Book ;
+    book:bookTopic book:Chemistry ;
+    book:storedOn book:S4 .
+
+# Biology books (2)
+# B4 is Large -> S2
+book:B4 a book:Book ;
+    book:bookTopic book:Biology ;
+    book:bookSize book:Large ;
+    book:storedOn book:S2 .
+
+# B5 is Normal -> S3
+book:B5 a book:Book ;
+    book:bookTopic book:Biology ;
+    book:storedOn book:S3 .
+
+# Physics books (3) -> S1
+book:B6 a book:Book ;
+    book:bookTopic book:Physics ;
+    book:storedOn book:S1 .
+
+book:B7 a book:Book ;
+    book:bookTopic book:Physics ;
+    book:storedOn book:S1 .
+
+book:B8 a book:Book ;
+    book:bookTopic book:Physics ;
+    book:storedOn book:S1 .
+
+# Optics book (1) -> S1
+book:B9 a book:Book ;
+    book:bookTopic book:Optics ;
+    book:storedOn book:S1 .
+
+# MolecularBiology books (2)
+# B10 is Normal -> S3
+book:B10 a book:Book ;
+    book:bookTopic book:MolecularBiology ;
+    book:storedOn book:S3 .
+
+# B11 is Rare -> S5
+book:B11 a book:Book ;
+    book:bookTopic book:MolecularBiology ;
+    book:isRare true ;
+    book:storedOn book:S5 .
+```

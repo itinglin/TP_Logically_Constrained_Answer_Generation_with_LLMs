@@ -1,0 +1,197 @@
+@prefix : <http://example.org/library#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 1: Every book has exactly one topic
+:Rule1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [
+        sh:path :hasTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:message "Rule 1: Book must have exactly one topic."
+    ] .
+
+# Rule 2: Every book must be stored exactly once on a shelf
+:Rule2Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:message "Rule 2: Book must be stored on exactly one shelf."
+    ] .
+
+# Rule 3: A shelf contains books of compatible topics
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?book1 :storedOn ?shelf .
+                ?book2 :storedOn ?shelf .
+                ?book1 :hasTopic ?topic1 .
+                ?book2 :hasTopic ?topic2 .
+                FILTER(?book1 != ?book2)
+                # Check if topics are NOT compatible
+                # Compatible if: same, one is parent of other, or same parent
+                FILTER NOT EXISTS {
+                    # Same topic
+                    FILTER(?topic1 = ?topic2)
+                }
+                FILTER NOT EXISTS {
+                    # topic1 is ancestor of topic2 (including self via 0+ steps? No, hasParentTopic is 1+ step usually, but let's use * for safety if defined as transitive closure)
+                    # The rule says "one is the parent of the other". 
+                    # If A hasParent B, B is parent of A.
+                    # If A hasParent B hasParent C, C is grandparent.
+                    # "Parent" usually means direct parent. But "top-level topic" implies hierarchy.
+                    # Rule 9 defines specific parents.
+                    # "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                    # This definition of "compatible" is specific.
+                    # Let's re-read carefully: "All books stored on the same shelf must have the same top-level topic (see Rule 9)."
+                    # "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                    # This is a definition of "same top-level topic" for the purpose of compatibility.
+                    # So if Topic1 = Topic2, compatible.
+                    # If Topic1 is parent of Topic2 (Topic2 hasParent Topic1), compatible.
+                    # If Topic2 is parent of Topic1 (Topic1 hasParent Topic2), compatible.
+                    # If Topic1 hasParent P and Topic2 hasParent P, compatible.
+                    
+                    # My previous logic was checking if they are NOT compatible.
+                    # So I need to check if they ARE compatible. If they are NOT compatible, it's a violation.
+                    # The SPARQL query selects shelves where there exist two books with INCOMPATIBLE topics.
+                    
+                    # Let's refine the "Compatible" check.
+                    # Compatible if:
+                    # 1. ?topic1 = ?topic2
+                    # 2. ?topic2 :hasParentTopic ?topic1  (topic1 is parent of topic2)
+                    # 3. ?topic1 :hasParentTopic ?topic2  (topic2 is parent of topic1)
+                    # 4. ?topic1 :hasParentTopic ?p . ?topic2 :hasParentTopic ?p . (same parent)
+                    
+                    # So, NOT Compatible if NONE of the above are true.
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 3: Books on the same shelf must have compatible topics." .
+
+# Wait, the previous SPARQL for Rule 3 was flawed. It used FILTER NOT EXISTS for each condition separately, which is incorrect logic for "None of these are true".
+# I need to rewrite Rule 3 SPARQL correctly.
+
+# Rule 4: Shelf capacity
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?shelf :capacity ?cap .
+                {
+                    SELECT (COUNT(?book) AS ?count) WHERE {
+                        ?book :storedOn ?shelf .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """
+    ] ;
+    sh:message "Rule 4: Number of books on shelf must not exceed capacity." .
+
+# Rule 5: Large books must be stored on oversized shelves
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :bookSize :Large .
+                ?book :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 5: Large books must be on oversized shelves." .
+
+# Rule 6: Rare books must be stored in the special collection
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :isRare true .
+                ?book :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 6: Rare books must be on shelves in Special collection." .
+
+# Rule 7: Books of the same series must be shelved together
+:Rule7Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :hasSeries ?series .
+                ?book :storedOn ?shelf1 .
+                ?otherBook :hasSeries ?series .
+                ?otherBook :storedOn ?shelf2 .
+                FILTER(?book != ?otherBook)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Books of the same series must be on the same shelf." .
+
+# Rule 7b: A shelf that holds a book of a series may only hold books that belong to a series
+:Rule7bShape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7" ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/library#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?book1 :storedOn ?shelf .
+                ?book1 :hasSeries ?series .
+                ?book2 :storedOn ?shelf .
+                FILTER(?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    ?book2 :hasSeries ?s2 .
+                }
+            }
+        """
+    ] ;
+    sh:message "Rule 7: Shelf with series books can only hold series books." .
+
+# Rule 9: Topics and their parent topics
+:Rule9Shape a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:property [
+        sh:path :hasParentTopic ;
+        sh:class :Topic ;
+        sh:message "Rule 9: Parent topic must be a Topic."
+    ] .

@@ -119,6 +119,8 @@ class ShapeBundle:
       "file"    free naming with a mapping.json (call C, or an old call A run)
       "call_b"  free naming, default: the answering model writes the mapping in every answer;
                 vocabulary then only holds the ontology namespace (no terms)
+      "own"     free naming, no mapping in the loop (--loop-mapping none): the answer graph is checked as
+                written; consistency_check adds the problem-text check of consistency.py
     """
     ontology: Path
     shacl: Path
@@ -126,13 +128,15 @@ class ShapeBundle:
     vocabulary: Vocabulary
     mapping_file: Path | None = None
     mapping_source: str = "none"
+    # Own vocabulary only: also compare the answer graph with the problem text (consistency.py)
+    consistency_check: bool = False
 
     @property
     def name(self):
         return self.ontology.parent.name
 
     @classmethod
-    def load(cls, directory, difficulty, mapping=None, require_verified=True, use_trusted=False):
+    def load(cls, directory, difficulty, mapping=None, require_verified=True, use_trusted=False, folder_mapping=True):
         """Load a verified Loop 1 result (require_verified=False: also one that did not pass its gate).
 
         use_trusted  use SHACL_trusted.ttl (written by loop1_decision.py for a "partial" run: the shapes
@@ -142,6 +146,9 @@ class ShapeBundle:
         mapping  path of a mapping.json (call C). Without it, a free-naming result uses the
                  mapping.json in its own folder if there is one (old call A runs), otherwise
                  call B writes the mapping. A fixed-naming result needs no mapping.
+        folder_mapping  False: ignore a mapping.json in the folder, so call B writes the mapping
+                 (mapping-first, --loop-mapping call_b; e.g. the setting J bundles carry the Loop 1
+                 model's own mapping.json).
         """
         directory = Path(directory)
         status = json.loads((directory / "status.json").read_text(encoding="utf-8"))
@@ -157,7 +164,7 @@ class ShapeBundle:
         naming = status.get("naming")
         if naming not in ("fixed", "free"):
             raise ValueError(f"{directory}: Loop 1 status must specify fixed or free naming")
-        if mapping is None and naming == "free" and (directory / "mapping.json").is_file():
+        if mapping is None and folder_mapping and naming == "free" and (directory / "mapping.json").is_file():
             mapping = directory / "mapping.json"
         if mapping is not None:
             return cls(ontology, shacl, status, load_mapping(mapping), Path(mapping), "file")

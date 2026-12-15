@@ -156,7 +156,7 @@ the ontology that have the same meaning, in the ontology's namespace. Keep the b
 topic and series IDs of the problem.
 
 Before your final Turtle block, add a section "### MAPPING" with one JSON object that gives,
-for every standard name, the local name (without prefix) of the ontology term you used, and
+for every standard name, the local name (without prefix) of the ontology term with that meaning, and
 the ontology's namespace. Use null if the ontology has no term with that meaning.
 
 Standard names:

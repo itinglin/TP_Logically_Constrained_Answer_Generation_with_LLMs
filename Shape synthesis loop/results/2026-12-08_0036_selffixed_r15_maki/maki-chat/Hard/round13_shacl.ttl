@@ -1,0 +1,161 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:ShapeRule1 a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Topic ;
+        sh:description "Rule 1"
+    ] .
+
+:ShapeRule2 a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:property [
+        sh:path :storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class :Shelf ;
+        sh:description "Rule 2"
+    ] .
+
+:ShapeRule3 a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?b1 :storedOn ?shelf .
+                ?b2 :storedOn ?shelf .
+                ?b1 :bookTopic ?t1 .
+                ?b2 :bookTopic ?t2 .
+                FILTER(?b1 != ?b2)
+                FILTER NOT EXISTS {
+                    { ?t1 = ?t2 }
+                    UNION
+                    { ?t2 :ParentTopic+ ?t1 }
+                    UNION
+                    { ?t1 :ParentTopic+ ?t2 }
+                    UNION
+                    { ?t1 :ParentTopic ?p . ?t2 :ParentTopic ?p }
+                }
+            }
+        """ ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:description "Rule 3"
+    ] .
+
+:ShapeRule4 a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?shelf :capacity ?cap .
+                {
+                    SELECT (COUNT(?b) AS ?count) WHERE {
+                        ?b :storedOn ?shelf .
+                    }
+                }
+                FILTER(?count > ?cap)
+            }
+        """ ;
+        sh:message "Shelf capacity exceeded." ;
+        sh:description "Rule 4"
+    ] .
+
+:ShapeRule5 a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :bookSize :Large .
+                ?book :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """ ;
+        sh:message "Large books must be on oversized shelves." ;
+        sh:description "Rule 5"
+    ] .
+
+:ShapeRule6 a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :isRare true .
+                ?book :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """ ;
+        sh:message "Rare books must be in special collection." ;
+        sh:description "Rule 6"
+    ] .
+
+:ShapeRule7 a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?shelf WHERE {
+                ?shelf a :Shelf .
+                ?b_series :storedOn ?shelf .
+                ?b_series :series ?s .
+                ?b_no_series :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?b_no_series :series ?any_series .
+                }
+            }
+        """ ;
+        sh:message "A shelf holding a book of a series may only hold books that belong to a series." ;
+        sh:description "Rule 7"
+    ] .
+
+:ShapeRule7b a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?book WHERE {
+                ?book a :Book .
+                ?book :series ?s .
+                ?book :storedOn ?shelf1 .
+                ?other :series ?s .
+                ?other :storedOn ?shelf2 .
+                FILTER(?book != ?other)
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """ ;
+        sh:message "Books of the same series must be stored on the same shelf." ;
+        sh:description "Rule 7"
+    ] .
+
+:ShapeRule9 a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:sparql [
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT ?topic WHERE {
+                ?topic a :Topic .
+                ?topic :ParentTopic ?parent .
+                ?parent :ParentTopic ?grandparent .
+            }
+        """ ;
+        sh:message "Topic hierarchy must not exceed depth 2 (grandparent not allowed)." ;
+        sh:description "Rule 9"
+    ] .

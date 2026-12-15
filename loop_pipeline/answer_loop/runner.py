@@ -20,8 +20,8 @@ from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, 
 
 from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
-from .problems import PIPELINE, ROOT, VARIANTS, ProblemCase
-from .revision import REVISION_INSTRUCTIONS, RevisionChecker, contains_answer, loop1_tests_file
+from .problems import DATASETS, PIPELINE, ROOT, VARIANTS, ProblemCase, resolve_dataset
+from .revision import MAX_REQUESTS, RevisionChecker, contains_answer, revision_instructions
 from .vocabulary import TRUSTED_SHACL, ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
 
 LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
@@ -54,12 +54,111 @@ End your reply with your final answer, in exactly one of two forms:
 Only the final answer is evaluated. Earlier drafts in your reply are ignored.
 """
 
+# Loop 2 prompt v3 (2026-12-13): the Loop 2 answer prompts change the shared OUTPUT_FORMAT / OWN_FORMAT text
+# in these places only, so that the other pipelines (E4, run_batch) keep their prompts.
+STEPS_V2 = """Work step by step before you answer:
+1. Assign every book to a shelf.
+2. Check your assignment, shelf by shelf, against every rule.
+3. If a rule is broken, change the assignment and check again.
+4. Only if no assignment can satisfy all rules, the problem is unsolvable.
+"""
+# Step 4 is new: all false accepts of the 2026-12-11 C / C+R run were miscopied facts of the problem.
+# Step 5 asks for a reason before UNSOLVABLE: weaker models declared solvable problems UNSOLVABLE.
+STEPS_V3 = """Work step by step before you answer:
+1. Assign every book to a shelf.
+2. Check your assignment, shelf by shelf, against every rule.
+3. If a rule is broken, change the assignment and check again.
+4. Compare your graph with the problem text, book by book and shelf by shelf, in the order of the problem:
+   every ID and every stated value (topic, size, rarity, series, capacity, collection) must be exactly as
+   given. Fix every value that differs.
+5. Only if no assignment can satisfy all rules, the problem is unsolvable. A failed attempt is not enough:
+   you must be able to show why no assignment can work.
+"""
+UNSOLVABLE_V2 = ("- If there is no solution (Rule 8): explain why, then end with a last line that contains only "
+                 "the word UNSOLVABLE.")
+UNSOLVABLE_V3 = ("- If there is no solution (Rule 8): give the reason with the numbers of the problem: name the rule "
+                 "or rules, and show the count that cannot be met (for example: \"Rule 5: 5 books are Large, but "
+                 "the Oversized shelves hold only 4 books in total\"). Then end with a last line that contains only "
+                 "the word UNSOLVABLE.")
+# Individual names: pv3b answers renamed B1 to :Book1 (free naming), which breaks every ID check.
+ID_NAMES = ("Name every book and every shelf exactly by its ID in the problem, in the namespace above: :B1, :S1 "
+            "and so on (not :Book1, :book_B1 or :Shelf1).\n")
+SHELF_NAMES = ("Name every shelf exactly by its ID in the problem, in the namespace above: :S1, :S2 and so on "
+               "(not :Shelf1).\n")
+NO_ONTOLOGY = "Do not repeat the ontology"
+
+# Feedback texts of the Loop 2 answer loops (replace verbalizer.FOOTER / CONFIRMATION there only).
+# The old footer offered UNSOLVABLE as a way out after every failed answer.
+LOOP2_FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, and compare every value of your graph "
+                "with the problem text before you answer. End your reply with the complete corrected graph in a "
+                "```turtle block. Answer UNSOLVABLE only if you can show that no assignment satisfies all rules: "
+                "name the rule or rules and the count from the numbers of the problem that cannot be met. The "
+                "problems listed above are not such a reason.")
+LOOP2_CONFIRMATION = ("Check your reason for UNSOLVABLE step by step against the numbers in the problem. If a step "
+                      "is wrong, or if you find an assignment that satisfies all rules, end your reply with the "
+                      "complete graph in a ```turtle block. If the reason holds, repeat it briefly and end your "
+                      "reply with a last line containing only UNSOLVABLE.")
+PROMPT_VERSIONS = {"A": "sprint2_answer_v3_no_shacl", "C": "sprint2_answer_v3", "C+R": "sprint2_answer_v3_revision"}
+
+# Mapping-first (2026-12-13, free naming with a mapping in the loop): the answer gives only its placements.
+# The checker adds the facts of the problem itself, written in the model's names through its ### MAPPING,
+# so a fact cannot be miscopied and the final score needs no separate check of restated facts.
+# PV2c keeps the full graph: its books have no IDs and are told apart only by their restated attributes.
+FULL_GRAPH_START = "Include every book and every shelf of the problem with exactly the IDs and values given:"
+FULL_GRAPH_END = "Assign every book to a shelf with :storedOn.\n"
+PLACEMENTS_ONLY = """Give only your placements: one :storedOn triple for every book of the problem, from the book ID to
+the shelf ID (for example :B1 :storedOn :S2 .), written with the ontology's own term for :storedOn.
+Do not restate the facts of the problem (topics, sizes, rarity, series, capacities, collections, the topic
+hierarchy): the checker adds them from the problem itself, in the ontology's names given by your ### MAPPING.
+"""
+STEP4_V3 = """4. Compare your graph with the problem text, book by book and shelf by shelf, in the order of the problem:
+   every ID and every stated value (topic, size, rarity, series, capacity, collection) must be exactly as
+   given. Fix every value that differs.
+"""
+STEP4_PLACEMENTS = """4. Compare your placements with the problem text: every book ID of the problem appears exactly once,
+   on a shelf ID of the problem.
+"""
+MAPPING_FIRST_SUFFIX = "_mapping_first"
+MAPPING_FIRST_FOOTER = ("Fix all problems. Check every rule again, shelf by shelf, with the values of the problem text, "
+                        "and check that every term of your ### MAPPING has the meaning of its name. End your reply "
+                        "with the ### MAPPING section and your corrected placements in a ```turtle block. Answer "
+                        "UNSOLVABLE only if you can show that no assignment satisfies all rules: name the rule or "
+                        "rules and the count from the numbers of the problem that cannot be met. The problems listed "
+                        "above are not such a reason.")
+
+
+def placements_only(answer_format):
+    """Turn a v3 answer format (after loop2_format) into the mapping-first placements-only format."""
+    for old in (FULL_GRAPH_START, FULL_GRAPH_END, STEP4_V3, "; the graph contains only the books, shelves, topics and series."):
+        if old not in answer_format:
+            raise ValueError(f"answer format changed, cannot apply the mapping-first text: {old[:40]!r}")
+    start = answer_format.index(FULL_GRAPH_START)
+    end = answer_format.index(FULL_GRAPH_END) + len(FULL_GRAPH_END)
+    return (answer_format[:start] + PLACEMENTS_ONLY + answer_format[end:]).replace(STEP4_V3, STEP4_PLACEMENTS).replace(
+        "; the graph contains only the books, shelves, topics and series.", ".")
+
+
+def is_mapping_first(bundle, case):
+    """Mapping in the loop written by call B, and a variant whose books have IDs."""
+    return bundle.mapping_source == "call_b" and case.variant != "pv2c"
+
+
+def loop2_format(answer_format, anonymous):
+    """Apply the v3 changes (fact check step, ID names, reason for UNSOLVABLE) to an answer format text."""
+    for old in (STEPS_V2, UNSOLVABLE_V2, NO_ONTOLOGY):
+        if old not in answer_format:
+            raise ValueError(f"answer format changed, cannot apply the Loop 2 v3 text: {old[:40]!r}")
+    names = SHELF_NAMES if anonymous else ID_NAMES
+    return (answer_format.replace(STEPS_V2, STEPS_V3).replace(UNSOLVABLE_V2, UNSOLVABLE_V3)
+            .replace(NO_ONTOLOGY, names + NO_ONTOLOGY, 1))
+
+
 ANONYMOUS_IDS = """Include every book and shelf with the values given, and keep the given shelf IDs.
 Give each anonymous book its own unique local ID, even when several have identical attributes.
 For example, use :B1, :B2, and so on. Only the counts and attributes determine which books are expected."""
 
 
-def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False):
+def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False, max_requests=MAX_REQUESTS):
     """Build the answer prompt shared by V1 and V2.
 
     Both versions show the Loop 1 ontology and the Loop 1 SHACL, so the prompt is
@@ -69,7 +168,7 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False)
     The SHACL is still used in the loop to check every answer.
     revisable=True is variant C+R: the prompt of C plus the instructions for a revision request.
     """
-    extra = REVISION_INSTRUCTIONS if revisable else ""
+    extra = revision_instructions(max_requests) if revisable else ""
     shacl_label = ("\n\nSHACL shapes for this ontology:\n\n" if is_gold_bundle(bundle)
                    else "\n\nGenerated SHACL for this ontology:\n\n")
     vocabulary = bundle.vocabulary
@@ -83,19 +182,23 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False)
             answer_format = answer_format.replace(
                 "Include every book and every shelf of the problem with exactly the IDs and values given:",
                 ANONYMOUS_IDS.replace("\n", " ") + " Include:")
+        answer_format = loop2_format(answer_format, case.variant == "pv2c")
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
             prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     if bundle.mapping_source == "call_b":
         # The model maps the standard names itself and reports the mapping in its answer.
+        answer_format = loop2_format(answer_format, case.variant == "pv2c")
+        if is_mapping_first(bundle, case):
+            answer_format = placements_only(answer_format)
         answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
             prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     rules = vocabulary.model_terms(rules)
-    answer_format = vocabulary.model_terms(answer_format)
+    answer_format = vocabulary.model_terms(loop2_format(answer_format, case.variant == "pv2c"))
     prompt = build_system_prompt(rules, ontology, output_format=answer_format)
     if vocabulary.terms:
         renamed = [f"{canonical} -> :{name}" for canonical, name in vocabulary.terms.items() if canonical != name]
@@ -154,7 +257,7 @@ def shape_metadata(bundle):
 
 
 def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client=None, show_shacl=True,
-             revisable=False, score_vocabulary=None, defer_gold=False):
+             revisable=False, score_vocabulary=None, defer_gold=False, max_requests=MAX_REQUESTS):
     """Run the shared feedback loop and judge its final answer.
 
     check: "loop1" (Loop 1 SHACL), "gold" (gold SHACL) or "python" (Python judge) in the loop;
@@ -174,10 +277,15 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         raise ValueError("hiding the SHACL (variant A) applies to the Loop 1 SHACL check only")
     checker = AnswerChecker(bundle, case, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
     ontology = bundle.ontology.read_text(encoding="utf-8")
+    if is_mapping_first(bundle, case) and cfg["feedback"].get("footer") == LOOP2_FOOTER:
+        # The v3 footer asks for the complete graph; a mapping-first answer gives its mapping and placements.
+        cfg = {**cfg, "feedback": {**cfg["feedback"], "footer": MAPPING_FIRST_FOOTER}}
     mode = {"gold": "gold_shacl", "python": "python_check"}.get(
         check, "revision_shacl" if revisable else "generated_shacl")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
-                                score_vocabulary=score_vocabulary, defer_gold=defer_gold) if revisable else None)
+                                score_vocabulary=score_vocabulary, defer_gold=defer_gold,
+                                max_requests=max_requests) if revisable else None)
+    variant = {"gold": "B", "python": "P"}.get(check) or ("C+R" if revisable else ("C" if show_shacl else "A"))
     run_info = {
         "run_id": cfg["output"]["dir"].parent.name + "/" + case.label,
         "case_id": case.case_id,
@@ -190,26 +298,42 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "shape_gate": bundle.status.get("gate", "gold"),
         "shape_verified": bundle.status.get("verified"),   # False: partially verified, allowed by --allow-unverified
         "mapping_source": bundle.mapping_source,
+        "consistency_check": bundle.consistency_check,   # own vocabulary: problem-text check (consistency.py)
         "difficulty": bundle.status["difficulty"],
         "naming": bundle.status["naming"],
         "validator": mode,
-        "loop2_variant": {"gold": "B", "python": "P"}.get(check) or ("C+R" if revisable else ("C" if show_shacl else "A")),
+        "loop2_variant": variant,
         "check": check,
         "prompt_ontology": "gold" if is_gold_bundle(bundle) else "loop1",
         "shacl_in_prompt": show_shacl,
         "expected_solvable": case.expected_solvable,
         "feedback_mode": cfg["feedback"]["mode"],
+        "feedback_history": cfg["feedback"].get("history", "full"),
+        "verbalizer_model": (cfg["feedback"].get("verbalizer") or {}).get("model"),
         "max_rounds": cfg["run"]["max_rounds"],
-        "prompt_version": ("sprint2_answer_v2_revision" if revisable else
-                           "sprint2_answer_v2" if show_shacl else "sprint2_answer_v2_no_shacl"),  # v2: Loop 1 SHACL shown in V1 and V2
+        "max_revision_requests": max_requests if revisable else None,
+        # v3 (2026-12-13): fact check step, ID names, reason for UNSOLVABLE, request limit, revised files in
+        # the prompt; v2: Loop 1 SHACL shown in V1 and V2
+        "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3")
+                          + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else ""),
+        # placements_only: mapping-first answer (### MAPPING + :storedOn triples); full_graph: the answer restates
+        # the facts of the problem (own vocabulary, fixed naming, PV2c)
+        "answer_content": "placements_only" if is_mapping_first(bundle, case) else "full_graph",
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
     run_info.update(shape_metadata(bundle))
+    refresh = None
+    if revision is not None:
+        # After an accepted revision the answering model gets the revised ontology and SHACL.
+        def refresh():
+            return revision.system_prompt_update(lambda new: make_prompt(
+                rules, new.ontology.read_text(encoding="utf-8"), new, case, True, True, max_requests))
     loop = run_loop(
         cfg, case.text, case.facts, rules, ontology, run_info, client=client,
-        system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable),
+        system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests),
         check_answer={"gold": checker.gold, "python": checker.python}.get(check) or revision or checker.generated,
+        refresh_system_prompt=refresh,
     )
 
     # C+R: the last reply may be a revision; the run is scored on the last answer.
@@ -263,6 +387,9 @@ def build_parser(check, revisable=False):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", dest="case_ids", help="Case ID, repeatable")
     selection.add_argument("--all-cases", action="store_true", help="Run every case for the difficulty")
+    parser.add_argument("--dataset", choices=("dev", "heldout"),
+                        help="Problem set: dev (the 20 Hard problems / CSV levels) or heldout (Problem Sets Heldout, "
+                             "cases ho_NNN, wordings pv1 pv2a pv3b). Default: heldout for ho_ case ids, else dev")
     parser.add_argument("--variant", choices=(*VARIANTS, "all", "csv"),
                         help="Hard prompt variant (default: pv1 for Hard, csv otherwise)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Model that generates the answers")
@@ -288,9 +415,16 @@ def build_parser(check, revisable=False):
     parser.add_argument("--max-tokens", type=int, help="Optional completion token limit per round")
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--loop-mapping", choices=("call_b", "none"), default="call_b",
-                        help="Free naming: call_b = every answer carries a ### MAPPING to the standard names (the "
-                             "standard names are in the prompt); none = no mapping in the loop, the model only "
-                             "sees its own ontology, and --mapping (if given) is used for the gold score only")
+                        help="Free naming: call_b (default, mapping-first) = every answer carries a ### MAPPING "
+                             "from the names of the rules text to its own ontology terms and gives only its "
+                             ":storedOn placements; the checker adds the problem facts through that mapping. "
+                             "none = no mapping in the loop, the model restates every fact in its own "
+                             "vocabulary, and --mapping (if given) is used for the gold score only")
+    parser.add_argument("--consistency-check", choices=("auto", "on", "off"), default="auto",
+                        help="Own vocabulary (--loop-mapping none): also compare every answer graph with the "
+                             "problem text (book and shelf IDs, numbers, true/false and stated values; no gold "
+                             "schema). Its findings are fed back like SHACL violations. auto (default) = on with "
+                             "--loop-mapping none; on is only valid there; off = SHACL only (runs before 2026-12-11)")
     parser.add_argument("--allow-unverified", action="store_true",
                         help="Accept a Loop 1 run that did not pass its gate (use with --shape-run; the decision "
                              "which runs may go to Loop 2 is made before, see loop1_decision.py)")
@@ -302,6 +436,17 @@ def build_parser(check, revisable=False):
     parser.add_argument("--hide-shacl", action="store_true",
                         help="Variant A: do not show the Loop 1 SHACL in the answer prompt "
                              "(it still checks every answer in the loop)")
+    parser.add_argument("--history", choices=("last", "full"), default="last",
+                        help="last (default, v3): each round sends only the problem, the latest answer and the "
+                             "latest feedback; full: every earlier round stays in the conversation (runs before "
+                             "2026-12-13)")
+    parser.add_argument("--max-requests", type=int, default=MAX_REQUESTS,
+                        help=f"C+R: revision requests per problem sent to the Loop 1 model (default {MAX_REQUESTS})")
+    parser.add_argument("--feedback-mode", choices=("detailed", "raw"), default="detailed",
+                        help="detailed (default): one numbered sentence per violation; raw: the pySHACL report")
+    parser.add_argument("--verbalizer-model",
+                        help="a second LLM (e.g. qwen3.8-27b-thinking) rewrites the feedback of every failed round "
+                             "in plain English before it goes back (Ozlem's method; use with --feedback-mode raw)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
     return parser
@@ -313,8 +458,15 @@ def prepare(args, parser, check, revisable=False):
     variant = args.variant or ("pv1" if level == "Hard" else "csv")
     if level != "Hard" and variant != "csv":
         parser.error("The six Problem Sets variants are only available for Hard.")
-    variants = tuple(VARIANTS) if variant == "all" else (variant,)
-    case_ids = None if args.all_cases else args.case_ids or [f"{level.lower()}_001"]
+    try:
+        dataset = args.dataset or resolve_dataset(args.case_ids)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if dataset != "dev" and (level != "Hard" or variant == "csv"):
+        parser.error("The held-out problem set uses Hard and the wordings pv1, pv2a, pv3b.")
+    variants = DATASETS[dataset]["variants"] if variant == "all" else (variant,)
+    default_case = "ho_001" if dataset == "heldout" else f"{level.lower()}_001"
+    case_ids = None if args.all_cases else args.case_ids or [default_case]
     rounds = args.max_rounds if args.max_rounds is not None else (1 if args.answer_file else 3)
     if rounds < 1:
         parser.error("--max-rounds must be at least 1.")
@@ -344,13 +496,6 @@ def prepare(args, parser, check, revisable=False):
         if args.naming == "free":
             bundle_dir /= "free-mapping"
         bundle_dirs = [bundle_dir / level]
-    def tests_of(directory):
-        status_file = Path(directory) / "status.json"
-        status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.is_file() else {}
-        return loop1_tests_file(directory, status)
-    if revisable and not all(tests_of(d) for d in bundle_dirs):
-        parser.error("C+R checks a revision with the Loop 1 model's own examples: use --shape-gate self "
-                     "(Loop 1 results with Tests.md) or --bundle with a verifier-level-2 final/ folder.")
     if args.mapping and not args.mapping.is_file():
         parser.error(f"Mapping not found: {args.mapping}")
     if args.mapping and len(bundle_dirs) > 1:
@@ -359,24 +504,33 @@ def prepare(args, parser, check, revisable=False):
         if args.allow_unverified and args.shape_run == "all" and not args.bundle and not gold_prompt:
             parser.error("--allow-unverified needs one Loop 1 run: add --shape-run NAME or --bundle.")
         own = args.loop_mapping == "none"
+        if args.consistency_check == "on" and not own:
+            parser.error("--consistency-check on applies to --loop-mapping none only: with a mapping the loop "
+                         "already checks the decisions against the trusted facts of the problem.")
         if own and check != "loop1":
             parser.error("--loop-mapping none applies to the Loop 1 SHACL check only: the gold and Python "
                          "checks need the answer in the standard names.")
         if gold_prompt:
             bundles = [gold_bundle(level)]
         else:
+            # Mapping-first (call_b): a mapping.json in the Loop 1 folder is ignored, call B writes the mapping.
             bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
                                         require_verified=not args.allow_unverified,
-                                        use_trusted=args.use_trusted) for d in bundle_dirs]
+                                        use_trusted=args.use_trusted,
+                                        folder_mapping=args.loop_mapping != "call_b") for d in bundle_dirs]
         score_vocabulary = None
         if own:
             if any(b.status["naming"] != "free" for b in bundles):
                 parser.error("--loop-mapping none applies to free naming only.")
-            bundles = [replace(b, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(b.ontology), {}))
+            bundles = [replace(b, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(b.ontology), {}),
+                               consistency_check=args.consistency_check != "off")
                        for b in bundles]
             score_vocabulary = load_mapping(args.mapping) if args.mapping else None
         rules = (PIPELINE / "pipeline_input" / f"rules_{level.lower()}.txt").read_text(encoding="utf-8")
-        cases = ProblemCase.load(level, case_ids, variants, rules)
+        try:
+            cases = ProblemCase.load(level, case_ids, variants, rules, dataset)
+        except ValueError as exc:
+            parser.error(str(exc))
         llm = {
             "model": args.model,
             "file_label": re.sub(r"[^A-Za-z0-9._-]", "_", args.model),
@@ -387,8 +541,11 @@ def prepare(args, parser, check, revisable=False):
         check_max_tokens(llm, "answer loop")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    if args.max_requests < 0:
+        parser.error("--max-requests must be 0 or more.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
-            "score_vocabulary": score_vocabulary}
+            "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests,
+            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model}
 
 
 def run(args, prepared, check, revisable=False):
@@ -405,7 +562,10 @@ def run(args, prepared, check, revisable=False):
         bundle_output.mkdir(exist_ok=True)
         run_bundle(bundle, prepared["cases"], prepared["rules"], prepared["llm"], prepared["rounds"],
                    args.answer_file, bundle_output, check=check, show_shacl=not args.hide_shacl,
-                   revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold)
+                   revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
+                   history=prepared["history"], max_requests=prepared["max_requests"],
+                   feedback_mode=prepared.get("feedback_mode", "detailed"),
+                   verbalizer_model=prepared.get("verbalizer_model"))
     print(f"Results: {output}")
     return output
 
@@ -420,21 +580,28 @@ def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
 
 
 def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
-               revisable=False, score_vocabulary=None, defer_gold=False, check=None):
+               revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
+               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
         case_dir = output / case.label
         case_dir.mkdir()
         (case_dir / "problem.txt").write_text(case.text, encoding="utf-8")
+        if verbalizer_model:   # the LLM verbalizer rewrites the feedback of every failed round
+            feedback_extra = {"verbalizer": {"model": verbalizer_model}}
+        else:
+            feedback_extra = {}
         cfg = {
             "llm": llm,
             "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},
-            "feedback": {"mode": "detailed"},
+            "feedback": {"mode": feedback_mode, "history": history, "footer": LOOP2_FOOTER,
+                         "confirmation": LOOP2_CONFIRMATION, **feedback_extra},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
         result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,
-                          revisable=revisable, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
+                          revisable=revisable, score_vocabulary=score_vocabulary, defer_gold=defer_gold,
+                          max_requests=max_requests)
         (case_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         shown = result["outcome"] if not result["gold_pending"] else f"gold pending, loop: {result['loop_outcome']}"
         print(f"{case.label}: {shown} ({result['rounds']} round(s))")

@@ -42,7 +42,7 @@ LOOP1_GATES = ("syntax", "self", "gold")
 KEYS = {
     "pipeline": {"run", "tag", "note", "log_dir"},
     "loop1": {"config", "models", "difficulties", "gate", "naming", "max_rounds", "repeats"},
-    "loop2": {"model", "difficulty", "cases", "variants", "max_rounds", "temperature", "max_tokens", "check",
+    "loop2": {"model", "difficulty", "dataset", "cases", "variants", "max_rounds", "temperature", "max_tokens", "check",
               "prompt_ontology", "show_shacl", "revision", "allow_unverified", "use_trusted", "defer_gold", "loop_mapping",
               "mapping", "output_dir", "loop1_run"},
     "loop1_run": {"shape_model", "gate", "naming", "run", "bundle"},
@@ -124,6 +124,8 @@ def load(path):
             raise ConfigError("[loop2] revision = true (C+R) needs show_shacl = true")
         if mode == "loop2" and loop2["model"] in (None, "same"):
             raise ConfigError("run = \"loop2\" needs [loop2] model = \"<answering model>\"")
+        if loop2.get("dataset") not in (None, "dev", "heldout"):
+            raise ConfigError("[loop2] dataset must be \"dev\" or \"heldout\"")
         cases = loop2["cases"]
         if not isinstance(cases, list):
             raise ConfigError("[loop2] cases must be a list ([] = all cases)")
@@ -203,6 +205,8 @@ def loop2_argv(loop2, *, difficulty, model, variant=None, bundle=None, allow_unv
             argv += ["--case", case]
     else:
         argv.append("--all-cases")
+    if loop2.get("dataset"):
+        argv += ["--dataset", loop2["dataset"]]
     if variant:
         argv += ["--variant", variant]
     for key, flag in (("max_rounds", "--max-rounds"), ("temperature", "--temperature"),

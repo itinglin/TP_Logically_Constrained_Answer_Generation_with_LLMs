@@ -1,0 +1,432 @@
+### SHACL REVISION REQUEST
+> Rule 7: Books of the same series must be shelved together. A shelf that holds a book of a series may only hold books that belong to a series.
+
+What is wrong: The SHACL constraint for Rule 7 (specifically the second part: "A shelf that holds a book of a series may only hold books that belong to a series") is implemented as a SPARQL query that flags a violation if *any* book on a shelf with a series-book lacks a series. However, the rule text says "A shelf that holds a book of a series may only hold books that belong to a series." This implies that if a shelf contains even one series book, ALL books on that shelf must have a series. The provided SHACL query `FILTER NOT EXISTS { ?book2 lib:series ?series2 . }` correctly identifies this. My previous analysis assumed this strict interpretation.
+
+However, let's re-evaluate the solvability. The prompt asks to check if I am sure. Let's look closer at the "Standard" books and the shelves.
+
+**Re-evaluating the Constraints:**
+
+1.  **Books:**
+    *   **B2**: MolBio (Biology), Large, Rare. -> Needs Oversized + Special.
+    *   **B3**: Optics (Physics), Rare. -> Needs Special.
+    *   **B4**: Mechanics (Physics), Rare. -> Needs Special.
+    *   **B7**: Genetics (Biology), Large. -> Needs Oversized.
+    *   **B5, B9, B11**: Series1 (Biology). B11 is Large. -> All 3 must be on same shelf. Shelf must be Oversized (for B11). Shelf must contain ONLY series books (Rule 7).
+    *   **B1**: Physics.
+    *   **B6**: Genetics (Biology).
+    *   **B8**: Mechanics (Physics).
+    *   **B10**: OrganicChemistry (Chemistry).
+    *   **B12**: Optics (Physics).
+
+2.  **Shelves:**
+    *   **S1**: Oversized, Special, Cap 5.
+    *   **S2**: Oversized, General, Cap 3.
+    *   **S3**: Oversized, Special, Cap 2.
+    *   **S4**: Normal, Special, Cap 1.
+    *   **S5**: Oversized, General, Cap 2.
+
+**Step 1: Place Series1 (B5, B9, B11)**
+*   Must be together.
+*   Must be on an Oversized shelf (B11 is Large).
+*   Must be on a shelf that *only* holds series books.
+*   Since no other books are in Series1, the shelf holding B5, B9, B11 cannot hold any other books.
+*   So, one shelf will contain exactly {B5, B9, B11}.
+*   Which shelf? It must be Oversized. Candidates: S1, S2, S3, S5.
+*   Capacity check:
+    *   S1 (Cap 5): Can hold 3.
+    *   S2 (Cap 3): Can hold 3.
+    *   S3 (Cap 2): Cannot hold 3.
+    *   S5 (Cap 2): Cannot hold 3.
+*   So Series1 is on **S1** or **S2**.
+
+**Case A: Series1 is on S1.**
+*   S1 holds {B5, B9, B11}. S1 is Special, Oversized.
+*   S1 is now "full" in the sense that Rule 7 forbids adding non-series books to it. Even though it has capacity (5-3=2), we cannot add B1, B6, etc., because they are not in a series.
+*   Remaining books: B2, B3, B4, B7, B1, B6, B8, B10, B12.
+*   Remaining Shelves: S2 (Oversized, General, Cap 3), S3 (Oversized, Special, Cap 2), S4 (Normal, Special, Cap 1), S5 (Oversized, General, Cap 2).
+
+*   **Place B2 (Large, Rare, MolBio/Biology):**
+    *   Needs Oversized + Special.
+    *   Available Oversized + Special shelves: S3 (Cap 2). (S1 is blocked by Rule 7).
+    *   So **B2 must be on S3**.
+    *   S3 now has {B2}. Capacity used: 1/2. Topic: Biology.
+
+*   **Place B7 (Large, Genetics/Biology):**
+    *   Needs Oversized.
+    *   Available Oversized shelves: S2 (Cap 3), S5 (Cap 2). (S3 has 1 slot left, but let's check compatibility).
+    *   S3 has B2 (MolBio). B7 is Genetics. Both are Biology. Compatible.
+    *   If **B7 is on S3**:
+        *   S3 holds {B2, B7}. Capacity 2/2. Full.
+        *   Remaining Rare books: B3 (Optics/Phys), B4 (Mech/Phys).
+        *   They need Special shelves.
+        *   Available Special shelves: S4 (Cap 1). (S1 blocked, S3 full).
+        *   We have 2 rare books (B3, B4) and only 1 slot in S4.
+        *   Can they go on S1? No, S1 has Series books.
+        *   Can they go on S3? No, S3 is full.
+        *   Therefore, B7 cannot be on S3 if it leaves no room for the other rare books on a Special shelf.
+        *   Wait, is there another Special shelf? S1 is Special but blocked. S3 is Special. S4 is Special.
+        *   So, if B7 takes S3, we have 2 Rare books left and only S4 (Cap 1) available for Rare books. This is a bottleneck.
+        *   So **B7 cannot be on S3**.
+
+    *   So **B7 must be on S2 or S5**.
+        *   Let's try **B7 on S2** (Oversized, General, Cap 3).
+            *   S2 holds {B7}. Topic: Biology.
+            *   Remaining Rare: B3, B4.
+            *   Available Special shelves: S4 (Cap 1). (S1 blocked, S3 has B2).
+            *   Can B3 or B4 go on S3?
+                *   S3 has B2 (MolBio/Biology).
+                *   B3 (Optics/Physics). Incompatible.
+                *   B4 (Mechanics/Physics). Incompatible.
+            *   So B3 and B4 cannot go on S3.
+            *   They must go on S4.
+            *   S4 Cap 1. Cannot hold both.
+            *   So **B7 on S2 fails**.
+
+        *   Let's try **B7 on S5** (Oversized, General, Cap 2).
+            *   S5 holds {B7}. Topic: Biology.
+            *   Remaining Rare: B3, B4.
+            *   Available Special shelves: S4 (Cap 1). (S1 blocked, S3 has B2).
+            *   Can B3 or B4 go on S3?
+                *   S3 has B2 (Biology).
+                *   B3/B4 are Physics. Incompatible.
+            *   So B3 and B4 must go on S4.
+            *   S4 Cap 1. Cannot hold both.
+            *   So **B7 on S5 fails**.
+
+*   Conclusion for Case A (Series1 on S1): Unsolvable.
+
+**Case B: Series1 is on S2.**
+*   S2 holds {B5, B9, B11}. S2 is Oversized, General.
+*   S2 is full (3/3) and blocked by Rule 7 (no non-series books).
+*   Remaining books: B2, B3, B4, B7, B1, B6, B8, B10, B12.
+*   Remaining Shelves: S1 (Oversized, Special, Cap 5), S3 (Oversized, Special, Cap 2), S4 (Normal, Special, Cap 1), S5 (Oversized, General, Cap 2).
+
+*   **Place B2 (Large, Rare, MolBio/Biology):**
+    *   Needs Oversized + Special.
+    *   Candidates: S1, S3.
+
+    *   **Subcase B1: B2 on S1.**
+        *   S1 holds {B2}. Topic: Biology. Cap 1/5.
+        *   Remaining Rare: B3, B4.
+        *   B7 (Large, Genetics/Biology) needs Oversized.
+        *   Candidates for B7: S1, S3, S5. (S2 full).
+        
+        *   If **B7 on S1**:
+            *   S1 holds {B2, B7}. Both Biology. Compatible. Cap 2/5.
+            *   Remaining Rare: B3, B4.
+            *   B3, B4 (Physics) need Special shelves.
+            *   Available Special: S3 (Cap 2), S4 (Cap 1). (S1 has Biology, incompatible with Physics).
+            *   Can B3/B4 go on S3? S3 is empty. Yes.
+            *   Can they go on S4? Yes.
+            *   We have 2 books (B3, B4) and shelves S3 (Cap 2) and S4 (Cap 1).
+            *   Option 1: Both on S3. S3 holds {B3, B4}. Cap 2/2. Full.
+            *   Option 2: One on S3, one on S4.
+            
+            Let's assume **Option 1: B3 and B4 on S3**.
+            *   S3 holds {B3, B4}. Full.
+            *   Remaining books: B1 (Phys), B6 (Gen/Bio), B8 (Mech/Phys), B10 (OrgChem/Chem), B12 (Opt/Phys).
+            *   Remaining shelves space:
+                *   S1: Cap 5, used 2. Free 3. (Topic: Biology).
+                *   S5: Cap 2, used 0. Free 2. (Empty).
+                *   S4: Cap 1, used 0. Free 1. (Empty).
+            *   Total free: 6. Books left: 5.
+            
+            *   Analyze remaining books against shelves:
+                *   **B6 (Genetics/Biology)**:
+                    *   Can go to S1 (Biology compatible).
+                    *   Can go to S5 (Empty, compatible).
+                    *   Can go to S4 (Empty, compatible).
+                *   **B10 (OrgChem/Chemistry)**:
+                    *   Can go to S5 (Empty).
+                    *   Can go to S4 (Empty).
+                    *   Cannot go to S1 (Biology incompatible with Chemistry).
+                *   **B1, B8, B12 (Physics)**:
+                    *   Can go to S5 (Empty).
+                    *   Can go to S4 (Empty).
+                    *   Cannot go to S1 (Biology incompatible with Physics).
+            
+            *   So, B1, B8, B12, B10 must go to S5 or S4.
+            *   S5 Cap 2. S4 Cap 1. Total capacity for these 4 books: 3.
+            *   We have 4 books (B1, B8, B12, B10) that cannot go to S1.
+            *   We only have 3 slots (S5: 2, S4: 1) for them.
+            *   **Fail.**
+
+            *   Let's try **Option 2: B3 on S3, B4 on S4** (or vice versa).
+                *   S3 holds {B3}. Cap 1/2. Free 1.
+                *   S4 holds {B4}. Cap 1/1. Full.
+                *   S1 holds {B2, B7}. Cap 2/5. Free 3. (Biology).
+                *   Remaining books: B1 (Phys), B6 (Bio), B8 (Phys), B10 (Chem), B12 (Phys).
+                *   Remaining spaces:
+                    *   S1: Free 3. (Biology). Can take B6. Cannot take Phys/Chem.
+                    *   S3: Free 1. (Has B3/Physics). Can take Phys. Cannot take Bio/Chem.
+                    *   S5: Free 2. (Empty). Can take anything.
+                *   Books to place: B1(Phys), B6(Bio), B8(Phys), B10(Chem), B12(Phys).
+                *   B6 (Bio) MUST go to S1 (only Biology-compatible slot left, S5 is empty so technically compatible, but let's see).
+                    *   Actually, S5 is empty, so it's compatible with anything.
+                    *   S1 is Biology.
+                *   B10 (Chem) MUST go to S5 (S1 is Bio, S3 is Phys, S4 is full).
+                    *   So B10 -> S5.
+                *   B1, B8, B12 (Phys) can go to S3 (Phys compatible) or S5 (Empty).
+                *   B6 (Bio) can go to S1 (Bio compatible) or S5 (Empty).
+                
+                Let's distribute:
+                *   S1 (Free 3, Bio): Take B6. (B1, B8, B12 incompatible).
+                    *   S1 now: {B2, B7, B6}. Free 2.
+                *   S3 (Free 1, Phys): Take one Physics book. Say B1.
+                    *   S3 now: {B3, B1}. Full.
+                *   S5 (Free 2, Empty):
+                    *   We have placed B10 (Chem) on S5.
+                    *   We have B8 (Phys), B12 (Phys) left.
+                    *   S5 currently has B10.
+                    *   Can B8 (Phys) go with B10 (Chem)? No.
+                    *   Can B12 (Phys) go with B10 (Chem)? No.
+                    *   So we can only put ONE more book on S5, and it must be compatible with B10? No, S5 is "Empty" initially, but once B10 is there, the topic is Chemistry.
+                    *   Wait, is B10 compatible with B6? No, they are on different shelves.
+                    *   On S5, we have B10 (Chem).
+                    *   Remaining books: B8 (Phys), B12 (Phys).
+                    *   Neither can go on S5 (Chem vs Phys).
+                    *   Neither can go on S1 (Bio).
+                    *   Neither can go on S3 (Full).
+                    *   Neither can go on S4 (Full).
+                    *   **Fail.**
+
+        *   If **B7 on S3** (instead of S1):
+            *   S1 holds {B2}. (Bio).
+            *   S3 holds {B7}. (Bio).
+            *   Remaining Rare: B3, B4 (Phys).
+            *   Need Special shelves.
+            *   Available Special: S4 (Cap 1). (S1 has Bio, S3 has Bio).
+            *   B3, B4 cannot go on S1 or S3 (Incompatible).
+            *   Must go on S4.
+            *   S4 Cap 1. Cannot hold both.
+            *   **Fail.**
+
+        *   If **B7 on S5**:
+            *   S1 holds {B2}. (Bio).
+            *   S5 holds {B7}. (Bio).
+            *   Remaining Rare: B3, B4 (Phys).
+            *   Need Special shelves.
+            *   Available Special: S3 (Cap 2), S4 (Cap 1). (S1 has Bio).
+            *   B3, B4 can go on S3 (Empty) or S4 (Empty).
+            *   They cannot go on S1 (Bio).
+            *   Let's put **B3, B4 on S3**.
+                *   S3 holds {B3, B4}. Full.
+                *   Remaining books: B1 (Phys), B6 (Bio), B8 (Phys), B10 (Chem), B12 (Phys).
+                *   Remaining spaces:
+                    *   S1: Free 4. (Bio).
+                    *   S5: Free 1. (Bio, has B7).
+                    *   S4: Free 1. (Empty).
+                *   B6 (Bio) -> Can go to S1 or S5.
+                *   B10 (Chem) -> Can go to S4. (Cannot go to S1/S5 Bio).
+                *   B1, B8, B12 (Phys) -> Can go to S4? No, S4 will have B10 (Chem). Incompatible.
+                *   So B1, B8, B12 cannot go to S4.
+                *   Can they go to S1? No (Bio).
+                *   Can they go to S5? No (Bio).
+                *   **Fail.**
+
+            *   Let's try **B3 on S3, B4 on S4**.
+                *   S3 holds {B3}. (Phys). Free 1.
+                *   S4 holds {B4}. (Phys). Full.
+                *   S1 holds {B2}. (Bio). Free 4.
+                *   S5 holds {B7}. (Bio). Free 1.
+                *   Remaining books: B1 (Phys), B6 (Bio), B8 (Phys), B10 (Chem), B12 (Phys).
+                *   B10 (Chem) -> Must go to S3? (S3 is Phys). No. Must go to... where?
+                    *   S1 (Bio) - No.
+                    *   S5 (Bio) - No.
+                    *   S4 (Full).
+                    *   S3 (Phys) - No.
+                    *   **B10 has nowhere to go.**
+                *   **Fail.**
+
+    *   **Subcase B2: B2 on S3.**
+        *   S3 holds {B2}. (Bio). Cap 1/2.
+        *   Remaining Rare: B3, B4 (Phys).
+        *   B7 (Large, Bio) needs Oversized.
+        *   Candidates for B7: S1, S5. (S3 has 1 slot left).
+        
+        *   If **B7 on S3**:
+            *   S3 holds {B2, B7}. Full. (Bio).
+            *   B3, B4 (Phys) need Special.
+            *   Available Special: S1 (Cap 5), S4 (Cap 1).
+            *   B3, B4 can go to S1 or S4.
+            *   Let's put **B3, B4 on S1**.
+                *   S1 holds {B3, B4}. (Phys). Cap 2/5.
+                *   Remaining books: B1 (Phys), B6 (Bio), B8 (Phys), B10 (Chem), B12 (Phys).
+                *   Remaining spaces:
+                    *   S1: Free 3. (Phys).
+                    *   S4: Free 1. (Empty).
+                    *   S5: Free 2. (Empty).
+                *   B6 (Bio) -> Can go to S4 or S5.
+                *   B10 (Chem) -> Can go to S4 or S5.
+                *   B1, B8, B12 (Phys) -> Can go to S1 (Phys compatible).
+                
+                Let's assign:
+                *   Put **B1, B8, B12 on S1**.
+                    *   S1 holds {B3, B4, B1, B8, B12}. Cap 5/5. Full.
+                    *   All Physics. Compatible.
+                *   Remaining books: B6 (Bio), B10 (Chem).
+                *   Remaining spaces: S4 (1), S5 (2).
+                *   B6 and B10 are incompatible (Bio vs Chem).
+                *   So they must be on separate shelves.
+                *   Put **B6 on S4**.
+                *   Put **B10 on S5**.
+                *   Check constraints:
+                    *   S4: {B6}. Bio. Cap 1/1. OK.
+                    *   S5: {B10}. Chem. Cap 1/2. OK.
+                    *   S1: {B3, B4, B1, B8, B12}. All Phys. Cap 5/5. OK.
+                    *   S3: {B2, B7}. All Bio. Cap 2/2. OK.
+                    *   S2: {B5, B9, B11}. All Series1. Cap 3/3. OK.
+                    
+                Let's double check all rules for this assignment:
+                
+                **Assignment:**
+                *   **S1**: B1 (Phys), B3 (Opt/Phys), B4 (Mech/Phys), B8 (Mech/Phys), B12 (Opt/Phys).
+                    *   Topics: All Physics. Compatible.
+                    *   Rare: B3, B4 are Rare. S1 is Special. OK.
+                    *   Large: None.
+                    *   Series: None.
+                    *   Capacity: 5 books. Cap 5. OK.
+                    *   Size: S1 is Oversized. No Large books, so OK.
+                
+                *   **S2**: B5 (Bio/Series1), B9 (Bio/Series1), B11 (Bio/Large/Series1).
+                    *   Topics: All Biology. Compatible.
+                    *   Rare: None.
+                    *   Large: B11 is Large. S2 is Oversized. OK.
+                    *   Series: All Series1. Rule 7 satisfied (only series books).
+                    *   Capacity: 3 books. Cap 3. OK.
+                
+                *   **S3**: B2 (MolBio/Large/Rare), B7 (Gen/Large).
+                    *   Topics: MolBio (Bio) and Genetics (Bio). Compatible.
+                    *   Rare: B2 is Rare. S3 is Special. OK.
+                    *   Large: B2, B7 are Large. S3 is Oversized. OK.
+                    *   Series: None.
+                    *   Capacity: 2 books. Cap 2. OK.
+                
+                *   **S4**: B6 (Gen/Bio).
+                    *   Topics: Biology.
+                    *   Rare: No.
+                    *   Large: No.
+                    *   Series: No.
+                    *   Capacity: 1 book. Cap 1. OK.
+                    *   Size: S4 is Normal. Book is Normal. OK.
+                
+                *   **S5**: B10 (OrgChem/Chem).
+                    *   Topics: Chemistry.
+                    *   Rare: No.
+                    *   Large: No.
+                    *   Series: No.
+                    *   Capacity: 1 book. Cap 2. OK.
+                    *   Size: S5 is Oversized. Book is Normal. OK.
+
+                This assignment works!
+
+```turtle
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Books
+lib:B1 a lib:Book ;
+    lib:bookTopic lib:Physics .
+
+lib:B2 a lib:Book ;
+    lib:bookTopic lib:MolecularBiology ;
+    lib:bookSize lib:Large ;
+    lib:isRare "true"^^xsd:boolean .
+
+lib:B3 a lib:Book ;
+    lib:bookTopic lib:Optics ;
+    lib:isRare "true"^^xsd:boolean .
+
+lib:B4 a lib:Book ;
+    lib:bookTopic lib:Mechanics ;
+    lib:isRare "true"^^xsd:boolean .
+
+lib:B5 a lib:Book ;
+    lib:bookTopic lib:Biology ;
+    lib:series lib:Series1 .
+
+lib:B6 a lib:Book ;
+    lib:bookTopic lib:Genetics .
+
+lib:B7 a lib:Book ;
+    lib:bookTopic lib:Genetics ;
+    lib:bookSize lib:Large .
+
+lib:B8 a lib:Book ;
+    lib:bookTopic lib:Mechanics .
+
+lib:B9 a lib:Book ;
+    lib:bookTopic lib:Biology ;
+    lib:series lib:Series1 .
+
+lib:B10 a lib:Book ;
+    lib:bookTopic lib:OrganicChemistry .
+
+lib:B11 a lib:Book ;
+    lib:bookTopic lib:Biology ;
+    lib:bookSize lib:Large ;
+    lib:series lib:Series1 .
+
+lib:B12 a lib:Book ;
+    lib:bookTopic lib:Optics .
+
+# Shelves
+lib:S1 a lib:Shelf ;
+    lib:capacity 5 ;
+    lib:shelfSize lib:Oversized ;
+    lib:collection lib:Special .
+
+lib:S2 a lib:Shelf ;
+    lib:capacity 3 ;
+    lib:shelfSize lib:Oversized .
+
+lib:S3 a lib:Shelf ;
+    lib:capacity 2 ;
+    lib:shelfSize lib:Oversized ;
+    lib:collection lib:Special .
+
+lib:S4 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:collection lib:Special .
+
+lib:S5 a lib:Shelf ;
+    lib:capacity 2 ;
+    lib:shelfSize lib:Oversized ;
+    lib:collection lib:General .
+
+# Assignments
+lib:B1 lib:storedOn lib:S1 .
+lib:B2 lib:storedOn lib:S3 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S1 .
+lib:B5 lib:storedOn lib:S2 .
+lib:B6 lib:storedOn lib:S4 .
+lib:B7 lib:storedOn lib:S3 .
+lib:B8 lib:storedOn lib:S1 .
+lib:B9 lib:storedOn lib:S2 .
+lib:B10 lib:storedOn lib:S5 .
+lib:B11 lib:storedOn lib:S2 .
+lib:B12 lib:storedOn lib:S1 .
+
+# Topics
+lib:Biology a lib:Topic .
+lib:MolecularBiology a lib:Topic ;
+    lib:parentTopic lib:Biology .
+lib:Genetics a lib:Topic ;
+    lib:parentTopic lib:Biology .
+lib:Chemistry a lib:Topic .
+lib:OrganicChemistry a lib:Topic ;
+    lib:parentTopic lib:Chemistry .
+lib:InorganicChemistry a lib:Topic ;
+    lib:parentTopic lib:Chemistry .
+lib:Physics a lib:Topic .
+lib:Mechanics a lib:Topic ;
+    lib:parentTopic lib:Physics .
+lib:Optics a lib:Topic ;
+    lib:parentTopic lib:Physics .
+
+# Series
+lib:Series1 a lib:Series .
+```

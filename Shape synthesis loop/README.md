@@ -15,6 +15,9 @@ the verifier level 1, 2 or 3. `status.json` there says whether
 the gate passed. These files are the input of Loop 2. A verified result is never replaced by an
 unverified one.
 
+Flow, conclusions and results of Sprint 2: [sprint2/README.md](../sprint2/README.md). How to run the two
+strongest generation methods (J and D) and their results: [sprint2/LOOP1_METHODS.md](../sprint2/LOOP1_METHODS.md).
+
 ## Three gates: `syntax`, `self` and `gold`
 
 | `[run] gate` / `--gate` | Check | What decides that the shapes are accepted | Output folder |

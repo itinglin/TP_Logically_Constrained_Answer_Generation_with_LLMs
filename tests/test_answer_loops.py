@@ -272,6 +272,64 @@ def test_call_b_writes_the_mapping_by_default(tmp_path):
     assert result["loop_vs_gold"] == "both_pass"
 
 
+def placements_answer(case, reference, shelves=None):
+    """A mapping-first answer: only the :storedOn triples, in the ontology's own names."""
+    stored = reference["terms"]["storedOn"]
+    plan = shelves or solve(case.facts)
+    lines = "".join(f":{book} :{stored} :{shelf} .\n" for book, shelf in sorted(plan.items()))
+    return f"```turtle\n@prefix : <{reference['namespace']}> .\n{lines}```"
+
+
+def test_mapping_first_prompt_asks_for_placements_only(tmp_path):
+    bundle_dir, reference = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    case, rules = case_for("Easy", "csv")
+    model = FakeLLM([with_mapping(placements_answer(case, reference), reference)])
+    result = run_case(case, bundle, rules, config(tmp_path / "out"), gold_in_loop=False, client=model)
+    prompt = model.calls[0]["messages"][0]["content"]
+    assert "Give only your placements" in prompt and "### MAPPING" in prompt
+    assert "Include every book and every shelf of the problem" not in prompt
+    assert result["answer_content"] == "placements_only"
+    assert result["prompt_version"].endswith("_mapping_first")
+    assert result["rounds"] == 1 and result["outcome"] == "solved" and result["loop_vs_gold"] == "both_pass"
+
+
+def test_mapping_first_checks_placements_against_the_problem_facts(tmp_path):
+    bundle_dir, reference = free_bundle(tmp_path)
+    checker = AnswerChecker(ShapeBundle.load(bundle_dir, "Easy"), case_for("Easy", "csv")[0])
+    case = checker.case
+    one_shelf = {book: sorted(case.facts["shelves"])[0] for book in case.facts["books"]}
+    crowded = with_mapping(placements_answer(case, reference, one_shelf), reference)
+    assert not checker.generated(crowded)["conforms"]   # the trusted capacities come from the problem
+    unmapped = placements_answer(case, reference)
+    result = checker.generated(unmapped)
+    assert not result["conforms"] and {v["rule"] for v in result["violations"]} == {"Mapping"}
+
+
+def test_mapping_first_feedback_asks_for_mapping_and_placements(tmp_path):
+    from loop_pipeline.answer_loop.runner import LOOP2_FOOTER
+    bundle_dir, reference = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    case, rules = case_for("Easy", "csv")
+    one_shelf = {book: sorted(case.facts["shelves"])[0] for book in case.facts["books"]}
+    model = FakeLLM([with_mapping(placements_answer(case, reference, one_shelf), reference),
+                     with_mapping(placements_answer(case, reference), reference)])
+    cfg = config(tmp_path / "out")
+    cfg["feedback"]["footer"] = LOOP2_FOOTER
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=False, client=model)
+    feedback = model.calls[1]["messages"][-1]["content"]
+    assert "### MAPPING section and your corrected placements" in feedback
+    assert result["rounds"] == 2 and result["outcome"] == "solved"
+
+
+def test_pv2c_keeps_the_full_graph_with_a_mapping_in_the_loop(tmp_path):
+    from loop_pipeline.answer_loop.runner import is_mapping_first, make_prompt
+    bundle_dir, _ = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    case = replace(case_for("Easy", "csv")[0], variant="pv2c")
+    assert not is_mapping_first(bundle, case)
+
+
 def test_call_b_mapping_is_checked_against_the_ontology(tmp_path):
     bundle_dir, reference = free_bundle(tmp_path)
     checker = AnswerChecker(ShapeBundle.load(bundle_dir, "Easy"), case_for("Easy", "csv")[0])
@@ -387,3 +445,63 @@ def test_hide_shacl_and_loop_mapping_none_are_refused_with_the_python_check(tmp_
     for extra in (["--hide-shacl"], ["--loop-mapping", "none"]):
         with pytest.raises(SystemExit):
             runner.main(check="python", argv=base + extra)
+
+
+def test_v3_answer_prompt_asks_for_ids_fact_check_and_a_reason_for_unsolvable():
+    """Loop 2 v3: every answer prompt names the IDs, adds the fact check step and asks for a reason."""
+    from dataclasses import replace
+    from loop_pipeline.answer_loop import runner
+    from loop_pipeline.answer_loop.vocabulary import Vocabulary, ontology_namespace
+    case, rules = case_for()
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    own = replace(bundle, mapping_source="own", vocabulary=Vocabulary(ontology_namespace(bundle.ontology), {}))
+    for shapes in (bundle, own):
+        prompt = runner.make_prompt(rules, shapes.ontology.read_text(encoding="utf-8"), shapes, case)
+        assert runner.ID_NAMES.strip() in prompt and runner.UNSOLVABLE_V3 in prompt
+        assert "4. Compare your graph with the problem text" in prompt
+        assert runner.UNSOLVABLE_V2 not in prompt
+    anonymous = replace(case, variant="pv2c")
+    prompt = runner.make_prompt(rules, own.ontology.read_text(encoding="utf-8"), own, anonymous)
+    assert runner.SHELF_NAMES.strip() in prompt and runner.ID_NAMES.strip() not in prompt
+
+
+def test_v3_feedback_footer_and_confirmation_replace_the_defaults(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    case, rules = case_for("Easy", "csv")
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Easy", "Easy")
+    client = FakeLLM(["no answer\nUNSOLVABLE", "still none\nUNSOLVABLE"])
+    cfg = config(tmp_path)
+    cfg["feedback"].update(footer=runner.LOOP2_FOOTER, confirmation=runner.LOOP2_CONFIRMATION)
+    run_case(case, bundle, rules, cfg, client=client)
+    assert client.calls[1]["messages"][-1]["content"] == runner.LOOP2_CONFIRMATION
+
+
+def test_mapping_first_ignores_a_loop1_mapping_in_the_folder(tmp_path):
+    # Setting J bundles carry the Loop 1 model's own mapping.json; with --loop-mapping call_b call B maps instead.
+    bundle_dir, reference = free_bundle(tmp_path)
+    (bundle_dir / "mapping.json").write_text(json.dumps(reference), encoding="utf-8")
+    assert ShapeBundle.load(bundle_dir, "Easy").mapping_source == "file"
+    bundle = ShapeBundle.load(bundle_dir, "Easy", folder_mapping=False)
+    assert bundle.mapping_source == "call_b" and bundle.mapping_file is None
+
+
+def test_llm_verbalizer_rewrites_the_feedback_in_plain_english(tmp_path):
+    from loop_pipeline.answer_loop.runner import LOOP2_FOOTER, MAPPING_FIRST_FOOTER
+    bundle_dir, reference = free_bundle(tmp_path)
+    bundle = ShapeBundle.load(bundle_dir, "Easy")
+    case, rules = case_for("Easy", "csv")
+    one_shelf = {book: sorted(case.facts["shelves"])[0] for book in case.facts["books"]}
+    plain = "<think>long reasoning</think>\n- Shelf S1 holds too many books (Rule 2). Move some books."
+    model = FakeLLM([with_mapping(placements_answer(case, reference, one_shelf), reference), plain,
+                     with_mapping(placements_answer(case, reference), reference)])
+    cfg = config(tmp_path / "out")
+    cfg["feedback"].update(mode="raw", footer=LOOP2_FOOTER, verbalizer={"model": "thinking"})
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=False, client=model)
+    verbalizer_call = model.calls[1]
+    assert verbalizer_call["model"] == "thinking" and "sh:" in verbalizer_call["messages"][1]["content"]
+    feedback = model.calls[2]["messages"][-1]["content"]
+    assert feedback.startswith("- Shelf S1 holds too many books") and "<think>" not in feedback
+    assert feedback.endswith(MAPPING_FIRST_FOOTER) and "sh:" not in feedback
+    assert result["verbalizer_model"] == "thinking" and result["rounds"] == 2 and result["outcome"] == "solved"
+    log = [json.loads(line) for line in (tmp_path / "out" / "stats_verbalizer.jsonl").read_text().splitlines()]
+    assert len(log) == 1 and log[0]["fallback"] is False and log[0]["tokens"] == 15

@@ -29,7 +29,7 @@
 #
 # Output
 #   loop_pipeline/results_level2/<TAG>/<answer model>/<run folder>/<case>/result.json   (Loop 2)
-#   analysis_level2/<TAG>/summary.md, per_run.csv, per_case.csv                         (summary)
+#   analysis/level2/<TAG>/summary.md, per_run.csv, per_case.csv                         (summary)
 #   logs/loop2_level2/<TAG>/                                                             (logs)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -61,7 +61,7 @@ fi
 TAG="${TAG:-level2_$(date +%Y%m%d_%H%M)}"
 RESULTS="${RESULTS_ROOT:-loop_pipeline/results_level2/$TAG}"
 LOGS="${LOG_ROOT:-logs/loop2_level2/$TAG}"
-OUT="${ANALYSIS_DIR:-analysis_level2/$TAG}"
+OUT="${ANALYSIS_DIR:-analysis/level2/$TAG}"
 mkdir -p "$LOGS"
 
 # "<model>\t<bundle>" for every bundle that goes on (MODELS filter, verified filter).

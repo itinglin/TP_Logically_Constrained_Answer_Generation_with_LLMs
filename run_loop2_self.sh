@@ -15,6 +15,10 @@
 #   VARIANTS="CR" bash run_loop2_self.sh MODEL     # only some variants: any of C, CR, A (default "C CR",
 #                                                   # "C CR A" with --with-a)
 #   WORDINGS="pv1 pv2a" bash run_loop2_self.sh MODEL
+#   DATASET=heldout bash run_loop2_self.sh MODEL     # the held-out problems (Problem Sets Heldout); default: dev
+#   VERBALIZER_MODEL=qwen3.8-27b-thinking bash run_loop2_self.sh MODEL
+#                                                   # a second LLM rewrites the raw SHACL report in plain English
+#                                                   # (FEEDBACK_MODE raw by default then); output folder gets _verbalizer
 #   PYTHON=python3 bash run_loop2_self.sh MODEL     # another Python executable
 #   CASES="hard_001 hard_002" bash run_loop2_self.sh MODEL   # only these problems (default: all 20)
 #   MAX_ROUNDS=3 bash run_loop2_self.sh MODEL       # Loop 2 rounds per problem (default 5)
@@ -23,19 +27,26 @@
 #   LOOP1_BUNDLE="Shape synthesis loop/results/<experiment>/<model>/Hard/run1/final" bash run_loop2_self.sh MODEL
 #       decision: loop1_decision.py --bundle (status.json "verified", else the own gate report; never
 #       level3_score); naming from the bundle's status.json; C+R uses the bundle's own examples
-#       (round<n>_examples.md next to final/); results -> RESULTS_ROOT/MODEL
-#       (default loop_pipeline/results_level2/MODEL), logs -> LOG_DIR (default logs/level2_MODEL)
+#       (round<n>_examples.md next to final/; none: the author writes them with the first revision);
+#       results -> RESULTS_ROOT/MODEL if set (run_loop2_action_plan.sh), else
+#       loop_pipeline/results_bundle/<bundle model>_<run>/MODEL; logs -> LOG_DIR (default logs/level2_MODEL)
 #   USE_TRUSTED=1 ...                               # a "partial" run answers with SHACL_trusted.ttl (the shapes
 #                                                   # of its failed rules removed); recorded in result.json
 #                                                   # (shacl_file, trusted_shacl, trusted_rules)
+#   LOOP1_BUNDLE="Shape synthesis loop/Loop1_output_J/qwen3.8-27b-thinking/free/Hard/run1" \
+#       bash run_loop2_self.sh maki-chat            # e.g. a setting J folder; naming from its status.json;
+#                                                   # output: loop_pipeline/results_bundle/<bundle model>_<run>/MODEL/
 # The models can run in parallel, one terminal each.
 #
 # Naming
 #   fixed  the Loop 1 prompt gives our names (Book, storedOn, capacity, ...); no mapping is needed
-#   free   the model chooses its own names in Loop 1; Loop 2 runs in the model's own vocabulary only
-#          (--loop-mapping none): the prompt has no standard names, the loop checks the answer graph as
-#          written with the Loop 1 SHACL, and the gold score needs a mapping.json written after the run
-#          (MAPPING_MODEL = call C, or later with rescore_loop2.py and the evaluation team's mapping)
+#   free   the model chooses its own names in Loop 1. Loop 2 is mapping-first (default since 2026-12-13,
+#          --loop-mapping call_b): every answer gives a ### MAPPING from the names of the rules text to its
+#          own ontology terms and only its :storedOn placements; the loop adds the problem facts through
+#          that mapping and checks them with the Loop 1 SHACL. LOOP_MAPPING=none restores the older own-
+#          vocabulary runs (the answer restates every fact, checked with consistency.py). Either way the
+#          gold score uses a separate mapping.json written after the run (MAPPING_MODEL = call C, or later
+#          with rescore_loop2.py and the evaluation team's mapping)
 #
 # No gold before the answers: nothing gold-derived is computed until every Loop 2 answer is written.
 # Loop 2 runs with --defer-gold (no gold score, not even for logging), and every gold step (call C
@@ -59,7 +70,7 @@
 #   4. Gold score of every final answer and every C+R choice (rescore_loop2.py)
 #   5. Gold evaluation of the Loop 1 shapes and of every accepted C+R revision (evaluate_shapes.py)
 #      -> <Loop 1 run folder>/evaluation/evaluation.json, <case folder>/revisions/rev<n>/evaluation/
-# Afterwards: python summarize_loop2_self.py --root loop_pipeline/results_self[_free] --out analysis_self[_free]
+# Afterwards: python summarize_loop2_self.py --root loop_pipeline/results_self[_free] --out analysis/self[_free]
 
 set -o pipefail
 MODEL="$1"; shift
@@ -71,7 +82,7 @@ if [ -z "$MAKI_API_KEY" ] && [ -f "$HOME/.maki_env" ]; then . "$HOME/.maki_env";
 PY="${PYTHON:-python}"
 if [ -n "$LOOP1_BUNDLE" ]; then   # a bundle folder given directly: its naming comes from its status.json
   [ -f "$LOOP1_BUNDLE/status.json" ] || { echo "no status.json in LOOP1_BUNDLE=$LOOP1_BUNDLE"; exit 1; }
-  NAMING="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["naming"])' "$LOOP1_BUNDLE/status.json")"
+  NAMING="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["naming"])' "$LOOP1_BUNDLE/status.json")"
 fi
 NAMING="${NAMING:-fixed}"
 case "$NAMING" in fixed) SUFFIX="" ;; free) SUFFIX="_free" ;; *) echo "NAMING must be fixed or free"; exit 1 ;; esac
@@ -120,8 +131,7 @@ OUT="loop_pipeline/results_self${SUFFIX}/$MODEL"
 EXTRA=()
 [ -n "$USE_TRUSTED" ] && [ "$USE_TRUSTED" != "0" ] && EXTRA+=(--use-trusted)
 if [ -n "$LOOP1_BUNDLE" ]; then
-  BUNDLE="$(cd "$LOOP1_BUNDLE" && pwd)"
-  OUT="${RESULTS_ROOT:-loop_pipeline/results_level2}/$MODEL"
+  BUNDLE="$(cd "$LOOP1_BUNDLE" && pwd)" || { echo "LOOP1_BUNDLE not found: $LOOP1_BUNDLE"; exit 1; }
   read -r DECISION RUN <<< "$("$PY" loop1_decision.py --bundle "$BUNDLE" \
       --min-rules-ok "${MIN_RULES_OK:-8}" --line 2>>"$LOGS/decision.err" | tail -1)"
   log "DECISION (bundle): $DECISION ($BUNDLE)"
@@ -130,7 +140,9 @@ if [ -n "$LOOP1_BUNDLE" ]; then
     partial)  EXTRA+=(--allow-unverified) ;;
     *)        log "Loop 2 skipped: the bundle may not go to Loop 2 (see $BUNDLE/decision.json)"; exit 2 ;;
   esac
-  SHAPE_MODEL="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"])' "$BUNDLE/status.json")"
+  SHAPE_MODEL="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["model"])' "$BUNDLE/status.json")"
+  if [ -n "$RESULTS_ROOT" ]; then OUT="$RESULTS_ROOT/$MODEL"
+  else OUT="loop_pipeline/results_bundle/${SHAPE_MODEL}_$(basename "$BUNDLE")/$MODEL"; fi
   SELECT=(--bundle "$BUNDLE")
 else
   read -r DECISION RUN <<< "$("$PY" loop1_decision.py --naming "$NAMING" --model "$MODEL" \
@@ -160,15 +172,22 @@ fi
 mkdir -p "$OUT"
 log "Loop 1 run used: $SHAPE_MODEL / $BUNDLE"
 
-# Loop 2 never sees standard names (free naming) and computes no gold score while it runs.
-[ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping none)
+# Free naming: mapping-first by default (call B maps the rules' names to its own terms); no gold score
+# while Loop 2 runs.
+[ "$NAMING" = "free" ] && EXTRA+=(--loop-mapping "${LOOP_MAPPING:-call_b}")
 EXTRA+=(--defer-gold)
+if [ -n "$VERBALIZER_MODEL" ]; then
+  EXTRA+=(--verbalizer-model "$VERBALIZER_MODEL" --feedback-mode "${FEEDBACK_MODE:-raw}")
+  OUT="${OUT}_verbalizer"; mkdir -p "$OUT"
+elif [ -n "$FEEDBACK_MODE" ]; then
+  EXTRA+=(--feedback-mode "$FEEDBACK_MODE")
+fi
 
 # 2. Loop 2: C, C+R (and A) on the same shapes
 CASE_ARGS=(--all-cases)
 if [ -n "$CASES" ]; then CASE_ARGS=(); for c in $CASES; do CASE_ARGS+=(--case "$c"); done; fi
-COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard "${CASE_ARGS[@]}" --model "$MODEL"
-        "${SELECT[@]}" --max-rounds "${MAX_ROUNDS:-5}" --output-dir "$OUT" "${EXTRA[@]}")
+COMMON=(--shape-gate self --naming "$NAMING" --difficulty Hard "${CASE_ARGS[@]}" --dataset "${DATASET:-dev}"
+        --model "$MODEL" "${SELECT[@]}" --max-rounds "${MAX_ROUNDS:-5}" --output-dir "$OUT" "${EXTRA[@]}")
 for v in $WORDINGS; do
   for variant in $VARIANTS; do
     log "Loop 2 $v $variant"
