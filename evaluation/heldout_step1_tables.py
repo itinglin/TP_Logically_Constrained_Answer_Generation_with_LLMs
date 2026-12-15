@@ -77,6 +77,7 @@ lines.append("Arms: A / C / C+R = own J SHACL (mapping-first, placements only). 
              "(reference; Sprint 1 contract: the answer restates every fact and the loop compares them with the "
              "given facts). Gold placements-only (upper bound; same answer contract as own J, Gold ontology "
              "and SHACL, the loop check is the final score).\n")
+lines.append("qwen3.8-27b-short own J (A / C / C+R) is exploratory: it uses J run3, because J run1 and run2 failed the self gate (their SHACL cannot run in pySHACL); the other models use J run1.\n")
 lines.append("Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One score: Call C mapping + trusted problem facts + Gold SHACL; UNSOLVABLE checked by the exact solver.")
 _tiers = {r["problem_id"]: r["problem_tier"] for r in finals}
 N_PROBLEMS = len(_tiers); N_CASES = 3 * N_PROBLEMS
