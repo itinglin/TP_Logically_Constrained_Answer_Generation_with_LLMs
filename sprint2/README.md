@@ -44,7 +44,7 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 ## Held-out step 2 (50 problems × PV1/PV2a/PV3b, 2026-12-16)
 
 6. **The verbalizer helps the weak model a little, not significantly.** maki-chat: A 97.3% → A+V 98.6%, C 96.6% → C+V 99.3% (McNemar p = 0.69 / 0.22), mostly fewer false UNSOLVABLE on Harder problems. qwen3.8-27b +0.7 pp, thinking unchanged (already 99-100%). A vs C still makes no difference.
-7. **A stronger model's SHACL does not help (step 3).** With thinking's J instead of their own, maki-chat drops to A+V 95.1% / C+V 96.6% (own J 98.6% / 99.3%, p = 0.18 / 0.12) and qwen3.8-27b to 95.8% / 95.1% (own 96.6% / 97.3%); qwen3.8-27b-short (no own J) gets 93.6% / 97.3%. Every remaining error is a false UNSOLVABLE, not a rule violation left in an answer.
+7. **A stronger model's SHACL does not help (step 3).** With thinking's J instead of their own, maki-chat drops to A+V 95.1% / C+V 96.6% (own J 98.6% / 99.3%, p = 0.18 / 0.12) and qwen3.8-27b to 95.8% / 95.1% (own 96.6% / 97.3%); qwen3.8-27b-short (no own J) gets 93.6% / 97.3%. Every remaining error is a false UNSOLVABLE, not a rule violation left in an answer. All three J runs are 8/8 Gold-equivalent, and 58 of 68 Harder false UNSOLVABLE never reached the SHACL ([Harder only and why](../evaluation/results/heldout_step3_thinkingJ_2026-12-16/HARDER_AND_WHY.md)).
 
 ## Evidence
 
