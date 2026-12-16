@@ -1,4 +1,5 @@
-"""Step 2 held-out tables: own J A and C, without and with the verbalizer (thinking rewrites the raw SHACL report).
+"""Held-out step 2 and 3 tables: own J A and C without and with the verbalizer (thinking rewrites the raw SHACL
+report), and A+V / C+V on thinking's J for the other answering models.
 
 Reads a connected evaluation (python -m evaluation.evaluation_pipeline) and the saved stats files; no LLM calls.
 Arms per answering model: A, C (step 1, detailed feedback) and A+V, C+V (step 2, verbalizer). A verbalizer case is
@@ -17,8 +18,10 @@ parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent
 args = parser.parse_args()
 conn, repo = args.connected, args.repo
 
-MODELS = ["maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking"]
-ARMS = ["A", "C", "A+V", "C+V"]
+MODELS = ["maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.8-27b-short"]
+# own J arms, then step 3 arms on thinking's J (prefix "thinking J"), for answering models other than thinking
+TJ = "thinking J "
+ARMS = ["A", "C", "A+V", "C+V", TJ + "A+V", TJ + "C+V"]
 
 
 def is_verbalizer(r):
@@ -28,7 +31,8 @@ def is_verbalizer(r):
 def arm(r):
     if r["experiment_family"] == "gold_upper_bound" or r["variant"] not in ("A", "C"):
         return None
-    return r["variant"] + ("+V" if is_verbalizer(r) else "")
+    own = r.get("shape_model", r["model"]) == r["model"]
+    return ("" if own else TJ) + r["variant"] + ("+V" if is_verbalizer(r) else "")
 
 
 def load(name):
@@ -61,7 +65,8 @@ for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
     r0 = rows[0]
     if not p.parent.name.startswith("ho_") or r0.get("prompt_ontology") == "gold" or r0.get("max_revision_requests"):
         continue
-    a = r0["loop2_variant"] + ("+V" if r0.get("verbalizer_model") else "")
+    a = (("" if r0.get("shape_model", r0["model"]) == r0["model"] else TJ) + r0["loop2_variant"]
+         + ("+V" if r0.get("verbalizer_model") else ""))
     c = cost[(r0["model"], a)]
     c[0] += 1; c[1] += max(r["round"] for r in rows); c[2] += sum(r.get("total_tokens") or 0 for r in rows)
     vp = p.parent / "stats_verbalizer.jsonl"
@@ -69,10 +74,11 @@ for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
         v = [json.loads(l) for l in vp.read_text(encoding="utf-8").splitlines() if l.strip()]
         c[3] += sum(int(x.get("tokens") or 0) for x in v); c[4] += len(v)
 
-lines = ["# Step 2 held-out analysis (ho_001-ho_050): verbalizer on own J, A and C\n",
+lines = ["# Held-out steps 2 and 3 (ho_001-ho_050): verbalizer on own J and on thinking's J, A and C\n",
          "Arms: A / C = own J SHACL, mapping-first, detailed SHACL feedback (step 1). A+V / C+V = the same with the "
          "verbalizer: after every failed round qwen3.8-27b-thinking rewrites the raw SHACL report as plain repair "
-         "instructions (step 2). C+R and the Gold arms are not part of step 2.\n",
+         "instructions (step 2). thinking J A+V / C+V = the same pipeline, but the SHACL comes from qwen3.8-27b-thinking's Loop 1 J run (step 3; qwen3.8-27b-short has no own J: its Loop 1 failed its own gate). "
+         "C+R and the Gold arms are not part of steps 2 and 3.\n",
          "Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One score: Call C mapping + "
          "trusted problem facts + Gold SHACL; UNSOLVABLE checked by the exact solver."]
 
@@ -131,7 +137,8 @@ lines.append("\n## Matched comparisons (exact McNemar on matched cases)\n")
 lines.append("| Model | Left | Right | Matched | Left H | Right H | Only left correct | Only right correct | p |")
 lines.append("|---|---|---|---|---|---|---|---|---|")
 for m in MODELS:
-    for l, rr in (("A", "A+V"), ("C", "C+V"), ("A+V", "C+V"), ("A", "C")):
+    for l, rr in (("A", "A+V"), ("C", "C+V"), ("A+V", "C+V"), ("A", "C"),
+                  ("A+V", TJ + "A+V"), ("C+V", TJ + "C+V"), (TJ + "A+V", TJ + "C+V")):
         L = {key(r): r for r in finals if r["model"] == m and arm(r) == l}
         R = {key(r): r for r in finals if r["model"] == m and arm(r) == rr}
         common = L.keys() & R.keys()

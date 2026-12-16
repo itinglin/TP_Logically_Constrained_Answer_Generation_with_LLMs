@@ -44,11 +44,13 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 ## Held-out step 2 (50 problems × PV1/PV2a/PV3b, 2026-12-16)
 
 6. **The verbalizer helps the weak model a little, not significantly.** maki-chat: A 97.3% → A+V 98.6%, C 96.6% → C+V 99.3% (McNemar p = 0.69 / 0.22), mostly fewer false UNSOLVABLE on Harder problems. qwen3.8-27b +0.7 pp, thinking unchanged (already 99-100%). A vs C still makes no difference.
+7. **A stronger model's SHACL does not help (step 3).** With thinking's J instead of their own, maki-chat drops to A+V 95.1% / C+V 96.6% (own J 98.6% / 99.3%, p = 0.18 / 0.12) and qwen3.8-27b to 95.8% / 95.1% (own 96.6% / 97.3%); qwen3.8-27b-short (no own J) gets 93.6% / 97.3%. Every remaining error is a false UNSOLVABLE, not a rule violation left in an answer.
 
 ## Evidence
 
 | Topic | Results |
 |---|---|
+| Held-out step 3: thinking's J, A+V and C+V (900 runs) | [STEP3_ANALYSIS](../evaluation/results/heldout_step3_thinkingJ_2026-12-16/STEP3_ANALYSIS.md), [reproduce](../evaluation/results/heldout_step3_thinkingJ_2026-12-16/REPRODUCE.md) |
 | Held-out step 2: verbalizer on own J, A and C (900 runs) | [STEP2_ANALYSIS](../evaluation/results/heldout_step2_verbalizer_2026-12-16/STEP2_ANALYSIS.md), [reproduce](../evaluation/results/heldout_step2_verbalizer_2026-12-16/REPRODUCE.md) |
 | Held-out mapping-first: independent replay of 720 cases | [REPORT](../evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md), [scoring commands](../evaluation/MAPPING_FIRST.md) |
 | Latest integrated evaluation (1,731 runs) | [REPORT](../evaluation/results/evaluation_2026-12-13_latest/REPORT.md) |
