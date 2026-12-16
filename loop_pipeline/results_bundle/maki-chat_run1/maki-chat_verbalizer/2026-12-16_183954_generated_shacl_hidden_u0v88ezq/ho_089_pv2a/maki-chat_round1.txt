@@ -1,0 +1,125 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step derivation:**
+
+1.  **Analyze Constraints:**
+    *   **Rule 5 (Large books):** Books B1, B2, B6, B7, B8, B10, B11, B13, B21, B28, B31 are `:Large`. They must be on `:Oversized` shelves.
+        *   Oversized Shelves: S3 (cap 3), S4 (cap 4), S6 (cap 3), S7 (cap 2), S10 (cap 2). Total capacity = 14.
+        *   There are 11 Large books. This is feasible capacity-wise.
+    *   **Rule 6 (Rare books):** Books B3, B8, B21, B26 are `:isRare` true. They must be on `:Special` shelves.
+        *   Special Shelves: S2 (cap 3), S3 (cap 3), S7 (cap 2), S8 (cap 4), S9 (cap 3).
+        *   Note: B8, B21 are also Large. So they need `Oversized` AND `Special` shelves.
+        *   Oversized + Special Shelves: S3 (cap 3), S7 (cap 2). Total capacity = 5.
+        *   Rare + Large books: B8, B21. (2 books). Feasible.
+        *   Rare + Normal books: B3, B26. They can go on any Special shelf (Oversized or Normal).
+    *   **Rule 7 (Series):**
+        *   Series 1: B25 (Biology), B29 (OrganicChemistry). Must be together.
+        *   Series 2: B6 (Biology, Large), B12 (MolecularBiology). Must be together.
+        *   Series 3: B14 (MolecularBiology), B16 (MolecularBiology). Must be together.
+        *   Series 4: B10 (MolecularBiology, Large), B30 (Chemistry). Must be together.
+    *   **Rule 3 (Topics):**
+        *   Top-level topics: Biology, Chemistry, Physics.
+        *   Biology group: B3 (MolBio), B6 (Bio, S2), B12 (MolBio, S2), B14 (MolBio, S3), B16 (MolBio, S3), B17 (MolBio), B19 (MolBio), B25 (Bio, S1).
+        *   Chemistry group: B4 (Inorg), B5 (Inorg), B8 (Inorg, Rare, Large), B9 (Inorg), B11 (Org, Large), B20 (Chem), B24 (Chem), B27 (Chem), B29 (Org, S1), B30 (Chem, S4).
+        *   Physics group: B1 (Opt, Large), B2 (Opt, Large), B7 (Mech, Large), B13 (Phys, Large), B15 (Mech), B18 (Mech), B21 (Mech, Rare, Large), B22 (Opt), B23 (Mech), B26 (Phys, Rare), B28 (Mech, Large), B31 (Opt, Large).
+
+2.  **Assign Series Groups:**
+    *   **Series 2 (B6, B12):** B6 is Large. Must be on Oversized. Both must be on same shelf.
+        *   Candidates for Oversized shelves: S3, S4, S6, S7, S10.
+        *   B6 is Biology, B12 is MolBio. Compatible.
+        *   Let's check Rare constraints. Neither is rare.
+        *   Let's place Series 2 on **S4** (Oversized, General, cap 4).
+        *   S4 now has B6, B12.
+    *   **Series 4 (B10, B30):** B10 is Large. Must be on Oversized.
+        *   B10 is MolBio, B30 is Chemistry. **Conflict!** Rule 3 says all books on a shelf must have compatible topics (same top-level). MolBio (parent Biology) and Chemistry (parent Chemistry) are NOT compatible.
+        *   Wait, let's re-read Rule 3 carefully: "All books stored on the same shelf must have the same top-level topic... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+        *   MolBio parent is Biology. Chemistry parent is Chemistry. They do not have the same parent. They are not the same. One is not parent of other.
+        *   Therefore, B10 and B30 **cannot** be on the same shelf.
+        *   However, Rule 7 says "All books of a series must be stored on the same shelf."
+        *   This creates a contradiction.
+
+    Let's double check the topics for Series 4.
+    - B10: topic MolecularBiology.
+    - B30: topic Chemistry.
+    
+    Are MolecularBiology and Chemistry compatible?
+    - MolecularBiology -> Parent: Biology.
+    - Chemistry -> Parent: (None, it is a top-level topic).
+    - Do they have the same parent? No. Biology vs Chemistry.
+    - Is one parent of the other? No.
+    - Are they the same? No.
+    
+    Thus, they are incompatible.
+    Rule 7 requires them to be on the same shelf.
+    Rule 3 requires books on the same shelf to have compatible topics.
+    Therefore, it is impossible to place B10 and B30 on the same shelf while satisfying Rule 3.
+
+    Let's re-verify the topic hierarchy in Rule 9.
+    - Biology
+    - MolecularBiology: parent Biology
+    - Genetics: parent Biology
+    - Chemistry
+    - OrganicChemistry: parent Chemistry
+    - InorganicChemistry: parent Chemistry
+    - Physics
+    - Mechanics: parent Physics
+    - Optics: parent Physics
+
+    B10 is MolecularBiology.
+    B30 is Chemistry.
+    
+    Top-level of MolecularBiology is Biology.
+    Top-level of Chemistry is Chemistry.
+    
+    They are different top-level topics.
+    
+    Therefore, Rule 3 and Rule 7 conflict for Series 4.
+
+    Let's check other series just in case.
+    - Series 1: B25 (Biology), B29 (OrganicChemistry).
+      - Biology top-level: Biology.
+      - OrganicChemistry top-level: Chemistry.
+      - Conflict! Biology != Chemistry.
+      - So Series 1 is also unsolvable.
+      
+    - Series 3: B14 (MolecularBiology), B16 (MolecularBiology).
+      - Both MolBio. Compatible.
+      
+    - Series 2: B6 (Biology), B12 (MolecularBiology).
+      - Biology top-level: Biology.
+      - MolBio top-level: Biology.
+      - Compatible.
+
+    So we have two series (Series 1 and Series 4) that contain books with incompatible top-level topics. Rule 7 forces them onto the same shelf, but Rule 3 forbids mixing top-level topics on a shelf.
+
+    Therefore, the problem is unsolvable.
+
+Rule 7 and Rule 3 conflict for Series 1 (B25: Biology, B29: OrganicChemistry) and Series 4 (B10: MolecularBiology, B30: Chemistry). Books in the same series must be on the same shelf (Rule 7), but books on the same shelf must share a top-level topic (Rule 3). Biology and Chemistry are distinct top-level topics.
+
+UNSOLVABLE

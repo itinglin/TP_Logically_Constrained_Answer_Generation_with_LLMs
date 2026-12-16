@@ -17,7 +17,13 @@ Same arms and settings as step 1 on ho_001-050 (`heldout_gold_placements_2026-12
 | maki-chat | 76.2% | 81.8% | 74.2% | 78.1% |
 | qwen3.8-27b | 74.2% | 75.4% | 76.2% | 87.0% |
 | qwen3.8-27b-thinking | 97.4% | 100.0% | 94.9% | 97.4% |
-| qwen3.8-27b-short | – | – | – | 81.8% |
+| qwen3.8-27b-short* | 83.6% | 78.1% | 65.5% | 81.8% |
+
+\* Exploratory (added 2026-12-16 evening, `qwen3.8-27b-short-run3/`): short's own J uses J run3, the J run that passed
+its self gate (run1 and run2 failed it, so short has no protocol own-J cells). Run with
+`../heldout_hardest_step2_2026-12-16/run_cell.sh` (A / C / CR with the run3 bundle). Its Call C mapping binding came
+from branch loop2-short-ownj, merged into main for this. short: A vs C p = 0.55, C vs C+R p = 0.24, C+R vs Gold
+placements-only p = 0.06 (C+R lowest: 20 false UNSOLVABLE).
 
 1. The tier is no longer at the ceiling for the weaker models (Harder: 91-99%), so differences become visible.
 2. The loop matters a lot: round 1 → final is 44-50% → 74-82% for maki-chat and 26-49% → 74-76% for 27b.

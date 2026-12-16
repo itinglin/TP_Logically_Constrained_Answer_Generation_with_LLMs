@@ -14,6 +14,8 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("--connected", type=Path, nargs="+", required=True,
                     help="one or more connected evaluation folders (e.g. step 1 and the step 2 verbalizer runs)")
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--min-case", type=int, default=1, help="first ho_ number to include (default 1)")
+parser.add_argument("--max-case", type=int, default=50, help="last ho_ number to include (default 50)")
 parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
 args = parser.parse_args()
 conn, repo = args.connected, args.repo
@@ -37,7 +39,11 @@ def arm(r):
 
 def load(name):
     rows = [r for d in conn for r in csv.DictReader(open(d / name, encoding="utf-8"))]
-    return [r for r in rows if r["problem_id"].startswith("ho_") and r["model"] in MODELS and arm(r)]
+    return [r for r in rows if in_range(r["problem_id"]) and r["model"] in MODELS and arm(r)]
+
+
+def in_range(name):
+    return name.startswith("ho_") and args.min_case <= int(name[3:6]) <= args.max_case
 
 
 finals, answers = load("per_final_results.csv"), load("per_answer_results.csv")
@@ -63,7 +69,7 @@ cost = collections.defaultdict(lambda: [0, 0, 0, 0, 0])  # cases, rounds, answer
 for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
     rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     r0 = rows[0]
-    if not p.parent.name.startswith("ho_") or r0.get("prompt_ontology") == "gold" or r0.get("max_revision_requests"):
+    if not in_range(p.parent.name) or r0.get("prompt_ontology") == "gold" or r0.get("max_revision_requests"):
         continue
     a = (("" if r0.get("shape_model", r0["model"]) == r0["model"] else TJ) + r0["loop2_variant"]
          + ("+V" if r0.get("verbalizer_model") else ""))
@@ -74,7 +80,9 @@ for p in (repo / "loop_pipeline/results_bundle").rglob("stats.jsonl"):
         v = [json.loads(l) for l in vp.read_text(encoding="utf-8").splitlines() if l.strip()]
         c[3] += sum(int(x.get("tokens") or 0) for x in v); c[4] += len(v)
 
-lines = ["# Held-out steps 2 and 3 (ho_001-ho_050): verbalizer on own J and on thinking's J, A and C\n",
+TIERS = [t for t in ("Hard", "Harder", "Hardest") if any(r["problem_tier"] == t for r in finals)]
+HT = TIERS[-1]  # the hardest tier present
+lines = [f"# Held-out steps 2 and 3 (ho_{args.min_case:03d}-ho_{args.max_case:03d}): verbalizer on own J and on thinking's J, A and C\n",
          "Arms: A / C = own J SHACL, mapping-first, detailed SHACL feedback (step 1). A+V / C+V = the same with the "
          "verbalizer: after every failed round qwen3.8-27b-thinking rewrites the raw SHACL report as plain repair "
          "instructions (step 2). thinking J A+V / C+V = the same pipeline, but the SHACL comes from qwen3.8-27b-thinking's Loop 1 J run (step 3; qwen3.8-27b-short has no own J: its Loop 1 failed its own gate). "
@@ -99,7 +107,8 @@ def table(title, keyf, groups):
 
 
 table("All cases and per wording", lambda r: r["wording"], ["all", "pv1", "pv2a", "pv3b"])
-table("Per tier", lambda r: r["problem_tier"], ["Hard", "Harder"])
+if len(TIERS) > 1:
+    table("Per tier", lambda r: r["problem_tier"], TIERS)
 
 lines.append("\n## Errors, rounds and tokens (final answers)\n")
 lines.append("| Model | Arm | Cases | False UNSOLVABLE | Rule violations left | Assignment for unsolvable | Avg rounds "
@@ -114,7 +123,7 @@ for m in MODELS:
                      f"{x['graph_on_unsolvable']} | {c[1] / n:.2f} | {c[2] / n:,.0f} | {c[3] / n:,.0f} | {c[4]} |")
 
 lines.append("\n## First reply (no loop) vs final answer (H)\n")
-lines.append("| Model | Arm | Round 1 all | Final all | Round 1 Harder | Final Harder |")
+lines.append(f"| Model | Arm | Round 1 all | Final all | Round 1 {HT} | Final {HT} |")
 lines.append("|---|---|---|---|---|---|")
 for m in MODELS:
     for a in ARMS:
@@ -122,7 +131,7 @@ for m in MODELS:
         fi = [r for r in finals if r["model"] == m and arm(r) == a]
         if not fi: continue
         h = lambda rows: pct(metrics(rows)["H"])
-        hard = lambda rows: [r for r in rows if r["problem_tier"] == "Harder"]
+        hard = lambda rows: [r for r in rows if r["problem_tier"] == HT]
         lines.append(f"| {m} | {a} | {h(r1)} | {h(fi)} | {h(hard(r1))} | {h(hard(fi))} |")
 
 

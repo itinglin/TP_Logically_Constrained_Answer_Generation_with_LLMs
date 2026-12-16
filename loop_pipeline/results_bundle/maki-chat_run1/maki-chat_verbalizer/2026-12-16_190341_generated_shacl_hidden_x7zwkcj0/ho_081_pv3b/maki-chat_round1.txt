@@ -1,0 +1,354 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Constraints & Groups:**
+    *   **Rare Books (Rule 6):** Must go to Special shelves (S4, S6, S8).
+        *   B7 (Chemistry), B16 (Optics), B28 (Physics), B23 (OrgChem, Large), B10 (Mech, Series1), B30 (InorgChem, Series3).
+    *   **Series Groups (Rule 7):** Books in the same series must be on the same shelf. The shelf can *only* contain books from that series.
+        *   **Series1:** B8 (Optics), B25 (Optics), B10 (Mech, Rare).
+            *   Topics: Optics (Physics child) and Mechanics (Physics child). Both have parent Physics. Compatible (Rule 3).
+            *   Rare: B10 is Rare. Shelf must be Special.
+            *   Size: B10 is Normal (implied). B8, B25 Normal.
+            *   Target: A Special shelf with capacity $\ge 3$. Options: S6 (Cap 3), S8 (Cap 6).
+        *   **Series2:** B12 (MolBio), B18 (MolBio, Large), B26 (Genetics).
+            *   Topics: MolecularBiology (Bio child) and Genetics (Bio child). Compatible (Parent Biology).
+            *   Size: B18 is Large. Shelf must be Oversized.
+            *   Rare: None.
+            *   Target: An Oversized shelf. Capacity $\ge 3$. Options: S1 (Cap 1 - too small), S3 (Cap 3), S6 (Cap 3).
+        *   **Series3:** B20 (OrgChem), B29 (InorgChem), B30 (InorgChem, Rare).
+            *   Topics: OrganicChemistry (Chem child) and InorganicChemistry (Chem child). Compatible (Parent Chemistry).
+            *   Rare: B30 is Rare. Shelf must be Special.
+            *   Size: All Normal.
+            *   Target: A Special shelf with capacity $\ge 3$. Options: S6 (Cap 3), S8 (Cap 6).
+        *   **Series4:** B11 (Physics), B31 (Optics).
+            *   Topics: Physics and Optics (Physics child). Compatible.
+            *   Rare: None.
+            *   Size: All Normal.
+            *   Target: Any shelf with capacity $\ge 2$.
+
+    *   **Large Books (Rule 5):** Must go to Oversized shelves.
+        *   B1 (OrgChem, Large)
+        *   B21 (InorgChem, Large)
+        *   B23 (OrgChem, Large, Rare)
+        *   B18 (In Series2, already assigned to Oversized)
+        *   Oversized Shelves: S1 (Cap 1), S3 (Cap 3), S6 (Cap 3).
+
+2.  **Assign Series Groups:**
+    *   **Series2 (B12, B18, B26):** Needs Oversized, Cap $\ge 3$.
+        *   S1 is Cap 1 (too small).
+        *   S3 is Cap 3 (Oversized, General).
+        *   S6 is Cap 3 (Oversized, Special).
+        *   Let's tentatively assign Series2 to **S3**. (S3 is General, which is fine since no books in Series2 are rare).
+    *   **Series1 (B8, B25, B10):** Needs Special, Cap $\ge 3$.
+        *   Options: S6, S8.
+        *   **Series3 (B20, B29, B30):** Needs Special, Cap $\ge 3$.
+        *   Options: S6, S8.
+        *   We have two groups needing Special shelves with Cap $\ge 3$. We have S6 (Cap 3) and S8 (Cap 6).
+        *   Let's assign **Series1 to S6** and **Series3 to S8**.
+        *   Check S6: Holds B8, B25, B10. Cap 3. OK.
+        *   Check S8: Holds B20, B29, B30. Cap 6. OK. (Remaining capacity 3).
+
+3.  **Assign Remaining Large Books:**
+    *   Large books left: B1 (OrgChem), B21 (InorgChem), B23 (OrgChem, Rare).
+    *   Oversized shelves left: S1 (Cap 1), S6 (Full), S3 (Full).
+    *   Wait, S6 is full with Series1. S3 is full with Series2.
+    *   Only **S1** (Cap 1) is available for Large books?
+    *   Let's re-evaluate.
+    *   Series2 (B12, B18, B26) MUST be on an Oversized shelf.
+        *   If Series2 goes to S6 (Cap 3, Special, Oversized):
+            *   S6 is full.
+            *   Series1 (Rare) needs Special. Options: S8 (Cap 6).
+            *   Series3 (Rare) needs Special. Options: S8 (Cap 6).
+            *   Can Series1 and Series3 share S8? No, Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series." This usually implies *that specific series*. Let's re-read Rule 7 carefully: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   Interpretation A: If a shelf has Series1 books, it can only have Series1 books. (Strict isolation).
+            *   Interpretation B: If a shelf has Series1 books, it cannot have non-series books. But can it have Series2 books? "Books of the same series must be shelved together." It doesn't explicitly forbid mixing different series if they are compatible, but "may only hold books that belong to a series" is ambiguous. However, standard library logic and the phrasing "Books of the *same* series must be shelved together" combined with "A shelf... may only hold books that belong to a series" typically implies that if *any* book on the shelf has a series, *all* books on that shelf must have a series, and usually, it's safer to assume isolation or that the "series" constraint prevents mixing non-series books. Let's look at the wording again: "A shelf that holds a book of a series may only hold books that belong to a series." This implies: If $\exists b \in Shelf, series(b) \neq \emptyset$, then $\forall b' \in Shelf, series(b') \neq \emptyset$. It does *not* explicitly say they must be the *same* series, but Rule 7 says "Books of the *same* series must be shelved together". It does not say "Books of *different* series cannot be shelved together".
+            *   However, usually in these puzzles, "Series" groups are atomic units. If I put Series1 and Series2 on the same shelf, they are "books that belong to a series". Is that allowed?
+            *   Let's check capacity. S8 has capacity 6. Series1 (3 books) + Series3 (3 books) = 6 books. They fit in S8.
+            *   Do they have compatible topics?
+                *   Series1: Optics (Physics), Mechanics (Physics). Top-level: Physics.
+                *   Series3: OrgChem (Chem), InorgChem (Chem). Top-level: Chemistry.
+                *   Physics and Chemistry are different top-level topics. Rule 3 says "All books stored on the same shelf must have the same top-level topic".
+                *   Therefore, Series1 and Series3 **cannot** be on the same shelf.
+            *   So Series1 and Series3 need separate Special shelves with Cap $\ge 3$.
+            *   Available Special Shelves: S4 (Cap 1), S6 (Cap 3), S8 (Cap 6).
+            *   S4 is too small for either group (both have 3 books).
+            *   So Series1 and Series3 must occupy S6 and S8.
+            *   This leaves **S4** (Special, Cap 1) for other rare books.
+            *   And it leaves **S3** (Oversized, General, Cap 3) and **S1** (Oversized, Cap 1) for Large books / Series2.
+
+    *   **Re-evaluating Series2:**
+        *   Series2 (B12, B18, B26) needs Oversized, Cap $\ge 3$.
+        *   Options: S3 (Cap 3) or S6 (Cap 3).
+        *   But S6 is taken by Series1 or Series3.
+        *   So Series2 **must** go to **S3**.
+        *   S3 is General. Series2 books are not rare. This is valid.
+        *   So **S3 holds Series2**.
+
+    *   **Re-evaluating Series1 and Series3:**
+        *   They need S6 and S8.
+        *   S6 is Oversized. S8 is Normal (implied, no size listed, so not Oversized).
+        *   Does Series1 or Series3 contain Large books?
+            *   Series1: B8, B25, B10. None are Large.
+            *   Series3: B20, B29, B30. None are Large.
+        *   So they can go on either S6 or S8.
+        *   Let's assign **Series1 to S6** and **Series3 to S8**.
+        *   S6 (Cap 3): B8, B25, B10. Full.
+        *   S8 (Cap 6): B20, B29, B30. 3 spots left.
+
+    *   **Remaining Large Books:**
+        *   B1 (OrgChem, Large)
+        *   B21 (InorgChem, Large)
+        *   B23 (OrgChem, Large, Rare)
+        *   Available Oversized Shelves: **S1** (Cap 1). S3 is full. S6 is full.
+        *   We have 3 Large books and only 1 spot on S1.
+        *   Is there any other Oversized shelf?
+            *   S1: Oversized, Cap 1.
+            *   S3: Oversized, Cap 3. (Full with Series2).
+            *   S6: Oversized, Cap 3. (Full with Series1).
+        *   Are S8 or others Oversized?
+            *   S8: "S8 is a Special shelf with capacity 6." No size mentioned. Rule 5: "A shelf without a size is not :Oversized." So S8 is Normal.
+        *   So we have 3 Large books (B1, B21, B23) that MUST go on Oversized shelves.
+        *   Total capacity of available Oversized shelves for these specific books:
+            *   S1 has capacity 1.
+            *   S3 is full.
+            *   S6 is full.
+        *   Can we move Series2 to S6?
+            *   If Series2 goes to S6 (Oversized, Special, Cap 3):
+                *   S6 is full.
+                *   Series1 (Rare) needs Special. Options: S8 (Cap 6).
+                *   Series3 (Rare) needs Special. Options: S8 (Cap 6).
+                *   But Series1 and Series3 cannot share S8 (Topic mismatch).
+                *   So one of them is stuck. S4 is Cap 1.
+                *   So this path fails.
+        *   Can we move Series1 or Series3 to S4? No, Cap 1 < 3 books.
+
+    *   **Is there a mistake in my shelf size assessment?**
+        *   "S1 is an oversized shelf with capacity 1."
+        *   "S3 is an oversized General shelf with capacity 3."
+        *   "S6 is an oversized Special shelf with capacity 3."
+        *   "S8 is a Special shelf with capacity 6." -> Normal.
+        *   "S2, S4, S5, S7, S9, S10, S11" -> Normal.
+
+    *   **Conflict:**
+        *   Large Books: B1, B21, B23, B18 (in Series2).
+        *   B18 is in Series2. Series2 must be on an Oversized shelf.
+        *   B1, B21, B23 are individual Large books. They must be on Oversized shelves.
+        *   Oversized Shelves: S1 (Cap 1), S3 (Cap 3), S6 (Cap 3).
+        *   Total Oversized Capacity: $1 + 3 + 3 = 7$.
+        *   Books requiring Oversized shelves:
+            1.  Series2 Group (3 books: B12, B18, B26). Must be together on one Oversized shelf.
+                *   Requires a shelf with Cap $\ge 3$.
+                *   Candidates: S3 or S6.
+            2.  B1 (Large).
+            3.  B21 (Large).
+            4.  B23 (Large, Rare).
+        
+        *   Let's try to fit them.
+        *   Option A: Series2 on S3 (Cap 3). S3 is full.
+            *   Remaining Oversized Capacity: S1 (Cap 1), S6 (Cap 3). Total 4 spots.
+            *   Remaining Large Books: B1, B21, B23. (3 books).
+            *   They fit in S1 and S6?
+            *   S1 holds 1 book. S6 holds 3 books.
+            *   BUT S6 is also a candidate for Series1 or Series3 (Rare groups).
+            *   Let's see if Series1/Series3 *can* go on S6.
+            *   If Series1 goes on S6, S6 is full.
+            *   Then B1, B21, B23 must go to S1 (Cap 1). Impossible.
+            *   If Series3 goes on S6, S6 is full.
+            *   Then B1, B21, B23 must go to S1 (Cap 1). Impossible.
+            *   Can Series1 or Series3 go on S8 (Normal)?
+                *   Yes, they are not Large.
+                *   But they are Rare, so they need Special.
+                *   S8 is Special.
+                *   So Series1 and Series3 *can* go on S8?
+                *   No, they can't share S8 because of topic mismatch (Physics vs Chemistry).
+                *   So one of them MUST go to S6 (Special, Oversized).
+                *   The other MUST go to... S4? No, Cap 1. S8? No, topic mismatch with the first one?
+                *   Wait. If Series1 is on S6, Series3 must be on a Special shelf.
+                    *   Special Shelves: S4 (Cap 1), S6 (Full), S8 (Cap 6).
+                    *   Series3 (3 books) cannot fit in S4.
+                    *   Series3 *can* fit in S8.
+                    *   So: Series1 on S6, Series3 on S8.
+                    *   This works for the Series groups.
+                    *   Now, where do B1, B21, B23 go?
+                    *   They are Large. Must be on Oversized.
+                    *   Oversized Shelves: S1 (Cap 1), S3 (Full with Series2), S6 (Full with Series1).
+                    *   Only S1 is available. Cap 1.
+                    *   We have 3 Large books.
+                    *   **Unsatisfiable.**
+
+    *   **Can we optimize the placement of Series2?**
+        *   What if Series2 goes to S6?
+            *   S6 (Oversized, Special, Cap 3) holds Series2 (B12, B18, B26).
+            *   S6 is full.
+            *   Series1 (Rare) needs Special. Options: S8 (Cap 6).
+            *   Series3 (Rare) needs Special. Options: S8 (Cap 6).
+            *   Can Series1 and Series3 share S8?
+                *   Topics: Series1 (Physics), Series3 (Chemistry).
+                *   Rule 3: Same top-level topic required.
+                *   Physics != Chemistry.
+                *   Cannot share S8.
+            *   So one of them is left without a shelf (S4 is Cap 1).
+            *   **Unsatisfiable.**
+
+    *   **Can we put Large books on S6 if Series1/3 are on S8?**
+        *   We established Series1 and Series3 cannot share S8.
+        *   So one MUST be on S6.
+        *   If Series1 is on S6, S6 is full.
+        *   If Series3 is on S6, S6 is full.
+        *   So S6 is always full with a Series group.
+        *   S3 is always full with Series2 (because S3 is the only other Oversized shelf with Cap $\ge 3$ that isn't S6? Wait.
+        *   Is S3 the only other option for Series2?
+            *   Series2 needs Oversized.
+            *   S1 (Cap 1) is too small.
+            *   So Series2 MUST be on S3 or S6.
+        *   Case 1: Series2 on S3.
+            *   S3 Full.
+            *   One of Series1/3 on S6. S6 Full.
+            *   Large books B1, B21, B23 need Oversized.
+            *   Only S1 (Cap 1) left.
+            *   Fail.
+        *   Case 2: Series2 on S6.
+            *   S6 Full.
+            *   Series1 and Series3 need Special shelves.
+            *   S8 is Special. S4 is Special (Cap 1).
+            *   Neither Series1 nor Series3 can fit in S4.
+            *   They both need S8? No, topic conflict.
+            *   Fail.
+
+    *   **Is there any other interpretation?**
+        *   "S5 has capacity 3." (No size, No collection).
+        *   "S7 has capacity 3."
+        *   "S9 has capacity 3."
+        *   "S11 is a General shelf with capacity 6."
+        *   "S2 is a General shelf with capacity 2."
+        *   "S10 has capacity 1."
+        
+        *   Did I miss any Oversized shelves?
+            *   S1: Oversized.
+            *   S3: Oversized.
+            *   S6: Oversized.
+            *   Others: "S5 has capacity 3" -> No size mentioned. Rule 5: "A shelf without a size is not :Oversized."
+            *   So only S1, S3, S6 are Oversized.
+
+        *   Did I miss any Large books?
+            *   B1 (Large)
+            *   B21 (Large)
+            *   B23 (Large)
+            *   B18 (Large, in Series2)
+            *   Total 4 Large books.
+
+        *   Constraint Summary:
+            1.  Series2 (3 books, 1 Large) must be on an Oversized shelf with Cap $\ge 3$.
+                *   Must use S3 or S6.
+            2.  B1, B21, B23 (3 Large books) must be on Oversized shelves.
+            3.  Total Oversized Capacity = $1 (S1) + 3 (S3) + 3 (S6) = 7$.
+            4.  Total Large Books = 4.
+            5.  Capacity is sufficient ($7 \ge 4$).
+            6.  However, S1 has Cap 1.
+            7.  Series2 takes up 3 spots on either S3 or S6.
+            
+            *   Scenario A: Series2 on S3.
+                *   S3 used: 3/3.
+                *   Remaining Oversized Cap: S1 (1), S6 (3). Total 4.
+                *   Remaining Large Books: B1, B21, B23. (3 books).
+                *   They must fit in S1 and S6.
+                *   BUT S6 is also needed for Series1 or Series3 (Rare, Cap $\ge 3$).
+                *   If S6 is used for Series1 (3 books), S6 is full.
+                *   Then B1, B21, B23 must fit in S1 (Cap 1). Impossible.
+                *   If S6 is used for Series3 (3 books), S6 is full.
+                *   Then B1, B21, B23 must fit in S1 (Cap 1). Impossible.
+                *   Can S6 hold *part* of Series1/3 and *part* of Large books?
+                    *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+                    *   If S6 holds B8 (Series1), it can *only* hold books from Series1.
+                    *   B1 is not in a series.
+                    *   So S6 cannot mix Series1 books and non-series Large books.
+                    *   Therefore, if S6 holds Series1, it holds *only* Series1 books.
+                    *   Since Series1 has 3 books and S6 has Cap 3, S6 is full of Series1.
+                    *   Same for Series3.
+                
+            *   Scenario B: Series2 on S6.
+                *   S6 used: 3/3 (Series2).
+                *   Remaining Oversized Cap: S1 (1), S3 (3). Total 4.
+                *   Remaining Large Books: B1, B21, B23. (3 books).
+                *   They must fit in S1 and S3.
+                *   S3 is Cap 3. S1 is Cap 1.
+                *   Can B1, B21, B23 fit in S3?
+                    *   Topics:
+                        *   B1: OrganicChemistry.
+                        *   B21: InorganicChemistry.
+                        *   B23: OrganicChemistry.
+                    *   Are they compatible?
+                        *   OrgChem (Chem child) and InorgChem (Chem child).
+                        *   Same parent (Chemistry).
+                        *   Yes, compatible.
+                    *   So B1, B21, B23 *can* go on S3.
+                    *   S3 is General.
+                    *   Are any of them Rare?
+                        *   B1: Not rare.
+                        *   B21: Not rare.
+                        *   B23: **Rare**.
+                    *   Rule 6: Rare books must be on Special shelves.
+                    *   S3 is General.
+                    *   So B23 **cannot** go on S3.
+                    *   B23 must go on a Special Oversized shelf.
+                    *   Special Oversized Shelves: S6 only. (S4 is Special but Cap 1 and Normal size? "S4 is a Special shelf with capacity 1." No size mentioned -> Normal. So S4 is not Oversized).
+                    *   So B23 MUST go on S6.
+                    *   But S6 is full with Series2.
+                    *   Can Series2 and B23 share S6?
+                        *   S6 holds Series2 books.
+                        *   Rule 7: Shelf with series books may only hold series books.
+                        *   B23 is not in a series.
+                        *   So B23 cannot go on S6 if Series2 is there.
+                    *   Contradiction.
+
+    *   **Conclusion:**
+        The problem is unsolvable because the Rare Large book B23 requires a Special, Oversized shelf. The only Special, Oversized shelf is S6. S6 has capacity 3.
+        
+        If S6 holds B23, it can hold at most 2 other books.
+        If S6 holds a Series group (Series1 or Series3), it holds 3 books.
+        
+        Let's trace the dependency on S6:
+        1.  **B23** (Rare, Large) must be on S6 (only Special Oversized shelf).
+        2.  **Series1** (Rare, 3 books) must be on a Special shelf with Cap $\ge 3$. Options: S6 or S8.
+        3.  **Series3** (Rare, 3 books) must be on a Special shelf with Cap $\ge 3$. Options: S6 or S8.
+        4.  Series1 and Series3 cannot be on S8 together (Topic mismatch).
+        5.  Therefore, **one** of Series1 or Series3 **must** be on S6.
+        6.  If Series1 is on S6, S6 is full (3 books). B23 cannot fit.
+        7.  If Series3 is on S6, S6 is full (3 books). B23 cannot fit.
+        8.  Can Series1 or Series3 be on S4? No, Cap 1.
+        9.  Can B23 be on S8? No, S8 is not Oversized (B23 is Large).
+        10. Can B23 be on S3? No, S3 is not Special (B23 is Rare).
+        11. Can B23 be on S1? No, S1 is not Special.
+        
+        Thus, B23 has no valid shelf.
+
+Rule 5, 6, 7: B23 is Large and Rare, requiring a Special Oversized shelf. The only such shelf is S6 (capacity 3). Series1 and Series3 are Rare groups of 3 books requiring Special shelves with capacity $\ge 3$. They cannot share S8 due to topic incompatibility. Therefore, one of Series1 or Series3 must occupy S6, filling it completely. This leaves no space for B23 on S6, and no other Special Oversized shelf exists for B23.
+
+UNSOLVABLE

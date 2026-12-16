@@ -1,0 +1,230 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Step-by-step derivation:
+
+1.  **Analyze Constraints & Groups**:
+    *   **Rare Books (Rule 6)**: Must be on Special shelves (`:Special`).
+        *   Rare: B17 (Physics), B20 (Chemistry), B13 (Physics, Series3), B15 (MolBio, Series2).
+    *   **Large Books (Rule 5)**: Must be on Oversized shelves (`:Oversized`).
+        *   Large: B1 (Chemistry), B22 (Physics), B6 (OrgChem, Series1), B14 (InorgChem, Series1), B27 (MolBio, Series2).
+    *   **Series (Rule 7)**: Must be on the same shelf. A shelf with a series book can only hold series books.
+        *   **Series1**: B6 (Large, OrgChem), B14 (Large, InorgChem). Both Large -> Need Oversized. Topics are OrgChem and InorgChem. Parent is Chemistry. Compatible.
+        *   **Series2**: B15 (Rare, MolBio), B19 (Genetics), B27 (Large, MolBio). B15 is Rare -> Need Special. B27 is Large -> Need Oversized. So Series2 shelf must be **Oversized** AND **Special**.
+        *   **Series3**: B13 (Rare, Physics), B29 (Physics). B13 is Rare -> Need Special.
+        *   **Series4**: B5 (Biology), B12 (Genetics). No size/rarity constraints.
+    *   **Shelves**:
+        *   Special Shelves: S1 (Cap 3), S3 (Cap 4, Oversized), S4 (Cap 3), S5 (Cap 1), S8 (Cap 1), S9 (Cap 2).
+        *   Oversized Shelves: S2 (Cap 3, General), S3 (Cap 4, Special), S6 (Cap 4, General).
+        *   Normal Shelves: S1, S4, S5, S7, S8, S9, S10, S11.
+
+2.  **Assign Series Groups**:
+    *   **Series2 (B15, B19, B27)**: Needs Oversized + Special.
+        *   Only **S3** is both Oversized and Special.
+        *   Check Capacity: S3 has Cap 4. Books: 3. OK.
+        *   Check Topics: B15 (MolBio), B19 (Genetics), B27 (MolBio). Parents: Biology. Compatible.
+        *   **Assignment**: B15, B19, B27 -> S3.
+    *   **Series1 (B6, B14)**: Needs Oversized. Topics: OrgChem, InorgChem (Parent: Chemistry).
+        *   Options: S2 (Oversized, General), S6 (Oversized, General). (S3 is taken).
+        *   Let's tentatively assign to **S2**.
+        *   Check Capacity: S2 Cap 3. Books: 2. OK.
+        *   **Assignment**: B6, B14 -> S2.
+    *   **Series3 (B13, B29)**: Needs Special (due to B13). Topics: Physics.
+        *   Options: S1, S4, S5, S8, S9. (S3 is taken).
+        *   Let's look at other Rare books first to see if they constrain Special shelves.
+    *   **Series4 (B5, B12)**: No special constraints. Topics: Biology, Genetics (Parent: Biology).
+        *   Can go on any shelf that fits Biology/Genetics.
+
+3.  **Assign Remaining Rare Books**:
+    *   **B17 (Physics, Rare)**: Needs Special.
+    *   **B20 (Chemistry, Rare)**: Needs Special.
+    *   Special Shelves remaining: S1 (Cap 3), S4 (Cap 3), S5 (Cap 1), S8 (Cap 1), S9 (Cap 2).
+    *   B17 (Physics) and B20 (Chemistry) have different top-level topics. They cannot share a shelf (Rule 3). So they must go to separate Special shelves.
+
+4.  **Assign Large Non-Series Books**:
+    *   **B1 (Chemistry, Large)**: Needs Oversized.
+    *   **B22 (Physics, Large)**: Needs Oversized.
+    *   Oversized Shelves remaining: S6 (Cap 4, General). (S2 has Series1, S3 has Series2).
+    *   Wait, S2 has 2 books (B6, B14) and Cap 3. It has 1 slot left. But S2 is General. B1 and B22 are not Rare, so they *can* go on General. However, they are Large, so they *must* be on Oversized.
+    *   Can B1 or B22 join S2?
+        *   S2 currently holds Series1 (OrgChem, InorgChem).
+        *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+        *   B1 and B22 do **not** belong to a series. Therefore, **B1 and B22 cannot be stored on S2**.
+    *   So B1 and B22 must go to **S6** (Oversized, General).
+    *   Check S6 Capacity: Cap 4.
+    *   Check Topics: B1 (Chemistry), B22 (Physics).
+    *   Rule 3: Topics must be compatible. Chemistry and Physics have **different** parents (Chemistry vs Physics). They are **not** compatible.
+    *   Therefore, B1 and B22 **cannot** be on the same shelf.
+    *   Are there other Oversized shelves?
+        *   S2: Blocked by Rule 7 (Series shelf).
+        *   S3: Blocked (Taken by Series2).
+        *   S6: Only option.
+    *   Since B1 and B22 are both Large, they both need an Oversized shelf. The only available Oversized shelf that isn't a Series shelf is S6. But they can't share S6 because of topic incompatibility.
+    *   Let's re-read Rule 7 carefully: "A shelf that holds a book of a series may only hold books that belong to a series."
+        *   This means S2 (holding Series1) can ONLY hold Series1 books.
+        *   Does it mean S2 *must* be full of Series1 books? No, just that if it holds a Series book, it can't hold non-Series books.
+        *   So S2 cannot hold B1 or B22.
+    *   Is there any other Oversized shelf?
+        *   S1: Normal.
+        *   S2: Oversized.
+        *   S3: Oversized.
+        *   S4: Normal.
+        *   S5: Normal.
+        *   S6: Oversized.
+        *   S7: Normal.
+        *   S8: Normal.
+        *   S9: Normal.
+        *   S10: Normal.
+        *   S11: Normal.
+    *   So only S2, S3, S6 are Oversized.
+    *   S3 is full/assigned to Series2. Can B1 or B22 join S3?
+        *   S3 holds Series2. Rule 7 says S3 can only hold Series2 books. B1 and B22 are not Series2. So No.
+    *   So B1 and B22 MUST go to S6.
+    *   But B1 (Chemistry) and B22 (Physics) are incompatible.
+    *   This implies the problem is unsolvable?
+
+    Let me double check the "Series" constraint.
+    "A shelf that holds a book of a series may only hold books that belong to a series."
+    This is a strict constraint.
+    
+    Let's check if I misidentified the shelves.
+    S1: Special, Cap 3.
+    S2: Oversized, Cap 3. (General? "S2 is an oversized shelf". Collection not specified -> Not Special. Rule 5 says "A shelf without a size is not Oversized". Rule 6 says "A shelf without a collection is not Special". So S2 is General.)
+    S3: Oversized, Special, Cap 4.
+    S4: Special, Cap 3.
+    S5: Special, Cap 1.
+    S6: Oversized, General, Cap 4.
+    S7: Cap 4. (Normal, General).
+    S8: Special, Cap 1.
+    S9: Special, Cap 2.
+    S10: General, Cap 2.
+    S11: Cap 3. (Normal, General).
+
+    Large Books:
+    B1 (Chem)
+    B22 (Phys)
+    B6 (OrgChem, Ser1)
+    B14 (InorgChem, Ser1)
+    B27 (MolBio, Ser2)
+
+    Oversized Shelves: S2, S3, S6.
+
+    Series Assignments:
+    Ser1 (B6, B14) -> Must be on Oversized. Cannot be S3 (if S3 is Ser2). Cannot be S6 if S6 needs to hold B1/B22?
+    Let's see if Ser1 can go on S6.
+    If Ser1 (B6, B14) goes to S6:
+    S6 holds Series1. Rule 7: S6 can ONLY hold Series1 books.
+    Then B1 and B22 (non-series, large) cannot go to S6.
+    Then B1 and B22 must go to S2 or S3.
+    S2 is General, Oversized. If S2 is empty of series, it can hold non-series large books.
+    S3 is Special, Oversized. If S3 is empty of series, it can hold non-series large books.
+
+    Let's try swapping Series assignments to free up an Oversized shelf for B1 and B22.
+    
+    Scenario A:
+    Ser1 (B6, B14) -> S2 (Oversized, General).
+    Ser2 (B15, B19, B27) -> S3 (Oversized, Special).
+    Result: S2 and S3 are "Series Shelves". They cannot hold non-series books.
+    B1 and B22 need Oversized. Only S6 remains.
+    B1 (Chem) and B22 (Phys) cannot share S6.
+    **Fail.**
+
+    Scenario B:
+    Ser1 (B6, B14) -> S6 (Oversized, General).
+    Ser2 (B15, B19, B27) -> S3 (Oversized, Special).
+    Result: S6 and S3 are "Series Shelves".
+    B1 and B22 need Oversized. Only S2 remains.
+    B1 and B22 must share S2.
+    Topics: Chem vs Phys. Incompatible.
+    **Fail.**
+
+    Scenario C:
+    Ser1 (B6, B14) -> S2.
+    Ser2 (B15, B19, B27) -> S6?
+    S6 is General. Ser2 has B15 (Rare). Rare books MUST be on Special shelves (Rule 6).
+    So Ser2 CANNOT go to S6.
+    Ser2 MUST go to an Oversized Special shelf.
+    Only S3 is Oversized Special.
+    So Ser2 **MUST** go to S3.
+
+    This fixes Ser2 on S3.
+    S3 is now a Series Shelf (holds Ser2). It cannot hold non-series books.
+    
+    Now we have Large Non-Series books: B1 (Chem), B22 (Phys).
+    They need Oversized shelves.
+    Available Oversized Shelves: S2, S6. (S3 is taken by Ser2).
+    
+    Can Ser1 go to S2 or S6?
+    Ser1 (B6, B14) are Large. They need Oversized.
+    If Ser1 goes to S2:
+    S2 becomes a Series Shelf. Cannot hold B1 or B22.
+    B1 and B22 must go to S6.
+    B1 (Chem) and B22 (Phys) incompatible. **Fail.**
+
+    If Ser1 goes to S6:
+    S6 becomes a Series Shelf. Cannot hold B1 or B22.
+    B1 and B22 must go to S2.
+    B1 (Chem) and B22 (Phys) incompatible. **Fail.**
+
+    Is there any way to put B1 or B22 on S3?
+    S3 holds Ser2. Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+    B1 and B22 are not in a series. So they cannot go on S3.
+
+    Is there any way to put B1 or B22 on a shelf that is NOT Oversized?
+    Rule 5: "Every book designated as :Large must be stored on a shelf designated as :Oversized."
+    No.
+
+    Is it possible that B1 or B22 is part of a series?
+    Problem text:
+    "B1 is a large Chemistry book." (No series mentioned)
+    "B22 is a large Physics book." (No series mentioned)
+    "The remaining books ... are standard."
+    So B1 and B22 are NOT in a series.
+
+    Conclusion:
+    1. Ser2 must be on S3 (only Oversized Special).
+    2. S3 is a Series Shelf, so it excludes non-series books.
+    3. B1 and B22 are Large, so they need Oversized shelves.
+    4. The only other Oversized shelves are S2 and S6.
+    5. Ser1 (B6, B14) is Large, so it also needs an Oversized shelf.
+    6. Ser1 must be on S2 or S6.
+    7. If Ser1 is on S2, S2 is a Series Shelf. B1 and B22 must go to S6. They are incompatible.
+    8. If Ser1 is on S6, S6 is a Series Shelf. B1 and B22 must go to S2. They are incompatible.
+    
+    Therefore, no assignment exists.
+
+Rule 3: B1 (Chemistry) and B22 (Physics) have incompatible topics.
+Rule 5: B1 and B22 are Large, requiring Oversized shelves.
+Rule 7: Series shelves (holding Ser1 or Ser2) cannot hold non-series books.
+Rule 6: Ser2 (contains Rare B15) must be on Special. Ser2 is Large (contains B27), so it must be Oversized. Only S3 is Oversized and Special. Thus Ser2 occupies S3.
+This leaves S2 and S6 for Ser1 and the non-series Large books (B1, B22).
+Since Ser1 is a series, it occupies one of S2/S6 entirely (excluding non-series books).
+This forces B1 and B22 to share the remaining Oversized shelf.
+Since B1 and B22 have incompatible topics, they cannot share a shelf.
+
+UNSOLVABLE
