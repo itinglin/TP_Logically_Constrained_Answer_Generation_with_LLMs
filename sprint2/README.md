@@ -40,10 +40,15 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
    miscopied facts; replaying 220 saved answers, mapping-first had 0 false accepts and 0 false alarms
    (old check: 8 false alarms). This is why Loop 2 is now mapping-first with one score.
 
+## Held-out step 2 (50 problems × PV1/PV2a/PV3b, 2026-12-16)
+
+6. **The verbalizer helps the weak model a little, not significantly.** maki-chat: A 97.3% → A+V 98.6%, C 96.6% → C+V 99.3% (McNemar p = 0.69 / 0.22), mostly fewer false UNSOLVABLE on Harder problems. qwen3.8-27b +0.7 pp, thinking unchanged (already 99-100%). A vs C still makes no difference.
+
 ## Evidence
 
 | Topic | Results |
 |---|---|
+| Held-out step 2: verbalizer on own J, A and C (900 runs) | [STEP2_ANALYSIS](../evaluation/results/heldout_step2_verbalizer_2026-12-16/STEP2_ANALYSIS.md), [reproduce](../evaluation/results/heldout_step2_verbalizer_2026-12-16/REPRODUCE.md) |
 | Held-out mapping-first: independent replay of 720 cases | [REPORT](../evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md), [scoring commands](../evaluation/MAPPING_FIRST.md) |
 | Latest integrated evaluation (1,731 runs) | [REPORT](../evaluation/results/evaluation_2026-12-13_latest/REPORT.md) |
 | A vs C, gold-gate shapes | [analysis/ac](../analysis/ac/summary.md) |

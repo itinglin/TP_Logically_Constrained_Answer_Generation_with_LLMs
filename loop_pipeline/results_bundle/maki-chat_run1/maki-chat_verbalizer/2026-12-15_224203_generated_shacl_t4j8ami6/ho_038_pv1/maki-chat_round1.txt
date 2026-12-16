@@ -1,0 +1,158 @@
+To solve this problem, we need to assign each book (B1-B13) to a shelf (S1-S6) while satisfying all the given rules. Let's break down the constraints and properties of the books and shelves.
+
+**Books Analysis:**
+- **B1**: Topic Genetics, Size Normal.
+- **B2**: Topic Biology, Size Normal, Rare false, Series Series1.
+- **B3**: Topic Genetics, Size Normal (default).
+- **B4**: Topic Genetics, Rare true.
+- **B5**: Topic Biology, Rare true.
+- **B6**: Topic Chemistry, Size Normal, Rare false.
+- **B7**: Topic Genetics, Rare false.
+- **B8**: Topic Physics, Size Normal, Rare false.
+- **B9**: Topic Optics, Size **Large**, Rare **true**.
+- **B10**: Topic Biology, Size Normal, Rare false, Series **Series1**.
+- **B11**: Topic MolecularBiology, Rare false, Series **Series2**.
+- **B12**: Topic Chemistry, Size Normal, Rare false, Series **Series2**.
+- **B13**: Topic OrganicChemistry, Rare false.
+
+**Shelves Analysis:**
+- **S1**: Cap 3, Size **Oversized**, Collection **Special**.
+- **S2**: Cap 4, Size Normal, Collection General.
+- **S3**: Cap 2, Size **Oversized**, Collection (none, so not Special).
+- **S4**: Cap 2, Size Normal, Collection (none).
+- **S5**: Cap 2, Size Normal, Collection General.
+- **S6**: Cap 2, Size **Oversized**, Collection General.
+
+**Key Constraints:**
+1.  **Rule 5 (Large Books)**: B9 is Large. It must be on an **Oversized** shelf.
+2.  **Rule 6 (Rare Books)**: B4, B5, B9 are Rare. They must be on a **Special** collection shelf.
+    -   Only **S1** has `collection: Special`.
+    -   Therefore, **B4, B5, and B9 must all be on S1**.
+    -   S1 capacity is 3. So S1 is full with {B4, B5, B9}.
+3.  **Rule 7 (Series)**:
+    -   **Series1**: B2, B10. Must be on the same shelf.
+    -   **Series2**: B11, B12. Must be on the same shelf.
+    -   A shelf with series books can *only* contain series books.
+4.  **Rule 3 (Topics)**: Books on the same shelf must have compatible topics (same, parent, or sibling under same parent).
+    -   Biology family: Biology, Genetics, MolecularBiology.
+    -   Chemistry family: Chemistry, OrganicChemistry, InorganicChemistry.
+    -   Physics family: Physics, Mechanics, Optics.
+
+**Step-by-Step Assignment:**
+
+1.  **Assign Rare Books to S1:**
+    -   B4 (Genetics), B5 (Biology), B9 (Optics/Large/Rare) go to **S1**.
+    -   Check S1 constraints:
+        -   Capacity: 3 books (B4, B5, B9). OK.
+        -   Size: S1 is Oversized. B9 is Large. OK. B4, B5 are Normal. OK.
+        -   Collection: S1 is Special. B4, B5, B9 are Rare. OK.
+        -   Topics:
+            -   B4: Genetics (Parent: Biology)
+            -   B5: Biology (Parent: null)
+            -   B9: Optics (Parent: Physics)
+            -   Are these compatible?
+                -   B4 and B5: Genetics and Biology share parent Biology? No, Biology is the parent of Genetics. They are in the same hierarchy. Rule 3 says "same top-level topic". Let's re-read Rule 3 carefully.
+                -   "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                -   Wait, the rule defines compatibility pairwise? Or for the whole shelf? "All books stored on the same shelf must have the same top-level topic".
+                -   Let's check the definition of "top-level topic" in Rule 9.
+                    -   Biology, Chemistry, Physics are top-level (no parent listed).
+                    -   Genetics parent Biology.
+                    -   MolecularBiology parent Biology.
+                    -   Optics parent Physics.
+                -   If "top-level topic" means the root ancestor:
+                    -   B4 (Genetics) -> Root Biology.
+                    -   B5 (Biology) -> Root Biology.
+                    -   B9 (Optics) -> Root Physics.
+                    -   Biology != Physics. So B4/B5 are incompatible with B9?
+                -   Let's re-read Rule 3 text: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+                    -   This phrasing is slightly ambiguous. Usually, "top-level" implies the highest ancestor.
+                    -   However, the SHACL code for Rule 3 checks pairwise compatibility:
+                        ```sparql
+                        # Compatible if: same, one is parent of other, or same parent
+                        ```
+                        It checks if *any* pair on the shelf is *incompatible*.
+                        Let's check B5 (Biology) and B9 (Optics).
+                        -   Same? No.
+                        -   Is Biology parent of Optics? No.
+                        -   Is Optics parent of Biology? No.
+                        -   Do they have the same parent?
+                            -   Biology has no parent (or null).
+                            -   Optics has parent Physics.
+                            -   They do not have the same parent.
+                        -   Therefore, Biology and Optics are **incompatible**.
+    -   **Conflict**: S1 contains B5 (Biology) and B9 (Optics). They are incompatible.
+    -   **Can we move books?**
+        -   B9 is Large and Rare.
+            -   Must be Oversized (S1, S3, S6).
+            -   Must be Special (S1 only).
+            -   So **B9 MUST be on S1**.
+        -   B5 is Rare.
+            -   Must be Special (S1 only).
+            -   So **B5 MUST be on S1**.
+        -   B4 is Rare.
+            -   Must be Special (S1 only).
+            -   So **B4 MUST be on S1**.
+    -   Since B4, B5, and B9 are *all* forced to S1, and B5 (Biology) and B9 (Optics) are incompatible topics, **the problem is unsolvable**.
+
+Let's double check the topic compatibility logic.
+Rule 9 Hierarchy:
+- Biology
+    - MolecularBiology
+    - Genetics
+- Chemistry
+    - OrganicChemistry
+    - InorganicChemistry
+- Physics
+    - Mechanics
+    - Optics
+
+Compatibility Check for B5 (Biology) and B9 (Optics):
+- Are they the same? No.
+- Is one the parent of the other?
+    - Is Biology parent of Optics? No (Physics is).
+    - Is Optics parent of Biology? No.
+- Do they have the same parent?
+    - Parent of Biology: None (Top level).
+    - Parent of Optics: Physics.
+    - None != Physics.
+
+Thus, B5 and B9 cannot be on the same shelf.
+However:
+- B5 is Rare -> Must be on Special Shelf -> Only S1 is Special.
+- B9 is Rare -> Must be on Special Shelf -> Only S1 is Special.
+- Therefore, B5 and B9 must be on S1.
+- This violates Rule 3.
+
+Therefore, no valid assignment exists.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 3 and Rule 6 conflict: Books B5 (Topic Biology, Rare) and B9 (Topic Optics, Rare) both require storage on the only Special shelf (S1). However, Biology and Optics are incompatible topics (different top-level hierarchies, no shared parent, neither is parent of the other). Thus, they cannot share a shelf.
+
+UNSOLVABLE

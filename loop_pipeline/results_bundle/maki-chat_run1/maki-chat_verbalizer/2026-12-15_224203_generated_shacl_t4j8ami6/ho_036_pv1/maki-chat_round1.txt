@@ -1,0 +1,145 @@
+To solve this problem, we need to assign each book (B1-B14) to a shelf (S1-S6) while satisfying all the given rules.
+
+**Step 1: Analyze Books and Constraints**
+
+*   **Books:**
+    *   **B1**: Topic Genetics (Parent: Biology), Rare.
+    *   **B2**: Topic Optics (Parent: Physics), Normal.
+    *   **B3**: Topic OrganicChemistry (Parent: Chemistry), Normal.
+    *   **B4**: Topic OrganicChemistry (Parent: Chemistry), Normal.
+    *   **B5**: Topic Genetics (Parent: Biology), Normal.
+    *   **B6**: Topic OrganicChemistry (Parent: Chemistry), Normal (default).
+    *   **B7**: Topic OrganicChemistry (Parent: Chemistry), Normal, Rare.
+    *   **B8**: Topic Chemistry, Normal (default).
+    *   **B9**: Topic Genetics (Parent: Biology), Large, Series1.
+    *   **B10**: Topic Optics (Parent: Physics), Normal.
+    *   **B11**: Topic Chemistry, Normal (default).
+    *   **B12**: Topic MolecularBiology (Parent: Biology), Normal.
+    *   **B13**: Topic Chemistry, Large, Series1.
+    *   **B14**: Topic Biology, Normal.
+
+*   **Shelves:**
+    *   **S1**: Cap 3, Oversized. (No collection specified -> Not Special).
+    *   **S2**: Cap 3, Oversized, General.
+    *   **S3**: Cap 3, Oversized, Special.
+    *   **S4**: Cap 3, Normal, Special.
+    *   **S5**: Cap 4, Oversized, Special.
+    *   **S6**: Cap 1, (Size not specified -> Not Oversized), Special.
+
+**Step 2: Apply Specific Rules**
+
+1.  **Rule 5 (Large Books):** Large books must be on Oversized shelves.
+    *   Large books: B9, B13.
+    *   Oversized shelves: S1, S2, S3, S5.
+    *   S4 and S6 are Normal size, so B9 and B13 cannot go there.
+
+2.  **Rule 6 (Rare Books):** Rare books must be on Special shelves.
+    *   Rare books: B1, B7.
+    *   Special shelves: S3, S4, S5, S6.
+    *   Therefore, B1 and B7 must be on S3, S4, S5, or S6.
+
+3.  **Rule 7 (Series):** Books in the same series must be on the same shelf. A shelf with a series book can only hold series books.
+    *   Series1: B9, B13.
+    *   B9 and B13 must be on the same shelf.
+    *   The shelf holding B9 and B13 can *only* contain books from Series1. Since there are no other books in Series1, this shelf will contain *only* B9 and B13.
+    *   B9 is Large, so the shelf must be Oversized.
+    *   Candidates for the Series1 shelf: S1, S2, S3, S5.
+    *   Let's check compatibility of topics for B9 (Genetics/Biology) and B13 (Chemistry).
+        *   Rule 3: Topics on the same shelf must be compatible (same, parent/child, or siblings).
+        *   B9 Topic: Genetics (Parent: Biology).
+        *   B13 Topic: Chemistry (Parent: Chemistry? No, Chemistry is a top-level topic in the list provided in Rule 9, or rather, OrganicChemistry has parent Chemistry. Let's look at Rule 9 again).
+        *   Rule 9 Hierarchy:
+            *   Biology
+            *   MolecularBiology -> Biology
+            *   Genetics -> Biology
+            *   Chemistry
+            *   OrganicChemistry -> Chemistry
+            *   InorganicChemistry -> Chemistry
+            *   Physics
+            *   Mechanics -> Physics
+            *   Optics -> Physics
+        *   B9 Topic: Genetics. Parent: Biology.
+        *   B13 Topic: Chemistry. Parent: None (Top-level).
+        *   Are Genetics and Chemistry compatible?
+            *   Same? No.
+            *   One parent of other? No.
+            *   Same parent? Genetics' parent is Biology. Chemistry has no parent (or is top-level). They do not have the same parent.
+            *   Therefore, **B9 and B13 have incompatible topics**.
+    *   **Contradiction:** Rule 7 requires B9 and B13 to be on the same shelf. Rule 3 requires books on the same shelf to have compatible topics. B9 (Genetics) and B13 (Chemistry) are not compatible.
+
+Let's double check the topic compatibility definition in Rule 3:
+"Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+*   B9 Topic: Genetics.
+*   B13 Topic: Chemistry.
+*   Is Genetics == Chemistry? No.
+*   Is Genetics parent of Chemistry? No.
+*   Is Chemistry parent of Genetics? No.
+*   Do they have the same parent?
+    *   Parent of Genetics is Biology.
+    *   Parent of Chemistry is not defined in the list (it is a root). Even if we assume "None" or "Science", they don't share a specific parent defined in the ontology unless the ontology implies a common root. The rule says "have the same parent". Usually, root nodes don't have a parent. Even if they did, it's not stated. In standard interpretation of such hierarchies, distinct branches (Biology vs Chemistry) are incompatible.
+    *   Let's look at the SHACL constraint for Rule 3 provided in the prompt.
+        ```sparql
+        FILTER NOT EXISTS {
+            # Same topic
+            FILTER (?t1 = ?t2)
+        }
+        FILTER NOT EXISTS {
+            # t1 is parent of t2 (or ancestor)
+            ?t2 ex:ParentTopic* ?t1 .
+        }
+        FILTER NOT EXISTS {
+            # t2 is parent of t1 (or ancestor)
+            ?t1 ex:ParentTopic* ?t2 .
+        }
+        FILTER NOT EXISTS {
+            # Same parent
+            ?t1 ex:ParentTopic ?p .
+            ?t2 ex:ParentTopic ?p .
+        }
+        ```
+    *   For B9 (Genetics) and B13 (Chemistry):
+        *   `?t1` = Genetics, `?t2` = Chemistry.
+        *   `Genetics != Chemistry`.
+        *   `Chemistry ParentTopic* Genetics`? No.
+        *   `Genetics ParentTopic* Chemistry`? No.
+        *   `Genetics ParentTopic ?p` -> `?p` = Biology.
+        *   `Chemistry ParentTopic ?p` -> Chemistry has no `ParentTopic` triple defined in the ontology/problem statement. The problem statement lists "Chemistry" without a parent. Therefore, there is no `?p` for Chemistry.
+        *   The condition "Same parent" fails because Chemistry does not have a parent to compare.
+    *   Thus, the `FILTER NOT EXISTS` block succeeds (meaning the incompatibility exists), and the constraint is violated.
+
+Therefore, it is impossible to place B9 and B13 on the same shelf while satisfying Rule 3. However, Rule 7 *mandates* they be on the same shelf.
+
+This creates an unsolvable situation.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 7 requires books B9 and B13 (both in Series1) to be stored on the same shelf. However, B9 has topic Genetics (parent Biology) and B13 has topic Chemistry. According to Rule 3, books on the same shelf must have compatible topics (same, parent/child, or siblings). Genetics and Chemistry are in different branches of the topic hierarchy (Biology vs Chemistry) and do not share a parent. Therefore, they cannot be placed on the same shelf, making the problem unsolvable.
+
+UNSOLVABLE

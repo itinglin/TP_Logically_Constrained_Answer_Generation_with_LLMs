@@ -1,0 +1,430 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step 1: Analyze Books and Constraints**
+
+*   **Books:**
+    *   B1: Mechanics, Large, Series1
+    *   B2: Chemistry, Large
+    *   B3: Chemistry, Large, Rare
+    *   B4: InorganicChemistry, Normal (default)
+    *   B5: Mechanics, Normal (default)
+    *   B6: MolecularBiology, Normal (default)
+    *   B7: Physics, Rare, Series1
+    *   B8: InorganicChemistry, Normal (default)
+    *   B9: Mechanics, Rare, Series1
+    *   B10: MolecularBiology, Normal (default)
+    *   B11: Chemistry, Large
+
+*   **Shelves:**
+    *   S1: Cap 3, Oversized, Special
+    *   S2: Cap 1, Normal (default), General
+    *   S3: Cap 4, Oversized, General (default)
+    *   S4: Cap 2, Oversized, Special
+    *   S5: Cap 1, Normal (default), Special
+
+**Step 2: Apply Hard Constraints**
+
+1.  **Series Constraint (Rule 7):**
+    *   Series1 contains B1, B7, B9.
+    *   All must be on the same shelf.
+    *   B1 is Large -> Shelf must be Oversized.
+    *   B7 is Rare -> Shelf must be Special.
+    *   B9 is Rare -> Shelf must be Special.
+    *   So, the shelf for Series1 must be **Oversized** and **Special**.
+    *   Candidates: S1 (Cap 3), S4 (Cap 2).
+    *   Series1 has 3 books. S4 has capacity 2. So Series1 must go to **S1**.
+    *   **Assignment:** B1, B7, B9 -> S1.
+    *   Check S1: Capacity 3. Books: B1, B7, B9. Count 3. OK.
+    *   Check Topics on S1:
+        *   B1: Mechanics (Parent: Physics)
+        *   B7: Physics (Parent: null)
+        *   B9: Mechanics (Parent: Physics)
+        *   Top-level topics: Physics (for B7), Physics (for Mechanics). All compatible. OK.
+    *   Rule 7 also says: "A shelf that holds a book of a series may only hold books that belong to a series." S1 now only holds Series1 books. OK.
+
+2.  **Rare Books Constraint (Rule 6):**
+    *   Rare books: B3, B7, B9.
+    *   B7, B9 are already on S1 (Special). OK.
+    *   B3 (Chemistry, Large, Rare) must go to a **Special** shelf.
+    *   Remaining Special shelves: S4 (Cap 2, Oversized), S5 (Cap 1, Normal).
+    *   B3 is Large -> Must be on **Oversized** shelf.
+    *   S5 is Normal size. So B3 cannot go to S5.
+    *   B3 must go to **S4**.
+    *   **Assignment:** B3 -> S4.
+    *   Check S4: Capacity 2. Currently holds B3. Count 1. OK.
+    *   S4 is Special. B3 is Rare. OK.
+    *   S4 is Oversized. B3 is Large. OK.
+
+3.  **Large Books Constraint (Rule 5):**
+    *   Large books: B1, B2, B3, B11.
+    *   B1, B3 assigned.
+    *   B2 (Chemistry, Large) must go to **Oversized** shelf.
+    *   B11 (Chemistry, Large) must go to **Oversized** shelf.
+    *   Remaining Oversized shelves: S3 (Cap 4, General), S4 (Cap 2, Special - already has B3).
+    *   S1 is full (B1, B7, B9).
+    *   So B2 and B11 must go to S3 or S4.
+    *   S4 currently has B3 (Chemistry). Capacity 2. One slot left.
+    *   S3 is empty. Capacity 4.
+    *   Let's look at topics.
+        *   B2: Chemistry.
+        *   B11: Chemistry.
+        *   B3: Chemistry.
+    *   S4 has B3 (Chemistry). It can hold one more Chemistry book.
+    *   S3 is empty. It can hold Chemistry books.
+
+4.  **Topic Compatibility (Rule 3):**
+    *   **S1:** Mechanics/Physics group. Full.
+    *   **S4:** Holds B3 (Chemistry).
+        *   Can hold B2 or B11 (Chemistry).
+        *   Can it hold anything else?
+        *   Remaining books: B2 (Chem, Large), B4 (InorgChem, Norm), B5 (Mech, Norm), B6 (MolBio, Norm), B8 (InorgChem, Norm), B10 (MolBio, Norm), B11 (Chem, Large).
+        *   B4, B8 are InorganicChemistry (Parent: Chemistry). Compatible with B3 (Chemistry).
+        *   B5 is Mechanics (Parent: Physics). Incompatible with Chemistry.
+        *   B6, B10 are MolecularBiology (Parent: Biology). Incompatible with Chemistry.
+    *   **S3:** Empty. Oversized, General.
+    *   **S2:** Cap 1, Normal, General.
+    *   **S5:** Cap 1, Normal, Special.
+
+    Let's place the remaining Chemistry/Large books first.
+    B2 and B11 are Large. They need Oversized shelves.
+    Available Oversized shelves: S3, S4.
+    S4 has 1 slot left. S3 has 4 slots.
+    
+    Option A: Put B2 on S4.
+    Then S4 has B3, B2. Full. Topic: Chemistry. OK.
+    Then B11 (Large, Chemistry) must go to S3.
+    S3 has B11.
+    
+    Option B: Put B11 on S4.
+    Then S4 has B3, B11. Full.
+    Then B2 (Large, Chemistry) must go to S3.
+    S3 has B2.
+    
+    Either way, one of B2/B11 is on S4, the other on S3.
+    Let's choose: **B2 -> S4**, **B11 -> S3**.
+    
+    Current State:
+    *   S1: B1, B7, B9 (Full)
+    *   S4: B3, B2 (Full)
+    *   S3: B11 (1/4 used)
+    *   S2: Empty
+    *   S5: Empty
+
+    Remaining Books:
+    *   B4: InorganicChemistry, Normal
+    *   B5: Mechanics, Normal
+    *   B6: MolecularBiology, Normal
+    *   B8: InorganicChemistry, Normal
+    *   B10: MolecularBiology, Normal
+
+    Remaining Shelves/Capacity:
+    *   S3: Cap 4 (1 used: B11-Chem). 3 slots left.
+    *   S2: Cap 1 (0 used). 1 slot left.
+    *   S5: Cap 1 (0 used). 1 slot left.
+
+    Let's analyze topic compatibility for remaining books.
+    *   B4 (InorgChem) is compatible with B11 (Chem) on S3? Yes (Parent Chemistry).
+    *   B8 (InorgChem) is compatible with B11 (Chem) on S3? Yes.
+    *   B5 (Mech) is compatible with B11 (Chem)? No (Physics vs Chemistry).
+    *   B6 (MolBio) is compatible with B11 (Chem)? No (Biology vs Chemistry).
+    *   B10 (MolBio) is compatible with B11 (Chem)? No.
+
+    So B4 and B8 *can* go to S3. B5, B6, B10 *cannot* go to S3 if B11 is there.
+    
+    What about S2 and S5?
+    S2 (General) and S5 (Special).
+    B5 (Mech), B6 (MolBio), B10 (MolBio).
+    
+    If B5, B6, B10 cannot go to S3, they must go to S2 or S5.
+    But S2 and S5 have capacity 1 each. Total 2 slots.
+    We have 3 books (B5, B6, B10) that don't fit in S3 (with B11).
+    Wait, can B5, B6, B10 go together?
+    B5 (Mech/Physics), B6 (MolBio/Biology), B10 (MolBio/Biology).
+    Physics and Biology are different top-level topics. They cannot be on the same shelf.
+    So B5 cannot be on the same shelf as B6 or B10.
+    B6 and B10 are both MolBio/Biology. They can be together.
+    
+    So we have groups:
+    Group 1: B5 (Physics)
+    Group 2: B6, B10 (Biology)
+    
+    We have shelves S2 (Cap 1) and S5 (Cap 1).
+    Group 2 has 2 books. They need a shelf with capacity >= 2.
+    S2 and S5 have capacity 1.
+    S3 has capacity 4, but is occupied by B11 (Chem).
+    Can Group 2 go to S3? No, Biology != Chemistry.
+    Can Group 2 go to S1 or S4? No, full.
+    
+    Is there another option for B11?
+    If we put B11 on S4 (with B3), and B2 on S3?
+    S4: B3, B11 (Full).
+    S3: B2 (Chem).
+    Then B4, B8 (InorgChem) can go to S3.
+    B5, B6, B10 still need shelves.
+    S3 has B2, B4, B8. Cap 4. One slot left.
+    Can B5, B6, or B10 go to S3? No, Chem/Physics/Biology mismatch.
+    So B5, B6, B10 still need S2/S5.
+    Same problem. B6 and B10 need a shelf with cap >= 2. S2/S5 are cap 1.
+    
+    Let's re-evaluate "Incompatible".
+    Rule 3: "All books stored on the same shelf must have the same top-level topic".
+    Top-level topics:
+    - Physics (Physics, Mechanics, Optics)
+    - Chemistry (Chemistry, OrganicChemistry, InorganicChemistry)
+    - Biology (Biology, MolecularBiology, Genetics)
+    
+    So:
+    - B5 (Mech -> Physics)
+    - B6 (MolBio -> Biology)
+    - B10 (MolBio -> Biology)
+    
+    B6 and B10 must be on the same shelf if they are on the same shelf? No, they just need to be compatible. They are compatible.
+    But they need a shelf.
+    Available shelves for non-Chem/Physics books:
+    S1: Physics (Full)
+    S4: Chemistry (Full)
+    S3: Chemistry (if B11 or B2 is there)
+    S2: Empty
+    S5: Empty
+    
+    If S3 is Chemistry, it can't take Biology.
+    If S3 is Physics?
+    Can we make S3 Physics?
+    S3 currently has B11 or B2 (Chem).
+    If we move B2 and B11 elsewhere?
+    B2 and B11 are Large. They need Oversized shelves.
+    Oversized shelves: S1 (Full, Physics), S4 (Full, Chem), S3 (Available).
+    So B2 and B11 *must* use S3 or S4.
+    S4 is Special. B3 (Rare, Chem) is there.
+    S1 is Special. B1, B7, B9 (Series1) are there.
+    
+    If we put B2 and B11 on S3, S3 becomes Chemistry.
+    If we put B2 on S4 and B11 on S3, S4 is Chem, S3 is Chem.
+    If we put B11 on S4 and B2 on S3, S4 is Chem, S3 is Chem.
+    
+    In all valid scenarios for Large Chem books, S3 ends up being a Chemistry shelf (because S1 is Physics/Series, S4 is Special/Chem).
+    Therefore, S3 cannot hold Biology books (B6, B10) or Physics books (B5) unless the shelf is empty of other topics.
+    But S3 *must* hold at least one of B2 or B11 (Chem).
+    So S3 is a Chemistry shelf.
+    
+    This leaves B5 (Physics), B6 (Biology), B10 (Biology) to be placed on S2 and S5.
+    S2: Cap 1.
+    S5: Cap 1.
+    Total capacity: 2.
+    Books to place: 3 (B5, B6, B10).
+    Additionally, B6 and B10 are Biology. B5 is Physics.
+    Even if we could fit them, B6 and B10 (2 books) cannot fit in a single Cap 1 shelf. They would need to be split or put on a Cap 2+ shelf.
+    No Cap 2+ shelf is available for Biology (S1 is Physics, S3/S4 are Chem).
+    B5 (Physics) cannot go with B6/B10 (Biology).
+    B5 *could* go with S1 (Physics), but S1 is full.
+    
+    Therefore, there is no place for B6 and B10 (or B5) that satisfies all constraints.
+    
+    Let's double check if S1 can hold more? No, Cap 3, holds 3.
+    Let's double check if S4 can hold more? No, Cap 2, holds B3 + one Large Chem.
+    
+    Is it possible to put B5 (Physics) on S3?
+    Only if S3 is not Chemistry.
+    But B2 and B11 are Large Chem. They need Oversized.
+    Oversized: S1, S3, S4.
+    S1 is Physics. Can S1 hold Chem? No.
+    So B2/B11 cannot go to S1.
+    They must go to S3 and/or S4.
+    S4 is Special. B3 (Rare Chem) is there.
+    If B2 goes to S4, S4 is Chem.
+    If B11 goes to S3, S3 is Chem.
+    If B11 goes to S4, S4 is Chem.
+    If B2 goes to S3, S3 is Chem.
+    
+    In all cases, at least one of S3 or S4 is Chem.
+    Actually, both S3 and S4 will likely be Chem or one is Chem and the other is something else?
+    B2 and B11 are both Chem.
+    If both go to S4? S4 Cap 2. B3 is already there. B3 + B2 = 2. Full. B11 has nowhere to go (S1 is Physics, S3 is empty).
+    If B11 goes to S3, S3 is Chem.
+    So S3 is Chem.
+    
+    So S3 is a Chemistry shelf.
+    S4 is a Chemistry shelf (holds B3).
+    S1 is a Physics shelf (holds Series1).
+    
+    Remaining books:
+    B4 (InorgChem/Chem)
+    B8 (InorgChem/Chem)
+    B5 (Mech/Physics)
+    B6 (MolBio/Biology)
+    B10 (MolBio/Biology)
+    
+    Remaining Shelves:
+    S2 (Cap 1, General)
+    S5 (Cap 1, Special)
+    S3 (Cap 4, has 1 Chem book, 3 slots left)
+    S4 (Cap 2, has 2 Chem books, 0 slots left) -- Wait, did we fill S4?
+    
+    Let's re-verify S4.
+    B3 (Rare, Large, Chem) -> S4.
+    One of B2 or B11 (Large, Chem) -> S4.
+    So S4 is full (2 books).
+    
+    So S3 has 1 book (the other Large Chem). 3 slots left.
+    S2 has 0 books. 1 slot left.
+    S5 has 0 books. 1 slot left.
+    
+    Books to place:
+    B4 (Chem)
+    B8 (Chem)
+    B5 (Physics)
+    B6 (Biology)
+    B10 (Biology)
+    
+    B4 and B8 are Chem. They can go to S3.
+    S3 has 3 slots. B4, B8 fit.
+    Now S3 has 3 books (B11, B4, B8). 1 slot left.
+    S3 is Chemistry.
+    
+    Remaining books: B5 (Physics), B6 (Biology), B10 (Biology).
+    Remaining slots:
+    S3: 1 slot (Chemistry shelf)
+    S2: 1 slot
+    S5: 1 slot
+    
+    B5 (Physics) cannot go to S3 (Chem).
+    B6 (Biology) cannot go to S3 (Chem).
+    B10 (Biology) cannot go to S3 (Chem).
+    
+    So B5, B6, B10 must go to S2 and S5.
+    Total slots: 2.
+    Books: 3.
+    Impossible.
+    
+    Is there any other combination?
+    What if we don't put a second Large Chem on S4?
+    B3 is on S4.
+    B2 and B11 are Large Chem.
+    Can we put B2 on S3 and B11 on S3?
+    S3 Cap 4.
+    S3: B2, B11. (2 books).
+    S4: B3. (1 book).
+    S4 has 1 slot left.
+    
+    Books to place:
+    B4 (Chem)
+    B8 (Chem)
+    B5 (Physics)
+    B6 (Biology)
+    B10 (Biology)
+    
+    S4 (Chem) can take B4 or B8.
+    Let's put B4 on S4. S4 Full.
+    S3 (Chem) can take B8.
+    S3: B2, B11, B8. (3 books). 1 slot left.
+    
+    Remaining books: B5 (Physics), B6 (Biology), B10 (Biology).
+    Remaining slots:
+    S3: 1 slot (Chem)
+    S2: 1 slot
+    S5: 1 slot
+    
+    Same situation. B5, B6, B10 cannot fit in S3 (Chem).
+    They must fit in S2 and S5 (Total 2 slots).
+    3 books > 2 slots.
+    
+    What if B4 and B8 don't go to Chem shelves?
+    B4 (InorgChem) is Chem.
+    B8 (InorgChem) is Chem.
+    They *can* go to S2 or S5?
+    S2 (General) and S5 (Special) are not restricted by topic, only by capacity and other rules.
+    But S2 and S5 are Cap 1.
+    If B4 goes to S2, S2 is full.
+    If B8 goes to S5, S5 is full.
+    Then B5, B6, B10 have NO slots left.
+    
+    If B4 goes to S2, B8 stays for S3?
+    If B4 (Chem) goes to S2, S2 is full.
+    B8 (Chem) goes to S3.
+    B5, B6, B10 need slots.
+    S5 (Cap 1) is empty.
+    S3 (Chem) has 1 slot left.
+    B5 (Physics) can't go to S3.
+    B6 (Biology) can't go to S3.
+    B10 (Biology) can't go to S3.
+    So B5, B6, B10 must go to S5.
+    Only 1 slot. 3 books. Fail.
+    
+    It seems the bottleneck is the number of non-Chem/Physics books (Biology) vs available slots on non-Chem/Physics shelves.
+    
+    Biology books: B6, B10.
+    Physics books (non-Series): B5.
+    
+    Shelves available for Biology/Physics (non-S1):
+    S2 (Cap 1)
+    S5 (Cap 1)
+    S3 (Cap 4, but likely Chem)
+    S4 (Cap 2, but likely Chem)
+    
+    If S3 and S4 are Chem, only S2 and S5 are available for B5, B6, B10.
+    Total Cap 2.
+    Books: 3.
+    
+    Can S3 or S4 be non-Chem?
+    S4 holds B3 (Chem). So S4 is Chem.
+    S3 holds B2 or B11 (Chem). So S3 is Chem.
+    
+    Is it possible to move B3?
+    B3 is Rare, Large, Chem.
+    Must be Special, Oversized.
+    Special Oversized: S1, S4.
+    S1 is Physics (Series1). B3 (Chem) incompatible with S1 topics.
+    So B3 must be on S4.
+    So S4 is Chem.
+    
+    Is it possible to move B2/B11?
+    B2, B11 are Large, Chem.
+    Must be Oversized.
+    Oversized: S1, S3, S4.
+    S1 is Physics. Incompatible.
+    So B2/B11 must be on S3 and/or S4.
+    S4 has space?
+    S4 Cap 2. B3 is there.
+    So S4 can hold 1 of B2/B11.
+    The other must go to S3.
+    So S3 holds at least one Chem book.
+    So S3 is Chem.
+    
+    Thus, S3 and S4 are both Chemistry shelves.
+    S1 is Physics shelf.
+    
+    Remaining books B5 (Physics), B6 (Biology), B10 (Biology) must go to S2 and S5.
+    S2 Cap 1.
+    S5 Cap 1.
+    Total Cap 2.
+    Books: 3.
+    
+    Rule 4 (Capacity) violated.
+
+UNSOLVABLE

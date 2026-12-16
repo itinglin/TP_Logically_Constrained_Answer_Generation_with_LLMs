@@ -1,0 +1,237 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Step 1: Analyze Constraints
+1.  **Shelves**:
+    *   S1: Oversized, Special, Cap 3
+    *   S2: Normal (implied, not oversized), Special, Cap 1
+    *   S3: Oversized, General, Cap 2
+    *   S4: Oversized, General, Cap 3
+    *   S5: Oversized, Special, Cap 3
+    *   S6: Oversized, General, Cap 3
+
+2.  **Books**:
+    *   **Rare Books** (must be on Special shelves S1, S2, S5):
+        *   B7: MolecularBiology, Rare
+        *   B1: MolecularBiology, Rare, Series1
+        *   B8: Genetics, Rare, Series3
+    *   **Large Books** (must be on Oversized shelves S1, S3, S4, S5, S6):
+        *   B10: Physics, Large
+        *   B13: Chemistry, Large
+        *   B11: MolecularBiology, Large, Series1
+        *   B12: Genetics, Large, Series2
+    *   **Series Constraints** (must be on same shelf, and shelf can only hold series books):
+        *   **Series1**: B1, B2, B11.
+            *   B1 is Rare -> Shelf must be Special.
+            *   B11 is Large -> Shelf must be Oversized.
+            *   So Series1 must go on a Special, Oversized shelf. Candidates: S1, S5.
+            *   Size: 3 books. Cap of S1 is 3, Cap of S5 is 3. Both fit exactly.
+        *   **Series2**: B5, B6, B12.
+            *   B12 is Large -> Shelf must be Oversized.
+            *   No rare books in Series2 -> Can be General or Special.
+            *   Size: 3 books.
+            *   Candidates for Oversized shelves with Cap >= 3: S1, S3 (Cap 2 - no), S4, S5, S6.
+            *   So Series2 must go on S4, S5, or S6 (or S1 if not taken by Series1).
+        *   **Series3**: B4, B14, B8.
+            *   B8 is Rare -> Shelf must be Special.
+            *   No large books in Series3 (B4, B14 are standard/normal).
+            *   Size: 3 books.
+            *   Candidates for Special shelves with Cap >= 3: S1, S5. (S2 Cap 1 - no).
+
+3.  **Conflict Analysis on Special Shelves**:
+    *   Special Shelves: S1 (Cap 3, Oversized), S2 (Cap 1, Normal), S5 (Cap 3, Oversized).
+    *   Series1 (3 books, Rare, Large) needs S1 or S5.
+    *   Series3 (3 books, Rare) needs S1 or S5.
+    *   Since Series1 and Series3 are distinct series, they cannot share a shelf (Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series" implies mixing series is forbidden? Actually, Rule 7 says "All books of a series must be stored on the same shelf". It does *not* explicitly forbid a shelf from holding two different series, BUT it says "A shelf that holds a book of a series may only hold books that belong to a series". This usually implies if I put B1 (Series1) on a shelf, I can't put B3 (No Series) there. It doesn't strictly forbid B1 (Series1) and B4 (Series3) being on the same shelf *if* they fit other rules. However, let's look at capacity.
+    *   Series1 has 3 books. Series3 has 3 books.
+    *   If they share a shelf, that shelf needs capacity 6. No shelf has capacity 6. Max is 3.
+    *   Therefore, Series1 and Series3 must be on **different** Special shelves.
+    *   The only Special shelves with capacity >= 3 are S1 and S5.
+    *   Therefore, one series goes to S1, the other goes to S5.
+    *   This leaves **S2** (Special, Cap 1) for any remaining Rare books.
+    *   Remaining Rare book: **B7** (MolecularBiology).
+    *   B7 must go to a Special shelf. S1 and S5 are full with Series1 and Series3 (3 books each).
+    *   So B7 must go to **S2**.
+    *   S2 has capacity 1. B7 fits.
+    *   Check S2 constraints:
+        *   S2 is Normal size. B7 is not Large (standard). OK.
+        *   S2 is Special. B7 is Rare. OK.
+        *   S2 holds only B7. B7 is not in a series. Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series." B7 is NOT a series book. So this rule doesn't restrict S2's contents regarding non-series books, UNLESS S2 held a series book. Since S2 holds no series books, this constraint is vacuously satisfied or irrelevant. Wait, re-read Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series." This implies if there is *any* series book on the shelf, *all* books on that shelf must be series books. If there are *no* series books, can we have non-series books? Yes. So S2 holding B7 (non-series) is fine.
+
+4.  **Assigning Series1 and Series3 to S1 and S5**:
+    *   Series1: B1 (MolBio, Rare, Large), B2 (Genetics), B11 (MolBio, Large).
+        *   Topics: MolecularBiology, Genetics. Parent: Biology. Compatible.
+        *   Shelf must be Oversized (for B1, B11) and Special (for B1).
+        *   Candidates: S1, S5.
+    *   Series3: B4 (Genetics), B14 (Genetics), B8 (Genetics, Rare).
+        *   Topics: Genetics. Compatible.
+        *   Shelf must be Special (for B8). No Large books, so Oversized not strictly required by size, but S1/S5 are Oversized anyway.
+        *   Candidates: S1, S5.
+
+    Let's check the remaining books and shelves.
+    Remaining Shelves: S3 (Oversized, General, Cap 2), S4 (Oversized, General, Cap 3), S6 (Oversized, General, Cap 3).
+    Remaining Books:
+    *   Series2: B5 (Chemistry), B6 (Genetics), B12 (Genetics, Large).
+        *   Wait, Series2 has mixed topics? B5 is Chemistry, B6 is Genetics, B12 is Genetics.
+        *   Rule 3: "All books stored on the same shelf must have the same top-level topic... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+        *   B5 (Chemistry) Parent: Chemistry.
+        *   B6 (Genetics) Parent: Biology.
+        *   B12 (Genetics) Parent: Biology.
+        *   Chemistry and Biology do NOT have the same parent. They are top-level.
+        *   Therefore, **Series2 books cannot all be on the same shelf** because B5 (Chemistry) is not compatible with B6/B12 (Genetics/Biology).
+        *   **Contradiction?**
+        *   Rule 7: "All books of a series must be stored on the same shelf."
+        *   Rule 3: "All books stored on the same shelf must have the same top-level topic."
+        *   If B5, B6, B12 are in Series2, they MUST be on the same shelf.
+        *   But B5 (Chemistry) and B6 (Genetics) have incompatible topics.
+        *   Therefore, it is **impossible** to place Series2 books on a single shelf while satisfying Rule 3.
+
+    Let me double check the topic hierarchy and compatibility.
+    *   Biology
+        *   MolecularBiology
+        *   Genetics
+    *   Chemistry
+        *   OrganicChemistry
+        *   InorganicChemistry
+    *   Physics
+        *   Mechanics
+        *   Optics
+
+    Rule 3 Compatibility:
+    *   Same topic: Yes.
+    *   Parent/Child: Yes.
+    *   Same Parent: Yes.
+
+    Series2 Books:
+    *   B5: Chemistry. (Top-level: Chemistry)
+    *   B6: Genetics. (Top-level: Biology)
+    *   B12: Genetics. (Top-level: Biology)
+
+    Are Chemistry and Biology compatible?
+    *   Are they the same? No.
+    *   Is one parent of the other? No.
+    *   Do they have the same parent? No, they are both top-level (no parent listed in Rule 9 for Biology or Chemistry).
+    
+    Therefore, B5 and B6 cannot be on the same shelf.
+    But Rule 7 requires all Series2 books (B5, B6, B12) to be on the same shelf.
+    
+    This creates a direct conflict between Rule 3 and Rule 7 for Series2.
+
+    Let me re-read carefully to ensure I didn't miss a nuance.
+    "B5, B6, and B12 are Series2 books — B5 (Chemistry), B6 (Genetics), B12 (Genetics, large)."
+    
+    Is it possible "Chemistry" and "Genetics" are considered compatible in some way I'm missing?
+    Rule 9 lists:
+    Biology
+    MolecularBiology: parent Biology
+    Genetics: parent Biology
+    Chemistry
+    OrganicChemistry: parent Chemistry
+    InorganicChemistry: parent Chemistry
+    Physics
+    Mechanics: parent Physics
+    Optics: parent Physics
+
+    There is no common parent for Biology and Chemistry. They are distinct roots.
+    Therefore, a shelf cannot contain both a Biology-related book and a Chemistry-related book.
+    
+    Series2 contains a Chemistry book (B5) and Biology-related books (B6, B12).
+    They must be on the same shelf (Rule 7).
+    They cannot be on the same shelf (Rule 3).
+    
+    Thus, the problem is unsolvable.
+
+    Let's verify if I misidentified any book's topic.
+    B5: Chemistry.
+    B6: Genetics.
+    B12: Genetics.
+    
+    Yes, the conflict is real.
+
+    Let's check if there are other conflicts, just to be thorough, although one is enough.
+    
+    If we ignored the Series2 conflict, where would things go?
+    Rare books: B1 (S1/S5), B7 (S2), B8 (S1/S5).
+    Large books: B10 (Physics), B13 (Chem), B11 (MolBio), B12 (Gen).
+    
+    S3 (Gen, Oversized, Cap 2): Can hold Large books.
+    S4 (Gen, Oversized, Cap 3): Can hold Large books.
+    S6 (Gen, Oversized, Cap 3): Can hold Large books.
+    
+    Remaining books if Series2 was split (which it can't be):
+    B10 (Physics, Large)
+    B13 (Chemistry, Large)
+    B3 (Mechanics)
+    B9 (Chemistry)
+    B15 (MolBio)
+    
+    If Series2 was valid, it would take one of S4/S6 (Cap 3).
+    Then B10, B13, B3, B9, B15 need shelves.
+    B10 (Physics/Mechanics/Optics group).
+    B13 (Chemistry group).
+    B9 (Chemistry group).
+    B3 (Physics/Mechanics/Optics group).
+    B15 (Biology group).
+    
+    Shelves remaining: S3 (Cap 2), and whichever of S4/S6 wasn't taken by Series2.
+    Say S4 takes Series2. S3 and S6 remain.
+    S3 (Cap 2), S6 (Cap 3).
+    Books: B10, B13, B3, B9, B15.
+    B13 and B9 are Chemistry. Compatible.
+    B10 and B3 are Physics/Mechanics. Compatible.
+    B15 is Biology. Incompatible with both.
+    So B15 needs its own shelf or a shelf with only Biology books.
+    But S3 and S6 would likely be mixed or full.
+    S3 (Cap 2) could take B13, B9.
+    S6 (Cap 3) could take B10, B3... and B15?
+    B10 (Physics) and B15 (Biology) are incompatible.
+    So B15 cannot join B10/B3.
+    So B15 needs a shelf with only Biology books.
+    Are there any Biology books left?
+    B1, B11 (Series1, on S1/S5).
+    B6, B12 (Series2, on S4).
+    B8 (Series3, on S1/S5).
+    B7 (on S2).
+    B15 is the only standalone Biology book.
+    So B15 needs a shelf containing ONLY Biology books.
+    S3 has B13, B9 (Chemistry). Conflict.
+    S6 has B10, B3 (Physics). Conflict.
+    So even if Series2 worked, B15 would be stuck.
+    
+    But the Series2 conflict is primary and definitive.
+
+    Rule 3 and Rule 7 conflict for Series2.
+    B5 (Chemistry) and B6 (Genetics) are in Series2.
+    Rule 7: Same shelf.
+    Rule 3: Same top-level topic required.
+    Chemistry != Biology.
+    Therefore, unsolvable.
+
+Rule 3 and Rule 7: Series2 contains B5 (Chemistry) and B6 (Genetics). These topics have different top-level parents (Chemistry vs Biology) and are not related by parent/child. Rule 3 requires all books on a shelf to have compatible topics, but Rule 7 requires all books of Series2 to be on the same shelf. This makes it impossible to shelve Series2.
+
+UNSOLVABLE

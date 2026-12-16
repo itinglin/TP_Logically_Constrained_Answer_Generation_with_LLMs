@@ -1,0 +1,496 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Step 1: Analyze Constraints and Group Books
+
+**Books Analysis:**
+1.  **B2**: Large, Chemistry. (Needs Oversized Shelf)
+2.  **B5**: Rare, Chemistry. (Needs Special Shelf)
+3.  **B7**: Rare, OrganicChemistry. (Needs Special Shelf)
+4.  **B15**: Large, OrganicChemistry. (Needs Oversized Shelf)
+5.  **B16**: Large, Optics. (Needs Oversized Shelf)
+6.  **B17**: Large, Rare, MolecularBiology, Series2. (Needs Oversized AND Special Shelf)
+7.  **B3**: Physics, Series2. (Must be with B17 and B9)
+8.  **B9**: Large, Rare, Biology, Series2. (Needs Oversized AND Special Shelf. Must be with B17 and B3)
+9.  **B10**: OrganicChemistry, Series1. (Must be with B18)
+10. **B18**: InorganicChemistry, Large, Series1. (Needs Oversized Shelf. Must be with B10)
+11. **B1**: Chemistry.
+12. **B4**: Genetics.
+13. **B6**: Biology.
+14. **B8**: Mechanics.
+15. **B11**: InorganicChemistry.
+16. **B12**: Chemistry.
+17. **B13**: Optics.
+18. **B14**: Chemistry.
+
+**Shelves Analysis:**
+*   **S1**: Oversized, General, Cap 2.
+*   **S2**: Oversized, General, Cap 3.
+*   **S3**: Normal (implied), General, Cap 3.
+*   **S4**: Oversized, Special, Cap 3.
+*   **S5**: Normal (implied), General (implied, not Special), Cap 2.
+*   **S6**: Normal (implied), General (implied, not Special), Cap 2.
+*   **S7**: Normal (implied), Special, Cap 4.
+
+**Key Constraints:**
+*   **Series2 (B3, B9, B17)**: Must be on the same shelf.
+    *   B9 and B17 are Large -> Shelf must be **Oversized**.
+    *   B9 and B17 are Rare -> Shelf must be **Special**.
+    *   Only **S4** is Oversized and Special.
+    *   Capacity of S4 is 3. Series2 has exactly 3 books (B3, B9, B17).
+    *   Therefore, **B3, B9, B17 must go to S4**. S4 is now full.
+
+*   **Series1 (B10, B18)**: Must be on the same shelf.
+    *   B18 is Large -> Shelf must be **Oversized**.
+    *   Neither is Rare -> Shelf can be General or Special.
+    *   Available Oversized shelves: S1 (Cap 2), S2 (Cap 3). S4 is full.
+    *   S1 Cap 2 fits 2 books. S2 Cap 3 fits 2 books.
+    *   Let's hold this thought.
+
+*   **Large Books Remaining**: B2 (Chem), B15 (OrgChem), B16 (Optics).
+    *   These need Oversized shelves.
+    *   Available Oversized shelves: S1, S2.
+    *   S1 Cap 2, S2 Cap 3.
+    *   Total capacity of S1+S2 = 5.
+    *   Books needing Oversized: B2, B15, B16, B10, B18 (5 books).
+    *   So, S1 and S2 must hold exactly these 5 books. No other books can go on S1 or S2.
+
+*   **Rare Books Remaining**: B5 (Chem), B7 (OrgChem).
+    *   Need Special shelves.
+    *   S4 is full.
+    *   Only **S7** is Special (Cap 4).
+    *   So **B5 and B7 must go to S7**.
+
+*   **Topic Compatibility Check for S7**:
+    *   B5 is Chemistry.
+    *   B7 is OrganicChemistry.
+    *   Parent of OrganicChemistry is Chemistry.
+    *   Rule 3: Topics are compatible if same, parent, or same parent.
+    *   Chemistry and OrganicChemistry are compatible (one is parent of other).
+    *   Can we add more books to S7? Cap is 4. We have 2 books.
+    *   Remaining books not yet placed:
+        *   Oversized group (for S1/S2): B2, B15, B16, B10, B18.
+        *   Normal books: B1 (Chem), B4 (Genetics), B6 (Biology), B8 (Mechanics), B11 (InorgChem), B12 (Chem), B13 (Optics), B14 (Chem).
+    *   S7 holds Chemistry-related books. Can we add normal Chemistry books?
+        *   B1, B12, B14 are Chemistry.
+        *   If we put them on S7, they must be compatible with B5 (Chem) and B7 (OrgChem). Yes, they are.
+        *   However, we need to place the other normal books on S3, S5, S6.
+        *   S3 (Gen, Cap 3), S5 (Gen, Cap 2), S6 (Gen, Cap 2). Total Normal capacity = 7.
+        *   Remaining normal books: B1, B4, B6, B8, B11, B12, B13, B14. (8 books).
+        *   Wait, if I put some Chem books on S7, I reduce the load on S3/S5/S6.
+        *   Let's check the non-Chemistry normal books:
+            *   B4 (Genetics) -> Parent Biology.
+            *   B6 (Biology).
+            *   B8 (Mechanics) -> Parent Physics.
+            *   B11 (InorgChem) -> Parent Chemistry.
+            *   B13 (Optics) -> Parent Physics.
+            *   B1, B12, B14 (Chemistry).
+        *   Let's group by top-level topic for Normal shelves (S3, S5, S6):
+            *   **Biology Group**: B4 (Genetics), B6 (Biology). Compatible? Yes.
+            *   **Physics Group**: B8 (Mechanics), B13 (Optics). Compatible? Yes (same parent Physics).
+            *   **Chemistry Group**: B1, B11 (InorgChem), B12, B14. Compatible? Yes (all under Chemistry).
+        
+        *   We have 3 groups:
+            1.  Bio: 2 books (B4, B6).
+            2.  Phys: 2 books (B8, B13).
+            3.  Chem: 4 books (B1, B11, B12, B14).
+        
+        *   Shelves available for Normal books: S3 (Cap 3), S5 (Cap 2), S6 (Cap 2).
+        *   We need to fit these groups into shelves without mixing incompatible topics.
+        *   The Chem group has 4 books. S3 holds max 3. S5/S6 hold max 2.
+        *   Can we split the Chem group? No, all books on a shelf must have compatible topics. All Chem books are compatible with each other. But can we mix Chem with Bio or Phys? No.
+        *   So each shelf can only hold one of these groups (or a subset).
+        *   We have 3 shelves and 3 distinct topic groups.
+        *   Shelf 1 takes Group 1. Shelf 2 takes Group 2. Shelf 3 takes Group 3.
+        *   Group sizes: 2, 2, 4.
+        *   Shelf capacities: 3, 2, 2.
+        *   Can we fit a group of 4 into a shelf of capacity 3? No.
+        *   Can we split the Chem group across multiple shelves?
+            *   If we put 2 Chem books on S3 and 2 on S5, then S6 is left for Bio or Phys.
+            *   But wait, S7 is Special. S7 already has B5 (Chem) and B7 (OrgChem).
+            *   Can S7 take some of the normal Chem books?
+            *   S7 is Special. It holds B5, B7. It can hold up to 4 books.
+            *   If we move some Chem books to S7, they must be compatible with B5/B7. They are.
+            *   Let's try to balance the load.
+            *   Normal shelves S3, S5, S6 total capacity: 3+2+2 = 7.
+            *   Books that MUST go on Normal shelves (cannot go on S7 because S7 is Special, but non-rare books *can* go on Special shelves? Rule 6 says "Books that are not rare may be stored on any shelf". So yes, normal books can go on S7).
+            *   However, S7 has a capacity of 4. It currently has 2 books (B5, B7). It has space for 2 more.
+            *   The Chem group (B1, B11, B12, B14) has 4 books.
+            *   If we put 2 Chem books on S7, and 2 Chem books on a Normal shelf, does that work?
+            *   Let's see what's left for Normal shelves:
+                *   Bio Group (2 books): B4, B6.
+                *   Phys Group (2 books): B8, B13.
+                *   Chem Group (4 books): B1, B11, B12, B14.
+            *   If we put 2 Chem books on S7, we have 2 Chem books left for Normal shelves.
+            *   Now Normal shelves need to hold:
+                *   Bio (2)
+                *   Phys (2)
+                *   Chem (2)
+            *   Total 6 books.
+            *   Shelves: S3 (3), S5 (2), S6 (2).
+            *   Can we fit 2 Bio, 2 Phys, 2 Chem into S3, S5, S6?
+                *   S5 (Cap 2) can take Bio (2).
+                *   S6 (Cap 2) can take Phys (2).
+                *   S3 (Cap 3) can take Chem (2).
+                *   This works perfectly.
+
+**Step 2: Assign Oversized Books to S1 and S2**
+
+*   Books needing Oversized:
+    *   Series1: B10 (OrgChem), B18 (InorgChem, Large).
+    *   Singletons: B2 (Chem), B15 (OrgChem), B16 (Optics).
+*   Shelves:
+    *   S1: Oversized, General, Cap 2.
+    *   S2: Oversized, General, Cap 3.
+*   Constraint: Topic compatibility within shelf.
+    *   B10 (OrgChem) and B18 (InorgChem) are in Series1, so they MUST be together.
+    *   Are they compatible?
+        *   OrgChem parent: Chemistry.
+        *   InorgChem parent: Chemistry.
+        *   Same parent -> Compatible.
+    *   So {B10, B18} must go on the same shelf.
+    *   They take 2 slots.
+    *   S1 has Cap 2. S2 has Cap 3.
+    *   Option A: Put {B10, B18} on S1.
+        *   S1 is full.
+        *   Remaining Oversized books: B2 (Chem), B15 (OrgChem), B16 (Optics).
+        *   They must go to S2 (Cap 3).
+        *   Are B2, B15, B16 compatible?
+            *   B2: Chem.
+            *   B15: OrgChem (Parent Chem).
+            *   B16: Optics (Parent Physics).
+            *   Chem and Optics are NOT compatible. Different parents (Chemistry vs Physics).
+            *   So S2 cannot hold all three.
+        *   Therefore, Option A is invalid.
+
+    *   Option B: Put {B10, B18} on S2.
+        *   S2 has 1 slot left.
+        *   Remaining Oversized books: B2, B15, B16.
+        *   One of them must join {B10, B18} on S2.
+        *   The other two must go to S1 (Cap 2).
+        
+        *   Let's check compatibility for S2:
+            *   Current: B10 (OrgChem), B18 (InorgChem).
+            *   Candidate 1: B2 (Chem). Compatible with Org/Inorg? Yes (all under Chem).
+            *   Candidate 2: B15 (OrgChem). Compatible? Yes.
+            *   Candidate 3: B16 (Optics). Compatible? No (Physics vs Chem).
+            *   So B16 cannot be on S2. B16 MUST be on S1.
+        
+        *   So S1 must contain B16.
+        *   S1 has Cap 2. It needs one more book.
+        *   Remaining books to place: B2, B15.
+        *   One goes to S1, one goes to S2.
+        
+        *   Case B1: B16 + B2 on S1.
+            *   Compatibility: B16 (Optics/Phys), B2 (Chem). NOT Compatible.
+            *   Invalid.
+            
+        *   Case B2: B16 + B15 on S1.
+            *   Compatibility: B16 (Optics/Phys), B15 (OrgChem/Chem). NOT Compatible.
+            *   Invalid.
+
+    *   Wait, did I miss something?
+    *   Let's re-read Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+    *   Optics parent is Physics.
+    *   Chemistry parent is... wait. Is Chemistry a top-level topic?
+    *   Rule 9 List:
+        *   Biology
+        *   MolecularBiology: parent Biology
+        *   Genetics: parent Biology
+        *   Chemistry
+        *   OrganicChemistry: parent Chemistry
+        *   InorganicChemistry: parent Chemistry
+        *   Physics
+        *   Mechanics: parent Physics
+        *   Optics: parent Physics
+    *   So Chemistry is a top-level topic (no parent listed).
+    *   Physics is a top-level topic.
+    *   Optics (parent Physics) and Chemistry (top-level) do NOT have the same parent, one is not parent of the other, they are not the same.
+    *   So Optics and Chemistry are INCOMPATIBLE.
+    
+    *   This implies B16 (Optics) cannot be on the same shelf as ANY Chemistry book.
+    *   Chemistry books: B2, B5, B7, B10, B11, B12, B14, B15, B18.
+    *   B16 is Large, so it needs an Oversized shelf.
+    *   Oversized shelves: S1, S2, S4.
+    *   S4 is full with Series2 (Biology/MolBio). B16 is Optics.
+        *   Series2 books: B3 (Physics), B9 (Biology), B17 (MolBio).
+        *   Are Optics and Physics compatible?
+            *   Optics parent: Physics.
+            *   B3 is Physics.
+            *   So Optics and Physics ARE compatible (parent-child).
+        *   Are Optics and Biology compatible?
+            *   Optics (Phys) vs Biology. No.
+        *   So B16 cannot go on S4 because S4 has B9 (Biology) and B17 (MolBio).
+        *   So B16 MUST go to S1 or S2.
+        
+    *   Since B16 (Optics) is incompatible with all Chemistry books, the shelf it is on CANNOT contain any Chemistry books.
+    *   Books that are Chemistry-related:
+        *   B2 (Chem)
+        *   B10 (OrgChem)
+        *   B15 (OrgChem)
+        *   B18 (InorgChem)
+    *   So B16 cannot be with B2, B10, B15, or B18.
+    
+    *   Let's look at S1 and S2 again.
+    *   We have 5 Large books to place on S1 and S2: B2, B10, B15, B16, B18.
+    *   B10 and B18 are Series1, so they are together.
+    *   B16 is Optics.
+    *   B2, B10, B15, B18 are Chemistry-related.
+    *   B16 cannot be with B2, B10, B15, B18.
+    *   Therefore, B16 must be on a shelf by itself or with non-Chemistry books.
+    *   Are there any other Large books? No.
+    *   So B16 is alone on its shelf, or with... wait.
+    *   S1 Cap 2, S2 Cap 3.
+    *   If B16 is on S1, S1 can hold 1 other book. That book cannot be Chemistry.
+    *   If B16 is on S2, S2 can hold 2 other books.
+    
+    *   The other 4 books (B2, B10, B15, B18) are all Chemistry-related.
+    *   They are compatible with each other.
+    *   B10 and B18 must be together.
+    *   So we have a cluster of {B10, B18} and singles {B2, B15}.
+    *   These 4 books must be placed on S1 and S2.
+    *   But B16 also needs to be on S1 or S2.
+    *   Total 5 books for 2 shelves.
+    *   Since B16 is incompatible with the other 4, B16 must be isolated from them.
+    *   This means B16 must be on a shelf where the other slots are empty OR filled with compatible books.
+    *   But the other books on S1/S2 are only the 4 Chemistry ones.
+    *   So B16's shelf can only contain B16 and... nothing else? Or is there another book?
+    *   No other Large books.
+    *   Can B16 share a shelf with a Normal book?
+        *   Rule 5: Large books on Oversized shelves. Normal books CAN be on Oversized shelves.
+        *   Rule 3: Topic compatibility.
+        *   So B16 (Optics) could share a shelf with a Normal Optics or Physics book.
+        *   Normal Physics/Optics books: B8 (Mechanics), B13 (Optics).
+        *   B8 is Mechanics (Parent Physics). Compatible with Optics.
+        *   B13 is Optics. Compatible.
+        
+    *   So, let's try to pair B16 with a Normal Physics book.
+    *   If B16 goes to S1 (Cap 2), it can take B8 or B13.
+    *   If B16 goes to S2 (Cap 3), it can take B8 and B13.
+    
+    *   Let's try putting **B16 and B13 on S1**.
+        *   S1: B16 (Large, Optics), B13 (Normal, Optics).
+        *   Compatible? Yes.
+        *   S1 is full (Cap 2).
+        
+    *   Now S2 (Cap 3) must hold the remaining Large Chemistry books: B2, B10, B15, B18.
+        *   That's 4 books. S2 capacity is 3.
+        *   Impossible.
+        
+    *   Let's try putting **B16 on S2**.
+        *   S2 Cap 3.
+        *   If B16 is on S2, it can take up to 2 other books.
+        *   To maximize space for Chemistry books on S1, we should minimize the number of non-Chem books on S2.
+        *   Can B16 be alone on S2?
+            *   If B16 is alone on S2, S1 must hold B2, B10, B15, B18.
+            *   S1 Cap 2. 4 books > 2. Impossible.
+        *   So B16 must share S2 with some books, OR B16 shares S1 with some books, allowing S2 to take more Chemistry books?
+        *   No, S1 Cap 2. S2 Cap 3. Total Cap 5.
+        *   We have 5 Large books.
+        *   If we put B16 + 1 Normal book on S1, S1 is full.
+        *   Then S2 must hold the 4 Large Chemistry books. Cap 3. Fail.
+        *   If we put B16 + 0 Normal books on S1, S1 has 1 slot left.
+            *   Can we put a Large Chem book on S1?
+            *   Yes.
+            *   So S1: B16 + 1 Large Chem book.
+            *   S2: 3 Large Chem books.
+            *   Total Large Chem books: 4.
+            *   1 on S1, 3 on S2.
+            *   This fits capacities!
+            
+    *   Let's verify this configuration:
+        *   **S1**: B16 (Optics) + 1 Large Chem book.
+        *   **S2**: 3 Large Chem books.
+        
+        *   Which Large Chem book goes to S1?
+            *   Candidates: B2, B10, B15, B18.
+            *   Constraint: B10 and B18 are Series1. They MUST be on the same shelf.
+            *   So B10 and B18 must be together.
+            *   They cannot be split between S1 and S2.
+            *   Therefore, they are either both on S1 or both on S2.
+            
+            *   Case 1: B10 and B18 are on S1.
+                *   S1 has B16, B10, B18. That's 3 books.
+                *   S1 Capacity is 2. **Fail**.
+                
+            *   Case 2: B10 and B18 are on S2.
+                *   S2 has B10, B18. Needs 1 more book to reach capacity 3? Or just holds them.
+                *   S2 holds B10, B18.
+                *   Remaining Large Chem books: B2, B15.
+                *   One of them must go to S1 (to pair with B16).
+                *   The other goes to S2.
+                *   So S2 will have: B10, B18, and either B2 or B15.
+                *   S1 will have: B16 and either B15 or B2.
+                
+                *   Check Compatibility:
+                    *   **S1**: B16 (Optics) + B15 (OrgChem) OR B2 (Chem).
+                        *   Optics and OrgChem? Incompatible.
+                        *   Optics and Chem? Incompatible.
+                        *   **Fail**.
+                        
+    *   Wait. Is there any other option?
+    *   Did I assume B16 must be on S1 or S2?
+    *   Yes, it's Large, needs Oversized. S4 is Special.
+    *   Can B16 go to S4?
+        *   S4 has B3 (Physics), B9 (Biology), B17 (MolBio).
+        *   B16 is Optics (Parent Physics).
+        *   B3 is Physics. Compatible.
+        *   B9 is Biology. Incompatible with Optics.
+        *   So B16 cannot join S4 because B9 is there.
+        
+    *   Is it possible that S4 is not full?
+        *   Series2 books: B3, B9, B17.
+        *   Rule 7: "All books of a series must be stored on the same shelf."
+        *   So B3, B9, B17 are on the same shelf.
+        *   They are Rare (B9, B17) -> Special Shelf.
+        *   They are Large (B9, B17) -> Oversized Shelf.
+        *   Only S4 is Oversized Special.
+        *   So they MUST be on S4.
+        *   S4 Cap 3. 3 books. S4 is full.
+        
+    *   So B16 cannot go to S4.
+    
+    *   This implies my previous deduction holds: B16 is incompatible with the Chemistry books on S1/S2.
+    *   And B10/B18 must be together.
+    *   And S1 Cap 2, S2 Cap 3.
+    *   If B10/B18 are on S2, S1 takes B16 + 1 other.
+    *   The "1 other" on S1 must be compatible with B16 (Optics).
+    *   The only other Large books are Chem. Incompatible.
+    *   Can S1 take a Normal book compatible with Optics?
+        *   Yes, B8 (Mechanics) or B13 (Optics).
+        *   If S1 takes B16 + B13, S1 is full.
+        *   Then S2 must take B2, B10, B15, B18.
+        *   S2 Cap 3. 4 books. **Fail**.
+        
+    *   What if S1 takes B16 + B8? Same issue. S2 overflows.
+    
+    *   What if B16 is on S2?
+        *   S2 takes B16 + others.
+        *   S1 takes the rest.
+        *   S1 Cap 2.
+        *   Remaining Large Chem books: B2, B10, B15, B18.
+        *   B10/B18 must be together.
+        *   If B10/B18 are on S1, S1 has 2 books. Full.
+        *   Then S2 has B16, B2, B15.
+        *   Check S2 Compatibility:
+            *   B16 (Optics).
+            *   B2 (Chem). Incompatible.
+            *   **Fail**.
+            
+        *   If B10/B18 are on S2, S2 has B16, B10, B18.
+            *   B16 (Optics) incompatible with B10/B18 (Chem).
+            *   **Fail**.
+
+    *   It seems **UNSATISFIABLE**.
+
+    Let me double check everything.
+    
+    1.  **Series2**: B3 (Phys), B9 (Bio, Rare, Large), B17 (MolBio, Rare, Large).
+        *   Must be together.
+        *   Need Oversized (Large).
+        *   Need Special (Rare).
+        *   Only S4 fits.
+        *   S4 Cap 3.
+        *   S4 = {B3, B9, B17}. Full.
+        
+    2.  **Rare Books**: B5 (Chem), B7 (OrgChem).
+        *   Need Special.
+        *   S4 is full.
+        *   Only S7 is Special.
+        *   S7 Cap 4.
+        *   S7 = {B5, B7, ...}.
+        
+    3.  **Large Books**: B2 (Chem), B15 (OrgChem), B16 (Optics), B18 (InorgChem).
+        *   (B9, B17 already placed).
+        *   Need Oversized.
+        *   Available Oversized: S1 (Gen, Cap 2), S2 (Gen, Cap 3).
+        
+    4.  **Series1**: B10 (OrgChem), B18 (InorgChem, Large).
+        *   Must be together.
+        *   Both are Chemistry-related.
+        
+    5.  **Placement of Large Books on S1/S2**:
+        *   Books: B2, B10, B15, B16, B18.
+        *   B10 and B18 are a pair.
+        *   B16 is Optics.
+        *   B2, B15 are Chem.
+        *   B16 is incompatible with B2, B10, B15, B18.
+        *   So B16 cannot be on the same shelf as any of the other 4.
+        *   Therefore, B16 must be on a shelf where the other slots are occupied by books compatible with Optics, OR B16 is alone.
+        *   Since S1 Cap 2 and S2 Cap 3, and there are 5 books total to place on these two shelves, B16 MUST share a shelf with at least one other book (pigeonhole principle: 5 items into 2 bins, one bin has at least 3? No. 2 and 3. If B16 is in the bin of size 2, it has 1 neighbor. If B16 is in the bin of size 3, it has 2 neighbors).
+        *   So B16 must share a shelf with at least 1 book.
+        *   That book must be compatible with Optics.
+        *   The only other books available for S1/S2 are the 4 Large Chem books.
+        *   Are any of them compatible with Optics? No.
+        *   Are there any Normal books that can go on S1/S2?
+            *   Yes, Normal books can go on Oversized shelves.
+            *   But if we put a Normal book on S1/S2, it takes up capacity that is needed for the Large books.
+            *   We have 5 Large books.
+            *   Capacity of S1+S2 is 5.
+            *   So S1 and S2 must be **FULL** of Large books.
+            *   We cannot fit any Normal books on S1 or S2 because there is no space left for the 5 Large books.
+            *   Therefore, the "neighbor" of B16 on S1 or S2 MUST be one of the other Large books.
+            *   But all other Large books are Chemistry-related.
+            *   B16 (Optics) is incompatible with Chemistry.
+            *   Contradiction.
+
+    Therefore, the problem is **UNSATISFIABLE**.
+
+    Reason:
+    Rule 5 and Rule 3.
+    There are 5 Large books (B2, B10, B15, B16, B18) that must be stored on Oversized shelves.
+    The available Oversized shelves are S1 (capacity 2) and S2 (capacity 3), as S4 is occupied by the Series2 books (B3, B9, B17).
+    Total capacity of S1 and S2 is 5.
+    Therefore, S1 and S2 must contain exactly these 5 Large books and no others.
+    B16 (Optics) is incompatible with B2, B10, B15, and B18 (all Chemistry-related).
+    Since B16 must be on S1 or S2, and those shelves are full of the other 4 books, B16 must share a shelf with at least one of them.
+    This violates Rule 3 (Topic Compatibility).
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:UNSOLVABLE a :Shelf ;
+    :capacity 0 .
+```
+
+Wait, the output format for unsolvable is text explanation + UNSOLVABLE word.
+"Rule 8: ... end your reply with a last line that contains only the word UNSOLVABLE."
+
+Let's write the explanation.
+
+Rule 5 requires Large books (B2, B10, B15, B16, B18) to be on Oversized shelves.
+Rule 7 requires Series1 books (B10, B18) to be on the same shelf.
+Rule 7 requires Series2 books (B3, B9, B17) to be on the same shelf.
+B9 and B17 are Large and Rare, so Series2 must be on an Oversized Special shelf. Only S4 fits. S4 has capacity 3, so it holds B3, B9, B17 exactly.
+This leaves S1 (Oversized, Cap 2) and S2 (Oversized, Cap 3) for the remaining 5 Large books: B2, B10, B15, B16, B18.
+The total capacity of S1 and S2 is 5, so they must hold exactly these 5 books.
+B16 (Optics) is topic-incompatible with B2, B10, B15, and B18 (Chemistry-related topics).
+Since B16 must be placed on S1 or S2, and those shelves are full of the other 4 books, B16 must share a shelf with at least one incompatible book.
+This violates Rule 3.
+
+UNSOLVABLE

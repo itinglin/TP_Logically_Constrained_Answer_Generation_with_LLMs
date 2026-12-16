@@ -1,0 +1,142 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Books and Constraints:**
+    *   **B4**: Large, Physics. (Rule 5: Needs Oversized shelf).
+    *   **B11**: Large, OrganicChemistry. (Rule 5: Needs Oversized shelf).
+    *   **B13**: Rare, Optics. (Rule 6: Needs Special shelf).
+    *   **B14**: Rare, Mechanics, Series1. (Rule 6: Needs Special shelf. Rule 7: Must be with B5, B8).
+    *   **B5**: Biology, Series1. (Rule 7: Must be with B8, B14).
+    *   **B8**: Biology, Series1. (Rule 7: Must be with B5, B14).
+    *   **B6**: InorganicChemistry, Series2. (Rule 7: Must be with B15).
+    *   **B15**: InorganicChemistry, Series2. (Rule 7: Must be with B6).
+    *   **B1**: Genetics (Biology parent).
+    *   **B2**: Physics.
+    *   **B3**: Biology.
+    *   **B7**: MolecularBiology (Biology parent).
+    *   **B9**: Mechanics (Physics parent).
+    *   **B10**: Physics.
+    *   **B12**: InorganicChemistry (Chemistry parent).
+
+2.  **Analyze Shelves:**
+    *   **S1**: Oversized, Cap 2. (No collection specified -> Not Special).
+    *   **S2**: Oversized, General, Cap 2.
+    *   **S3**: Normal (implied, no size), Cap 3. (No collection specified -> Not Special).
+    *   **S4**: Oversized, Special, Cap 1.
+    *   **S5**: Normal (implied, no size), Special, Cap 4.
+    *   **S6**: Oversized, Cap 3. (No collection specified -> Not Special).
+
+    *Note on Sizes:* Shelves without `:shelfSize` are not `:Oversized`. So S3 and S5 are Normal shelves. Large books (B4, B11) must go to S1, S2, S4, or S6.
+
+3.  **Grouping by Series (Rule 7):**
+    *   **Series1 Group**: {B5, B8, B14}.
+        *   B14 is Rare. Therefore, the shelf holding Series1 must be **Special**.
+        *   Topics: B5 (Biology), B8 (Biology), B14 (Mechanics/Physics).
+        *   Rule 3 Check: Can Biology and Mechanics be on the same shelf?
+            *   Biology top-level: Biology.
+            *   Mechanics top-level: Physics.
+            *   They are different. **Conflict?**
+            *   Let's re-read Rule 3: "All books stored on the same shelf must have the same top-level topic... Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+            *   Biology parent: None (root).
+            *   Mechanics parent: Physics.
+            *   Are Biology and Mechanics compatible? No. Biology is not Physics. Mechanics is not Biology. They don't have the same parent.
+            *   Wait, let's look at the topic hierarchy again.
+                *   Biology
+                *   MolecularBiology -> Biology
+                *   Genetics -> Biology
+                *   Chemistry
+                *   OrganicChemistry -> Chemistry
+                *   InorganicChemistry -> Chemistry
+                *   Physics
+                *   Mechanics -> Physics
+                *   Optics -> Physics
+            *   B5 (Biology) and B8 (Biology) have top-level Biology.
+            *   B14 (Mechanics) has top-level Physics.
+            *   Biology != Physics.
+            *   Therefore, B5, B8, and B14 **cannot** be on the same shelf because their topics are incompatible (Rule 3).
+            *   However, Rule 7 says "All books of a series must be stored on the same shelf."
+            *   This creates a direct contradiction. Rule 7 forces them together. Rule 3 forbids them from being together because their topics (Biology vs Mechanics/Physics) are not compatible.
+
+    Let's double check the "compatible topics" definition.
+    "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+    
+    Let $T_1$ be the topic of book 1, $T_2$ be the topic of book 2.
+    They are compatible if:
+    1. $T_1 = T_2$
+    2. $T_1$ is parent of $T_2$ (or vice versa)
+    3. $parent(T_1) = parent(T_2)$
+
+    Let's check B5 (Biology) and B14 (Mechanics).
+    1. Biology != Mechanics.
+    2. Biology is not parent of Mechanics. Mechanics is not parent of Biology.
+    3. $parent(Biology)$ is undefined (it's a root). $parent(Mechanics)$ is Physics.
+       Undefined != Physics.
+       
+    Therefore, Biology and Mechanics are **incompatible**.
+    
+    Since B5 (Biology) and B14 (Mechanics) are both in Series1, Rule 7 requires them to be on the same shelf. Rule 3 requires all books on a shelf to have compatible topics. Since B5 and B14 have incompatible topics, they cannot be on the same shelf.
+    
+    Thus, the constraints are contradictory.
+
+    Let's verify if I misinterpreted "top-level topic".
+    Usually "top-level" implies the root.
+    Top-level of Biology is Biology.
+    Top-level of Mechanics is Physics.
+    Biology != Physics.
+    
+    Is it possible that "same top-level topic" means something else?
+    The rule says: "All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+    
+    This definition is recursive/local. It defines compatibility, not just "same root".
+    Even if it meant "same root", Biology and Physics are different roots.
+    
+    So, B5 (Biology) and B14 (Mechanics) cannot be on the same shelf.
+    But they are in the same series (Series1).
+    Rule 7: "All books of a series must be stored on the same shelf."
+    
+    Contradiction between Rule 3 and Rule 7.
+
+    Let's check if there are other series conflicts.
+    Series2: B6 (InorganicChemistry), B15 (InorganicChemistry).
+    Both InorganicChemistry. Compatible. No conflict.
+
+    So the unsolvability stems from Series1 containing books with incompatible topics.
+
+    Rule 3: Shelf topic compatibility.
+    Rule 7: Series co-location.
+    
+    B5 (Biology) and B14 (Mechanics) are in Series1.
+    Biology and Mechanics are not compatible topics.
+    Therefore, they cannot be on the same shelf (Rule 3).
+    Therefore, they cannot be on the same shelf (Rule 7).
+    
+    This is a logical impossibility.
+
+UNSOLVABLE
