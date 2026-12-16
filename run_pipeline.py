@@ -43,7 +43,7 @@ KEYS = {
     "pipeline": {"run", "tag", "note", "log_dir"},
     "loop1": {"config", "models", "difficulties", "gate", "naming", "max_rounds", "repeats"},
     "loop2": {"model", "difficulty", "dataset", "cases", "variants", "max_rounds", "temperature", "max_tokens", "check",
-              "prompt_ontology", "show_shacl", "revision", "allow_unverified", "defer_gold", "loop_mapping",
+              "prompt_ontology", "show_shacl", "revision", "allow_unverified", "use_trusted", "defer_gold", "loop_mapping",
               "mapping", "output_dir", "loop1_run"},
     "loop1_run": {"shape_model", "gate", "naming", "run", "bundle"},
 }
@@ -104,6 +104,7 @@ def load(path):
         loop2.setdefault("show_shacl", True)
         loop2.setdefault("revision", False)
         loop2.setdefault("allow_unverified", False)
+        loop2.setdefault("use_trusted", False)
         loop2.setdefault("defer_gold", False)
         loop2.setdefault("loop_mapping", "call_b")
         loop2.setdefault("cases", [])
@@ -232,6 +233,8 @@ def loop2_argv(loop2, *, difficulty, model, variant=None, bundle=None, allow_unv
                      "--shape-run", sel["run"]]
     if allow_unverified or loop2["allow_unverified"]:
         argv.append("--allow-unverified")
+    if loop2["use_trusted"]:
+        argv.append("--use-trusted")
     return argv
 
 

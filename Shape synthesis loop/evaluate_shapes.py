@@ -48,6 +48,7 @@ def evaluate(bundle, mapping=None, seeds=10, seed0=9000, inference="light", jobs
     variant = Variant.from_mapping(namespace, terms, str(ontology))
     report = gate(ontology, shacl, variant, difficulty=difficulty, concepts=concepts, seeds=seeds, seed0=seed0,
                   inference=inference, jobs=jobs, meta_shacl=True, fact_rules=bool(status.get("fact_rules")),
+                  require_query_prefixes="file",   # as in Loop 1 (shape_loop default); strict failed the gold reference itself
                   out_dir=str(out_dir), keep_tests=False, log=log)
     verdicts = {r: v["verdict"] if isinstance(v, dict) else v for r, v in (report.get("verdicts") or {}).items()}
     summary = {

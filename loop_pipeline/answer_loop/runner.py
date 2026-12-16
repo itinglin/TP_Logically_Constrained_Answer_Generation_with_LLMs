@@ -22,7 +22,7 @@ from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
 from .problems import DATASETS, PIPELINE, ROOT, VARIANTS, ProblemCase, resolve_dataset
 from .revision import MAX_REQUESTS, RevisionChecker, contains_answer, revision_instructions
-from .vocabulary import ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
+from .vocabulary import TRUSTED_SHACL, ShapeBundle, Vocabulary, find_bundles, load_mapping, ontology_namespace
 
 LOOP1 = ROOT / "Shape synthesis loop" / "Loop1_output"            # Loop 1 with the gold-judge gate
 LOOP1_SELF = ROOT / "Shape synthesis loop" / "Loop1_output_self"  # Loop 1 with the self-test gate
@@ -256,6 +256,29 @@ def resolve_check(check, gold_in_loop):
     return check
 
 
+def shape_metadata(bundle):
+    """Where the Loop 1 files of a run come from (result.json), so rescoring and summaries can find them."""
+    if is_gold_bundle(bundle):
+        return {"shape_dir": None, "shacl_file": bundle.shacl.name, "trusted_shacl": False}
+    directory = bundle.ontology.parent.resolve()
+    decision_file = directory / "decision.json"
+    decision = json.loads(decision_file.read_text(encoding="utf-8")) if decision_file.is_file() else {}
+    trusted = bundle.shacl.name == TRUSTED_SHACL
+    parts = directory.parts
+    experiment = bundle.status.get("experiment_id")
+    if experiment is None and "results" in parts:   # results/<experiment>/<model>/<level>[/run<n>]/final
+        experiment = parts[len(parts) - 1 - parts[::-1].index("results") + 1]
+    return {
+        "shape_dir": str(directory),
+        "shape_experiment": experiment,
+        "shape_verifier_level": bundle.status.get("verifier_level"),
+        "shacl_file": bundle.shacl.name,
+        "trusted_shacl": trusted,
+        "loop1_decision": decision.get("decision"),
+        "trusted_rules": decision.get("trusted_rules") if trusted else None,
+    }
+
+
 def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client=None, show_shacl=True,
              revisable=False, score_vocabulary=None, defer_gold=False, max_requests=MAX_REQUESTS):
     """Run the shared feedback loop and judge its final answer.
@@ -329,6 +352,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "checker_version": "trusted_facts_v1",   # V1 and the final score use decisions + trusted facts
         "mapping_file": str(bundle.mapping_file) if bundle.mapping_file else None,
     }
+    run_info.update(shape_metadata(bundle))
     refresh = None
     if revision is not None:
         # After an accepted revision the answering model gets the revised ontology and SHACL.
@@ -440,6 +464,9 @@ def build_parser(check, revisable=False):
     parser.add_argument("--allow-unverified", action="store_true",
                         help="Accept a Loop 1 run that did not pass its gate (use with --shape-run; the decision "
                              "which runs may go to Loop 2 is made before, see loop1_decision.py)")
+    parser.add_argument("--use-trusted", action="store_true",
+                        help="use SHACL_trusted.ttl of the Loop 1 run (a 'partial' run without the shapes of its "
+                             "failed rules, written by loop1_decision.py) instead of SHACL.ttl, if it has one")
     parser.add_argument("--defer-gold", action="store_true",
                         help="no gold score while the run is going on; score afterwards with rescore_loop2.py")
     parser.add_argument("--hide-shacl", action="store_true",
@@ -527,6 +554,7 @@ def prepare(args, parser, check, revisable=False):
             # Mapping-first (call_b): a mapping.json in the Loop 1 folder is ignored, call B writes the mapping.
             bundles = [ShapeBundle.load(d, level, mapping=None if own else args.mapping,
                                         require_verified=not args.allow_unverified,
+                                        use_trusted=args.use_trusted,
                                         folder_mapping=args.loop_mapping != "call_b") for d in bundle_dirs]
         score_vocabulary = None
         if own:

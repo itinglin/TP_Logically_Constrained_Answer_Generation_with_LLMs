@@ -12,6 +12,11 @@ in a real deployment. This gate only uses what the LLM wrote itself:
                  its SHACL must accept every valid example and reject every invalid one
                  with a shape of the rule the example is about
 
+  5. own mutations (optional, [gate] own_mutations = true): each VALID example that the SHACL
+                 accepts is changed in small, generic ways read off the LLM's own ontology (an IRI
+                 object replaced by a literal, a typed literal replaced by a plain string, a value
+                 replaced by an individual outside the property's range); the SHACL must reject each
+
 With syntax_only=True (gate = "syntax", check 1) only steps 1 and 2 run.
 
 Nothing here reads concepts_*.json, checker.py, mutations.py or the gold SHACL. The
@@ -24,7 +29,7 @@ arXiv 2207.10397).
 import re
 from pathlib import Path
 
-from rdflib import BNode, Graph, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH
 
 from run_gate import ShaclValidator, shacl_terms_check, sparql_syntax_problems
@@ -40,10 +45,27 @@ _PREFIX_LINE = re.compile(r"^\s*@prefix\s+[^\n]*\.\s*$", re.IGNORECASE | re.MULT
 
 # ------------------------------------------------------------------ prompt
 
-def instructions(difficulty):
-    """Text added to the call A prompt in self-test mode."""
-    rules = ", ".join(str(n) for n in RULE_NUMBERS[difficulty])
-    return f"""
+INSTRUCTIONS_V2 = """For a rule with several bullet points, write one INVALID example per bullet point, each
+under its own heading, e.g. "#### Rule 5 invalid (clause 3)". Make every invalid example a
+small edit of the rule's valid example. Among the invalid examples, also break the
+"Properties" part of the rules: a plain string where a number or a resource belongs, two
+values for a property that allows one, or a value that is not in the allowed list.
+"""
+
+
+def rule_numbers(difficulty, rules=None):
+    """The rules that need a shape and self-tests: RULE_NUMBERS[difficulty], or an explicit list (e.g. a
+    verifier-level-2 bundle has no Rule 9 shape: Rule 3's shapes use the hierarchy)."""
+    return list(rules) if rules is not None else RULE_NUMBERS[difficulty]
+
+
+def instructions(difficulty, version="v1", rules=None):
+    """Text added to the call A prompt in self-test mode (version "v2": per-clause and property examples)."""
+    rules = ", ".join(str(n) for n in rule_numbers(difficulty, rules))
+    return (INSTRUCTIONS_V1.format(rules=rules) + (INSTRUCTIONS_V2 if version == "v2" else ""))
+
+
+INSTRUCTIONS_V1 = """
 ## Self-tests (write these too)
 Your files are accepted only if your SHACL classifies your own example answers correctly.
 For every rule ({rules}) write two small example answers in your own vocabulary:
@@ -55,9 +77,10 @@ self-contained Turtle that declares every prefix it uses.
 """
 
 
-def output_format(difficulty):
+def output_format(difficulty, rules=None):
     """Output section for self-test mode: ontology, SHACL and the self-tests, no mapping."""
-    first = RULE_NUMBERS[difficulty][0]
+    numbers = rule_numbers(difficulty, rules)
+    first = numbers[0]
     return f"""Reply with exactly these three sections and nothing else:
 ### ONTOLOGY
 ```turtle
@@ -76,12 +99,12 @@ def output_format(difficulty):
 ```turtle
 ...
 ```
-(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in RULE_NUMBERS[difficulty])})"""
+(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in numbers)})"""
 
 
 # ------------------------------------------------------------------ reading the reply
 
-def parse_tests(text, difficulty):
+def parse_tests(text, difficulty, rules=None):
     """-> (tests, problems). tests: [{"rule": 3, "valid": True, "turtle": "..."}]."""
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
     heads = list(_TEST_HEAD.finditer(text))
@@ -93,7 +116,7 @@ def parse_tests(text, difficulty):
             tests.append({"rule": int(head.group(1)), "valid": head.group(2).lower() == "valid",
                           "turtle": fence.group(1).strip()})
     problems = []
-    for rule in RULE_NUMBERS[difficulty]:
+    for rule in rule_numbers(difficulty, rules):
         for valid in (True, False):
             if not any(t["rule"] == rule and t["valid"] is valid for t in tests):
                 problems.append(f"The TESTS section has no {'valid' if valid else 'invalid'} example for Rule {rule} "
@@ -102,6 +125,38 @@ def parse_tests(text, difficulty):
 
 
 # ------------------------------------------------------------------ the gate
+
+STANDARD_PREFIXES = {"rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+                     "owl": "http://www.w3.org/2002/07/owl#",
+                     "xsd": "http://www.w3.org/2001/XMLSchema#",
+                     "sh": "http://www.w3.org/ns/shacl#"}
+_PREFIX_DECL = re.compile(r"@?prefix\s+([A-Za-z][\w\-]*)\s*:\s*<([^>]*)>", re.IGNORECASE)
+
+
+def wrong_standard_prefixes(text, where):
+    """Standard prefixes bound to a wrong IRI (e.g. rdf: <...1999-02-22-rdf-syntax-ns#>): every rdf:type
+    and rdfs:domain written with them is silently a different term."""
+    return [f"In the {where}, the prefix {p}: is bound to <{iri}>; it must be <{STANDARD_PREFIXES[p]}>."
+            for p, iri in _PREFIX_DECL.findall(text or "")
+            if p in STANDARD_PREFIXES and iri != STANDARD_PREFIXES[p]]
+
+
+def undeclared_paths(shapes, ontology, ns):
+    """Properties of the ontology's namespace used in sh:path that the ontology does not declare as a property."""
+    declared = {s for t in (OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property)
+                for s in ontology.subjects(RDF.type, t)}
+    used = set()
+    for path in shapes.objects(None, SH.path):
+        stack = [path]
+        while stack:   # simple, inverse and sequence paths
+            node = stack.pop()
+            if isinstance(node, URIRef):
+                used.add(node)
+            else:
+                stack += [o for o in shapes.objects(node, None) if o != RDF.nil]
+    return sorted(str(u)[len(ns):] for u in used if str(u).startswith(ns) and u not in declared)
+
 
 def ontology_namespace(graph):
     for prefix, namespace in graph.namespaces():
@@ -133,13 +188,16 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False):
+              syntax_only=False, own_mutations=False, rules=None, dual=None):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
     syntax_only=True is check 1, the syntax gate (gate = "syntax"): only steps 1 and 2 run (ontology and
     SHACL syntax, terms, SPARQL, meta-SHACL); there is no rule coverage and there are no self-tests, so
     tests may be None.
+
+    dual (method 7, [gate] dual_encoding): {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"};
+    after every other step passed, a second encoding of the rules votes against the SHACL (dual_encoding.py).
     """
     report = {"passed": False, "failed_stage": None, "verdicts": {}, "details": [], "problems": [],
               "gate": "syntax" if syntax_only else "self"}
@@ -154,6 +212,9 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
 
     # 1. ontology
     ontology_text = Path(ontology_path).read_text(encoding="utf-8")
+    bad_prefixes = wrong_standard_prefixes(ontology_text, "ontology") + wrong_standard_prefixes(shacl_text, "SHACL")
+    if bad_prefixes:
+        return finish("ontology", bad_prefixes)
     try:
         ontology = Graph().parse(data=ontology_text, format="turtle")
     except Exception as e:
@@ -177,6 +238,11 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         info = explain(shacl_text, e)
         return finish("shacl_syntax", [f"The SHACL is not valid Turtle (line {info['line']}): {info['reason']}. "
                                        + (info["hint"] or "")])
+    undeclared = undeclared_paths(shapes, ontology, ns)
+    if undeclared:
+        return finish("shacl_terms", ["Your SHACL constrains these properties, but your ontology does not declare them as "
+                                      "owl:ObjectProperty or owl:DatatypeProperty: "
+                                      + ", ".join(":" + u for u in undeclared) + "."])
     unknown = shacl_terms_check(shapes, ontology, ns)
     if unknown:
         return finish("shacl_terms", ["The SHACL uses terms your ontology does not define: "
@@ -196,7 +262,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
 
     # 3. every rule has a shape
     described = {int(n) for o in shapes.objects(None, SH.description) for n in _RULE_REF.findall(str(o))}
-    uncovered = [n for n in RULE_NUMBERS[difficulty] if n not in described]
+    uncovered = [n for n in rule_numbers(difficulty, rules) if n not in described]
     if uncovered:
         return finish("rule_coverage", ["No shape has sh:description \"Rule N\" for: "
                                         + ", ".join(f"Rule {n}" for n in uncovered) + "."])
@@ -204,7 +270,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     # 4. self-tests
     validator = ShaclValidator(shacl_text, str(ontology_path), inference)
     prefixes = "\n".join(_PREFIX_LINE.findall(ontology_text))
-    for rule in RULE_NUMBERS[difficulty]:
+    for rule in rule_numbers(difficulty, rules):
         report["verdicts"][f"R{rule}"] = "OK"
     for test in tests:
         key = f"R{test['rule']}"
@@ -233,7 +299,92 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
             report["verdicts"][key] = detail["verdict"]
     if any(v != "OK" for v in report["verdicts"].values()):
         return finish("self_tests")
+
+    # 5. own mutations: generic changes of the accepted valid examples, read off the LLM's own ontology
+    if own_mutations:
+        valid_graphs = [Graph().parse(data=prefixes + "\n" + d["turtle"], format="turtle")
+                        for d in report["details"] if d["valid"] and d["verdict"] == "OK"]
+        mutants = ontology_mutations(ontology, ns, valid_graphs)
+        report["mutations"] = []
+        for m in mutants:
+            conforms, results = run_shapes(validator, shapes, m["graph"])
+            verdict = "OK" if conforms is False else ("ERROR" if conforms is None else "MISSING")
+            report["mutations"].append({k: v for k, v in m.items() if k != "graph"} | {"verdict": verdict})
+        log(f"    own mutations: {sum(m['verdict'] == 'OK' for m in report['mutations'])}/{len(mutants)} rejected")
+        if any(m["verdict"] != "OK" for m in report["mutations"]):
+            return finish("own_mutations")
+
+    # 6. method 7: a second encoding of the rules (SPARQL from rules text + ontology) votes against the SHACL
+    if dual:
+        from dual_encoding import dual_check, report_fields
+        parsed = [(t, Graph().parse(data=prefixes + "\n" + t["turtle"], format="turtle")) for t in tests
+                  if f"R{t['rule']}" in report["verdicts"]]
+        examples = [(f"your {'valid' if t['valid'] else 'invalid'} example for Rule {t['rule']}", g) for t, g in parsed]
+        result = dual_check(ontology_path, shacl_text, rule_numbers(difficulty, rules), examples, inference,
+                            {**dual, "valid_graphs": [g for t, g in parsed if t["valid"]]}, log=log)
+        report["_dual"], report["_rules_text"] = result, dual.get("rules_text", "")
+        report.update(report_fields(result))
+        if result["disagreements"]:
+            return finish("dual_encoding")
     return finish()
+
+
+def _local(term):
+    text = str(term)
+    return text.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+
+def ontology_mutations(ontology, ns, valid_graphs):
+    """Generic one-triple changes of accepted valid examples that the LLM's own ontology forbids.
+
+    For each property of the ontology (rdfs:range read from the ontology, nothing else), at most one
+    mutation per operator, on the first valid example that uses the property:
+      literal_for_resource  an object-property value replaced by a plain string literal
+      string_for_typed      a typed literal (range xsd:integer, xsd:boolean, ...) replaced by a plain string
+      outside_range         a value replaced by a named individual of the ontology that is not of the range class
+    Returns [{"property", "operator", "description", "turtle", "graph"}].
+    """
+    individuals = {s for s in ontology.subjects(RDF.type, OWL.NamedIndividual)} | \
+        {s for s, o in ontology.subject_objects(RDF.type)
+         if isinstance(s, URIRef) and str(s).startswith(ns) and (o, RDF.type, OWL.Class) in ontology}
+    object_props = {s for s in ontology.subjects(RDF.type, OWL.ObjectProperty)}
+    datatype_props = {s for s in ontology.subjects(RDF.type, OWL.DatatypeProperty)}
+    xsd = "http://www.w3.org/2001/XMLSchema#"
+    done, out = set(), []
+
+    def add(graph, old, new, prop, op, text):
+        if (prop, op) in done:
+            return
+        done.add((prop, op))
+        g = Graph()
+        for prefix, namespace in graph.namespaces():
+            g.bind(prefix, namespace)
+        for triple in graph:
+            g.add(triple)
+        g.remove(old)
+        g.add(new)
+        out.append({"property": _local(prop), "operator": op, "description": text,
+                    "turtle": g.serialize(format="turtle"), "graph": g})
+
+    for graph in valid_graphs:
+        for s, p, o in sorted(graph, key=lambda t: (str(t[1]), str(t[0]), str(t[2]))):
+            rng = ontology.value(p, RDFS.range)
+            if rng is None:
+                continue
+            if (p in object_props or (isinstance(o, URIRef) and p not in datatype_props)) and isinstance(o, URIRef) \
+                    and not str(rng).startswith(xsd):
+                add(graph, (s, p, o), (s, p, Literal(_local(o))), p, "literal_for_resource",
+                    f"the value of :{_local(p)} is the string \"{_local(o)}\" instead of the resource :{_local(o)}")
+                members = {i for i in individuals if (i, RDF.type, rng) in ontology}
+                if members:   # an enumeration: try a named individual that is not one of its values
+                    others = sorted((i for i in individuals if i not in members), key=str)
+                    if others:
+                        add(graph, (s, p, o), (s, p, others[0]), p, "outside_range",
+                            f"the value of :{_local(p)} is :{_local(others[0])}, which is not a :{_local(rng)}")
+            elif isinstance(o, Literal) and str(rng).startswith(xsd) and str(rng) != xsd + "string":
+                add(graph, (s, p, o), (s, p, Literal(str(o))), p, "string_for_typed",
+                    f"the value of :{_local(p)} is the plain string \"{o}\" instead of a {_local(rng)}")
+    return out
 
 
 def run_shapes(validator, shapes, data):
@@ -260,14 +411,33 @@ def run_shapes(validator, shapes, data):
 
 # ------------------------------------------------------------------ feedback
 
+def mutation_lines(mutations, limit=6):
+    """Feedback lines for own-ontology mutations the SHACL accepted (self gate and verifier level 2)."""
+    lines = ["Your SHACL accepts answers that your own ontology does not allow. Each one below is one of "
+             "your valid examples with one value changed. Add the constraints that reject them (sh:class, "
+             "sh:nodeKind sh:IRI, sh:datatype, sh:in), under the rule that uses the property."]
+    for n, m in enumerate([m for m in mutations if m["verdict"] != "OK"][:limit], start=1):
+        lines.append(f"{n}. {m['description']} (accepted).")
+    return lines
+
+
 def build_feedback(report):
     """Feedback for the LLM. It only repeats the LLM's own examples and the SHACL's own messages."""
     lines = ["Your files did not pass the check."]
-    if report["failed_stage"] != "self_tests":
+    if report["failed_stage"] not in ("self_tests", "own_mutations", "dual_encoding"):
         lines += [""] + [f"- {p}" for p in report["problems"]]
         sections = ("both sections (### ONTOLOGY, ### SHACL)" if report.get("gate") == "syntax"
                     else "all three sections (### ONTOLOGY, ### SHACL, ### TESTS)")
         lines += ["", f"Fix this and reply again with {sections}."]
+        return "\n".join(lines)
+    if report["failed_stage"] == "own_mutations":
+        lines += mutation_lines(report["mutations"])
+        lines += ["", "Reply again with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."]
+        return "\n".join(lines)
+    if report["failed_stage"] == "dual_encoding":
+        from dual_encoding import feedback_body
+        lines += [feedback_body(report["_dual"], report.get("_rules_text", "")), "",
+                  "Reply again with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."]
         return "\n".join(lines)
     ok = [r for r, v in report["verdicts"].items() if v == "OK"]
     lines.append("Your SHACL and your own examples disagree for these rules. For each one, decide which of the two "

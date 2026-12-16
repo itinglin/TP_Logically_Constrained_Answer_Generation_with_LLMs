@@ -12,6 +12,7 @@ Each sprint README has the flow, the conclusions and links to the experiment res
 
 New held-out evaluation: [independent mapping-first results](evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md)
 and [offline scoring commands](evaluation/MAPPING_FIRST.md).
+Loop 1 SHACL generation, the two strongest methods (J and D): [how to run them and their results](sprint2/LOOP1_METHODS.md).
 
 ## Code map
 
@@ -22,10 +23,12 @@ Problem Sets Heldout/         30 held-out problems in PV1, PV2a, PV3b           
 loop_pipeline/                Sprint 1 loop (run_batch.py, loop_checker.py, gold shacl.ttl) and results
   answer_loop/                Loop 2 (call B): variants A, C, C+R, mapping-first            (Sprint 2)
   results_*/                  Loop 2 results                                                (Sprint 2)
-Shape synthesis loop/         Loop 1 (call A): LLM writes ontology + SHACL, self-test gate  (Sprint 2)
+Shape synthesis loop/         Loop 1 (call A): LLM writes ontology + SHACL; gates: syntax,  (Sprint 2)
+                              self-test, gold verifier levels 1-3; methods D, J (owl2shacl), ...
 evaluation/                   Call C mapping and gold scoring of saved answers              (Sprint 2)
 analysis/                     Loop 2 summary tables                                         (Sprint 2)
 run_pipeline.py, run_loop2_*.sh, loop1_decision.py, rescore_loop2.py, summarize_loop2_*.py  (Sprint 2)
+run_action_plan.sh, compare_methods.py   Loop 1 method comparison (sprint2/LOOP1_METHODS.md)       (Sprint 2)
 sprint1/, sprint2/            reports, notes and the index of results per sprint
 tests/                        pytest suite, no API key needed
 ```

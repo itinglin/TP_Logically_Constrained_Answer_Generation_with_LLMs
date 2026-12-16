@@ -270,6 +270,12 @@ def _no_prefixes(ttl):
     return "\n".join(l for l in ttl.splitlines() if not l.lstrip().lower().startswith(("@prefix", "prefix "))).strip("\n")
 
 
+def _which(verdict, kind):
+    """ " (clause 2)" when the failing example of that kind is one of the extra clause / left-out examples."""
+    label = verdict.get("failed_example") or ""
+    return f" ({label.split('(', 1)[1]}" if label.startswith(kind + " (") else ""
+
+
 def examples_body(report, rules_text, max_rules=3):
     """Level 2: which of the LLM's own examples its SHACL got wrong.
 
@@ -287,12 +293,12 @@ def examples_body(report, rules_text, max_rules=3):
         out.append(f"\n{n}. {RULE_LABEL[rule]}:\n{rule_quote(rule, rules_text)}")
         shapes = (report.get("_rule_shapes") or {}).get(rule) or []
         if not v["invalid_rejected"]:
-            out.append(f"   Your SHACL ACCEPTS your own invalid example for {RULE_LABEL[rule]}: no shape reported a "
-                       "violation.")
+            out.append(f"   Your SHACL ACCEPTS your own invalid example{_which(v, 'invalid')} for {RULE_LABEL[rule]}: "
+                       "no shape reported a violation.")
             out.append("   Your invalid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "invalid")])))
         if not v["valid_accepted"]:
             msgs = results[rule]["valid"]["messages"][:4]
-            out.append(f"   Your SHACL REJECTS your own valid example for {RULE_LABEL[rule]}.")
+            out.append(f"   Your SHACL REJECTS your own valid example{_which(v, 'valid')} for {RULE_LABEL[rule]}.")
             out.append("   Your valid example:\n" + _clip(_no_prefixes(report["_examples"][(int(rule[1:]), "valid")])))
             if msgs:
                 out.append("   Your SHACL reported:\n" + "\n".join(f"   - {m}" for m in msgs))
@@ -319,7 +325,7 @@ _SPARQL_WORDS = {"a", "as", "in", "not", "exists", "filter", "optional", "union"
 
 def bare_words(query):
     """Words used as a predicate in a triple pattern without a prefix (e.g. `?t1 sameAs ?t2`)."""
-    q = re.sub(r"#[^\n]*", "", query)
+    q = re.sub(r"#[^\n]*", "", re.sub(r"<[^>\s]*>", "<>", query))   # IRIs first: their '#' is no comment
     q = re.sub(r'"[^"\n]*"|<[^>\s]*>', " ", q)
     found = []
     for m in re.finditer(r"[?$]\w+\s+([A-Za-z_]\w*)\s+(?=[?$:<\"\w])", q):
@@ -422,6 +428,12 @@ def build_feedback(report, variant, rules_text, max_rules=3):
         return "\n\n".join(parts) + "\n" + FOOTER
     if stage == "examples":
         return f"{HEADER}\n{examples_body(report, rules_text)}\n{FOOTER}"
+    if stage == "own_mutations":   # level 2 + [gate] own_mutations: same wording as the self gate
+        from self_gate import mutation_lines
+        return f"{HEADER}\n" + "\n".join(mutation_lines(report["mutations"])) + f"\n{FOOTER}"
+    if stage == "dual_encoding":   # level 2 + [gate] dual_encoding (method 7)
+        from dual_encoding import feedback_body
+        return f"{HEADER}\n{feedback_body(report['_dual'], rules_text)}\n{FOOTER}"
     if stage == "meta_shacl":
         return f"{HEADER}\nThe shapes are not well-formed SHACL:\n{report['meta_shacl_error']}\n{FOOTER}"
     return f"{HEADER}\n{behaviour_body(report, variant, rules_text, max_rules)}\n{FOOTER}"

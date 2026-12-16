@@ -21,7 +21,8 @@ Evaluation        final answer ──► Call C mapping ──► Gold SHACL / e
   Loop 1 to revise its SHACL).
 - **Free naming, mapping-first** (default since 2026-12-13): the answer gives only a mapping and its
   placements; the loop adds the problem facts itself, so a fact cannot be miscopied.
-- **Method J** for Loop 1 SHACL: OWL ontology + owl2shacl + clause examples (code on branch `loop1-owl2shacl`).
+- **Method J** for Loop 1 SHACL: OWL ontology + owl2shacl + clause examples. How to run J and D (the two
+  strongest of the ten methods compared), their configs and results: [LOOP1_METHODS.md](LOOP1_METHODS.md).
 
 Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answer_loop/` (Loop 2),
 `evaluation/` (scoring), `run_pipeline.py`, `run_loop2_self.sh`, `rescore_loop2.py`.
@@ -70,6 +71,7 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 
 ```bash
 python run_pipeline.py configs/pipeline.toml --dry-run                 # Loop 1, Loop 2 or both from one TOML
+cd "Shape synthesis loop" && python shape_loop.py configs/plan_J_owl2shacl_clauses.toml --tag my_j; cd ..   # Loop 1, method J
 python loop1_decision.py --naming free                                 # which Loop 1 runs go to Loop 2
 NAMING=free WORDINGS="pv1 pv2a pv3b" bash run_loop2_self.sh maki-chat  # Loop 2 C, C+R (mapping-first)
 python rescore_loop2.py --results <results folder> --mapping <mapping.json>
