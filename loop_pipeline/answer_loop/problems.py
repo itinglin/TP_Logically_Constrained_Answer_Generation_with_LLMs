@@ -26,8 +26,8 @@ class ProblemCase:
 
     @classmethod
     def load(cls, difficulty, case_ids, variants, rules, dataset=None):
-        """dataset: "dev" (the 20 Hard problems / CSV levels) or "heldout" (Problem Sets Heldout).
-        None = "heldout" when every given case id starts with "ho_", otherwise "dev"."""
+        """dataset: "dev" (the 20 Hard problems / CSV levels), "heldout" (Problem Sets Heldout) or "pilot"
+        (Problem Sets Pilot). None = from the case ids (resolve_dataset)."""
         dataset = dataset or resolve_dataset(case_ids)
         level = difficulty.lower()
         if dataset == "dev":
@@ -70,9 +70,9 @@ class ProblemCase:
 
 
 def resolve_dataset(case_ids):
-    """Held-out case ids start with "ho_"; a mix of dev and held-out ids in one run is refused."""
+    """Held-out case ids start with "ho_", pilot case ids with "pi_"; a mix of problem sets in one run is refused."""
     ids = list(case_ids or ())
-    heldout = [c.startswith("ho_") for c in ids]
-    if any(heldout) and not all(heldout):
-        raise ValueError("Do not mix dev and held-out case ids in one run")
-    return "heldout" if ids and all(heldout) else "dev"
+    found = {"heldout" if c.startswith("ho_") else "pilot" if c.startswith("pi_") else "dev" for c in ids}
+    if len(found) > 1:
+        raise ValueError("Do not mix dev, held-out and pilot case ids in one run")
+    return found.pop() if found else "dev"

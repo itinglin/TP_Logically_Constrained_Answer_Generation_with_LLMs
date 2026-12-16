@@ -137,8 +137,16 @@ def _units(books):
     return [(key[0] == "series", members) for key, members in units.items()]
 
 
-def solve(problem):
+class SearchLimit(Exception):
+    """solve() gave up after max_steps placements (only when max_steps is given)."""
+
+
+def solve(problem, max_steps=None):
     """Return one valid assignment {book: shelf}, or None if the problem is unsolvable.
+
+    max_steps: give up with SearchLimit after this many tried placements (default: no limit). Used by the
+    generator to skip instances the exact solver cannot label quickly, because Loop 2 and the scoring
+    re-solve every problem.
 
     Backtracking over units (a series is placed as a whole), most constrained unit first.
     Empty shelves with identical attributes are interchangeable, so only the first one is tried.
@@ -171,9 +179,14 @@ def solve(problem):
         shelf = shelves[s]
         return shelf["capacity"], is_oversized(shelf), is_special(shelf)
 
+    steps = [0]
+
     def place(i):
         if i == len(plan):
             return True
+        steps[0] += 1
+        if max_steps is not None and steps[0] > max_steps:
+            raise SearchLimit
         is_series, members, unit_topics, allowed = plan[i]
         tried_empty = set()
         for s in allowed:

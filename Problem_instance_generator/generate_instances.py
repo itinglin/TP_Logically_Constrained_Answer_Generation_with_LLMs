@@ -53,9 +53,14 @@ SETTINGS = {
     # Not part of DIFFICULTIES, so the default run still writes only Easy / Medium / Hard.
     "Harder": {"books": (15, 18), "shelves": (6, 8), "slack": (0, 1), "attributes": True,
                "series_counts": [1, 2, 2, 3], "min_subtopics": 2},
+    # Held-out tier above Harder (2026-12-16): set by size only, chosen before any model result on it.
+    # Pilot 1 (pi_001-pi_010) used 20-24 books, 8-10 shelves, series [2, 2, 3, 3], 3 sub-topics: about as hard
+    # as Harder for maki-chat, so pilot 2 (pi_011-pi_020) is one size larger.
+    "Hardest": {"books": (28, 32), "shelves": (10, 12), "slack": (0, 1), "attributes": True,
+                "series_counts": [3, 3, 4, 4], "min_subtopics": 4},
 }
 SERIES_COUNTS = [0, 1, 1, 2]           # number of series per instance (default for every level)
-HIERARCHY_LEVELS = ("Hard", "Harder")  # levels that use the topic hierarchy (Rule 9)
+HIERARCHY_LEVELS = ("Hard", "Harder", "Hardest")  # levels that use the topic hierarchy (Rule 9)
 P_LARGE, P_RARE = 0.3, 0.3             # book is Large / rare
 P_OVERSIZED, P_SPECIAL = 0.5, 0.5      # shelf is Oversized / Special
 P_UNSPECIFIED = 0.2                    # optional attribute left out (rule defaults apply)

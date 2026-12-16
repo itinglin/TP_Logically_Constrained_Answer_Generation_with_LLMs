@@ -418,7 +418,7 @@ def build_parser(check, revisable=False):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", dest="case_ids", help="Case ID, repeatable")
     selection.add_argument("--all-cases", action="store_true", help="Run every case for the difficulty")
-    parser.add_argument("--dataset", choices=("dev", "heldout"),
+    parser.add_argument("--dataset", choices=("dev", "heldout", "pilot"),
                         help="Problem set: dev (the 20 Hard problems / CSV levels) or heldout (Problem Sets Heldout, "
                              "cases ho_NNN, wordings pv1 pv2a pv3b). Default: heldout for ho_ case ids, else dev")
     parser.add_argument("--variant", choices=(*VARIANTS, "all", "csv"),
@@ -501,7 +501,7 @@ def prepare(args, parser, check, revisable=False):
     if dataset != "dev" and (level != "Hard" or variant == "csv"):
         parser.error("The held-out problem set uses Hard and the wordings pv1, pv2a, pv3b.")
     variants = DATASETS[dataset]["variants"] if variant == "all" else (variant,)
-    default_case = "ho_001" if dataset == "heldout" else f"{level.lower()}_001"
+    default_case = {"heldout": "ho_001", "pilot": "pi_001"}.get(dataset, f"{level.lower()}_001")
     case_ids = None if args.all_cases else args.case_ids or [default_case]
     rounds = args.max_rounds if args.max_rounds is not None else (1 if args.answer_file else 3)
     if rounds < 1:

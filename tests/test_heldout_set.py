@@ -7,6 +7,7 @@ import pytest
 import run_pipeline
 from Problem_instance_generator import generate_heldout_set as gh
 from Problem_instance_generator import add_harder_batch as hb
+from Problem_instance_generator import generate_hardest as gx
 from Problem_instance_generator.generate_hard_holdout import content_key, known_instances
 from Problem_instance_generator.generate_instances import generate_dataset, label, generate_instance, load_csv
 from Problem_instance_generator.render_problem_texts import RENDERERS, render_all, text_path
@@ -40,7 +41,7 @@ def test_harder_tier_is_larger_and_uses_rule_9_several_times():
 def test_committed_heldout_csv_is_balanced_and_disjoint_from_every_earlier_instance():
     rows = load_csv(HELDOUT["source"])
     assert [r["case_id"] for r in rows] == [f"ho_{i:03d}" for i in range(1, len(rows) + 1)]
-    for tier, number in (("Hard", 26), ("Harder", 24 + 16)):  # ho_051 ... ho_066: 16 more Harder
+    for tier, number in (("Hard", 26), ("Harder", 24 + 16), ("Hardest", 26)):  # + ho_051-066 Harder, ho_067-092 Hardest
         part = [r for r in rows if r["tier"] == tier]
         assert len(part) == number and sum(r["solvable"] for r in part) == number // 2
         assert all(r["passes_precheck"] for r in part)
@@ -58,6 +59,11 @@ def test_generation_is_reproducible(tmp_path):
     seeds = known[0] | {i["seed"] for i in data}
     contents = known[1] | {content_key(i) for i in data}
     data += hb.harder_batch(data, (seeds, contents))
+    # ho_067 ... ho_092: the Hardest tier, drawn after the pilot problems (which are excluded)
+    pilot_seeds, pilot_contents = known_instances([gx.PILOT_PATH])
+    seeds = known[0] | pilot_seeds | {i["seed"] for i in data}
+    contents = known[1] | pilot_contents | {content_key(i) for i in data}
+    data += gx.draw(26, "ho", len(data) + 1, gx.HELDOUT_SEED, (seeds, contents))
     path = gh.save_heldout_csv(data, tmp_path / gh.OUTPUT_NAME)
     def lines(p):  # line endings may differ after a Windows checkout
         return p.read_text(encoding="utf-8").splitlines()
@@ -79,7 +85,7 @@ def test_rendered_dev_texts_pass_the_audit(tmp_path):
 
 def test_heldout_texts_are_committed_audited_and_up_to_date(tmp_path):
     report = audit(HELDOUT["problem_sets"], HELDOUT["source"], HELDOUT["variants"])
-    assert report["passed"] and report["base_cases"] == 66, report
+    assert report["passed"] and report["base_cases"] == 92, report
     render_all(HELDOUT["source"], tmp_path)
     for path in tmp_path.rglob("*.txt"):
         committed = HELDOUT["problem_sets"] / path.relative_to(tmp_path)
@@ -115,7 +121,7 @@ def test_loader_reads_the_heldout_set_and_infers_it_from_case_ids():
     assert [c.label for c in cases][:3] == ["ho_001_pv1", "ho_001_pv2a", "ho_001_pv3b"]
     rows = {r["case_id"]: r for r in load_csv(HELDOUT["source"])}
     assert all(c.expected_solvable == rows[c.case_id]["solvable"] for c in cases)
-    assert len(ProblemCase.load("Hard", None, ("pv3b",), RULES, "heldout")) == 66
+    assert len(ProblemCase.load("Hard", None, ("pv3b",), RULES, "heldout")) == 92
     assert resolve_dataset(["hard_001"]) == "dev" and resolve_dataset(None) == "dev"
     with pytest.raises(ValueError, match="no wording pv2b"):
         ProblemCase.load("Hard", ["ho_001"], ("pv2b",), RULES)

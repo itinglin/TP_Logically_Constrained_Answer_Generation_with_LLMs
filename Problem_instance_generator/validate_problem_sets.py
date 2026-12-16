@@ -36,8 +36,11 @@ DATASETS = {
     "dev": {"source": SOURCE, "problem_sets": ROOT / "Problem Sets", "variants": tuple(VARIANTS)},
     "heldout": {"source": ROOT / "Problem_instance_generator/generated_data/heldout_instances.csv",
                 "problem_sets": ROOT / "Problem Sets Heldout", "variants": ("pv1", "pv2a", "pv3b")},
+    # pilot: throw-away problems to choose the size of a new tier before it is drawn for the held-out set
+    "pilot": {"source": ROOT / "Problem_instance_generator/generated_data/pilot_instances.csv",
+              "problem_sets": ROOT / "Problem Sets Pilot", "variants": ("pv1", "pv2a", "pv3b")},
 }
-CASE_ID = r"(?:hard|ho)_\d{3}"
+CASE_ID = r"(?:hard|ho|pi)_\d{3}"
 
 
 def require(condition, message):
