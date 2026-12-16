@@ -25,6 +25,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from loop_pipeline.maki_errors import format_maki_error, is_maki_error
+
 try:
     import tomllib
 except ModuleNotFoundError:   # Python < 3.11
@@ -248,7 +250,11 @@ def run_loop2(loop2, argv):
         parser = runner.build_parser(check, revisable)
         args = parser.parse_args(full)
         prepared = runner.prepare(args, parser, check, revisable)
-        outputs.append(str(runner.run(args, prepared, check, revisable)))
+        out = runner.run(args, prepared, check, revisable)
+        outputs.append(str(out))
+        if (Path(out) / "maki_error.json").is_file():
+            # Model hit a MAKI/connection error on this wording; skip remaining wordings for it.
+            break
     return outputs
 
 
@@ -262,7 +268,8 @@ def loop2_jobs(cfg, experiment=None):
     for result in experiment["results"]:
         name = f"{result['model']} / {result['difficulty']} run {result.get('repeat', 1)}"
         if not result.get("published_dir"):
-            skipped.append({**result, "reason": "no published Loop 1 files"})
+            reason = f"MAKI/connection error: {result['error']}" if result.get("error") else "no published Loop 1 files"
+            skipped.append({**result, "reason": reason})
         elif not result.get("verified") and not loop2["allow_unverified"]:
             skipped.append({**result, "reason": "Loop 1 did not pass its gate (allow_unverified = false)"})
         else:
@@ -282,7 +289,7 @@ def loop2_jobs(cfg, experiment=None):
 def run_pipeline(cfg, dry_run=False):
     mode = cfg["pipeline"]["run"]
     record = {"started": datetime.now().isoformat(timespec="seconds"), "config": cfg, "loop1_experiment": None,
-              "loop2": [], "skipped": []}
+              "loop2": [], "skipped": [], "skipped_models": []}
     experiment = None
     if mode in ("loop1", "both"):
         if dry_run:
@@ -291,6 +298,7 @@ def run_pipeline(cfg, dry_run=False):
         else:
             experiment = run_loop1(cfg)
             record["loop1_experiment"] = experiment.get("experiment_id")
+            record["skipped_models"].extend(experiment.get("skipped_models") or [])
     if mode in ("loop2", "both"):
         if mode == "both" and dry_run:
             print(f"Loop 2: on every Loop 1 run just produced, check = loop1_shacl, model = {cfg['loop2']['model']}")
@@ -302,7 +310,20 @@ def run_pipeline(cfg, dry_run=False):
                 print(f"\n=== Loop 2 ({name}): {' '.join(argv)}")
                 if dry_run:
                     continue
-                outputs = run_loop2(cfg["loop2"], argv)
+                try:
+                    outputs = run_loop2(cfg["loop2"], argv)
+                except Exception as exc:
+                    if not is_maki_error(exc):
+                        raise
+                    reason = format_maki_error(exc)
+                    print(f"WARNING: MAKI/connection error during Loop 2 ({name}) — skipping: {reason}")
+                    record["skipped_models"].append({"stage": "loop2", "input": name, "reason": reason})
+                    continue
+                for out_dir in outputs:
+                    err_file = Path(out_dir) / "maki_error.json"
+                    if err_file.is_file():
+                        record["skipped_models"].append({"stage": "loop2", "input": name,
+                                                         **json.loads(err_file.read_text(encoding="utf-8"))})
                 record["loop2"].append({"input": name, "argv": argv, "outputs": outputs})
     record["finished"] = datetime.now().isoformat(timespec="seconds")
     if not dry_run:

@@ -57,11 +57,13 @@ from datetime import datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-if str(BASE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASE_DIR))
+for _p in (BASE_DIR, BASE_DIR.parent):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import compile_spec  # noqa: E402
 from feedback import build_feedback, format_feedback  # noqa: E402
+from loop_pipeline.maki_errors import format_maki_error, is_maki_error  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
@@ -586,6 +588,10 @@ def write_summary(exp_dir):
             stage = a.get("audit_failed_stage") or a.get("audit_error") or "-"
             out.append(f"| {a['model']} | {a['difficulty']} | {a.get('verifier_level')} | {a.get('verified')} | "
                        f"{a.get('audit_passed')} | {stage} | {', '.join(a.get('audit_rules_not_ok') or []) or '-'} |")
+    if experiment.get("skipped_models"):
+        out += ["", "## Skipped models (MAKI / connection errors)", ""]
+        for s in experiment["skipped_models"]:
+            out.append(f"- **{s['model']}** ({s.get('difficulty', '-')}, run {s.get('repeat', 1)}): {s['reason']}")
     text = "\n".join(out) + "\n"
     (exp_dir / "summary.md").write_text(text, encoding="utf-8")
     return text
@@ -657,7 +663,7 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
         "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"],
         "generation": run.get("generation", "full"), "dual_encoding": bool(cfg["gate"].get("dual_encoding")),
-        "results": [],
+        "results": [], "skipped_models": [],
     }
     exp_file = exp_dir / "experiment.json"
     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
@@ -665,15 +671,40 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
                 "repeats": run["repeats"], "temperature": llm["temperature"],
                 "max_rounds": run["max_rounds"], "fact_rules": run["fact_rules"]}
 
+    failed_models = {}   # model -> formatted MAKI/connection error; skip remaining runs of that model
     try:
         for model in llm["model"]:
             for difficulty in run["difficulties"]:
                 for repeat in range(1, run["repeats"] + 1):
+                    if model in failed_models:
+                        print(f"\n>>> Skipping {model} / {difficulty} run {repeat} (earlier MAKI/connection error)")
+                        experiment["results"].append({
+                            "model": model, "difficulty": difficulty, "repeat": repeat,
+                            "outcome": "maki_skipped", "rounds": 0, "verified": False,
+                            "published_dir": None, "error": failed_models[model],
+                        })
+                        exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
+                        continue
                     out_dir = exp_dir / safe(model) / difficulty
                     if run["repeats"] > 1:
                         out_dir = out_dir / f"run{repeat}"
-                    result = run_shape_loop(cfg, client, model, difficulty, out_dir, exp_dir / "stats.jsonl",
-                                            {**run_info, "repeat": repeat})
+                    try:
+                        result = run_shape_loop(cfg, client, model, difficulty, out_dir, exp_dir / "stats.jsonl",
+                                                {**run_info, "repeat": repeat})
+                    except Exception as exc:
+                        if not is_maki_error(exc):
+                            raise
+                        reason = format_maki_error(exc)
+                        failed_models[model] = reason
+                        experiment["skipped_models"].append({
+                            "model": model, "difficulty": difficulty, "repeat": repeat, "reason": reason,
+                        })
+                        print(f"\nWARNING: MAKI/connection error for {model} ({difficulty} run {repeat}) — "
+                              f"skipping remaining runs for this model: {reason}")
+                        result = {
+                            "model": model, "difficulty": difficulty, "outcome": "maki_error",
+                            "rounds": 0, "verified": False, "published_dir": None, "error": reason,
+                        }
                     experiment["results"].append({**result, "repeat": repeat})
                     exp_file.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
     finally:

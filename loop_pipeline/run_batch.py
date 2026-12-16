@@ -57,6 +57,7 @@ from openai import OpenAI  # noqa: E402
 from loop_pipeline.answer_generation import (PROMPT_VERSION, check_consistency_mode, check_max_tokens, is_solvable,  # noqa: E402
                                              problem_from_text, run_loop)
 from loop_pipeline.instances import instance_to_problem_text, load_csv, to_problem  # noqa: E402
+from loop_pipeline.maki_errors import format_maki_error, is_maki_error  # noqa: E402
 from loop_pipeline.summarize import write_summary  # noqa: E402
 from loop_pipeline.verbalizer import MODES  # noqa: E402
 
@@ -235,7 +236,7 @@ def run_parallel(items, work, workers):
 
 
 def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=None, experiment_dir=None,
-         on_model_done=None, models=None, parallel=1):
+         on_model_done=None, models=None, parallel=1, skipped_models=None):
     """Run all selected instances.
 
     extra_info      fields added to every log line (e.g. experiment_id)
@@ -307,8 +308,20 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
                 "max_rounds": run["max_rounds"],
                 **(extra_info or {}),
             }
-            summary = run_loop(model_cfg, problem_text, problem, rules, ontology, run_info,
-                               file_prefix=f"{case_id}_", client=client)
+            try:
+                summary = run_loop(model_cfg, problem_text, problem, rules, ontology, run_info,
+                                   file_prefix=f"{case_id}_", client=client)
+            except Exception as exc:
+                if not is_maki_error(exc):
+                    raise
+                # Skip remaining cases for this model without aborting other models.
+                reason = format_maki_error(exc)
+                print(f"\nWARNING: MAKI/connection error for {model} on {case_id} — "
+                      f"skipping remaining cases for this model: {reason}")
+                if skipped_models is not None:
+                    with done_lock:
+                        skipped_models.append({"model": model, "case_id": case_id, "reason": reason})
+                return
             timing["llm_seconds"] += summary["llm_seconds"]
             summaries.append({"model": model, "case_id": case_id, "difficulty": difficulty,
                               "outcome": summary["outcome"], "rounds": summary["rounds"]})
@@ -350,6 +363,9 @@ def main(config_path=DEFAULT_CONFIG, limit=None, difficulty=None, extra_info=Non
 
 def print_summary(summaries):
     print("\n================ Summary (outcome per model and difficulty)")
+    if not summaries:
+        print("No cases completed.")
+        return
     counts = Counter((s["model"], s["difficulty"], s["outcome"]) for s in summaries)
     outcomes = sorted({s["outcome"] for s in summaries}, key=str)
     models = list(dict.fromkeys(s["model"] for s in summaries))
@@ -404,6 +420,7 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         "prompt_version": PROMPT_VERSION,   # output format + Rule 8, see answer_generation.PROMPT_VERSION
         "parallel": parallel,     # models that ran at the same time; model_times then overlap
         "errors": {},
+        "skipped_models": [],     # models skipped on MAKI API / timeout / connection errors
     }
     experiment_file = experiment_dir / "experiment.json"
     write_experiment(experiment_file, experiment)
@@ -414,7 +431,8 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
 
     try:
         main(config_path, limit=limit, difficulty=difficulty, extra_info={"experiment_id": experiment_id},
-             experiment_dir=experiment_dir, on_model_done=model_done, models=models, parallel=parallel)
+             experiment_dir=experiment_dir, on_model_done=model_done, models=models, parallel=parallel,
+             skipped_models=experiment["skipped_models"])
     except Exception as e:   # keep what was logged so far; the summary is still written below
         experiment["errors"]["run"] = f"{type(e).__name__}: {e}"
         raise
@@ -424,6 +442,12 @@ def run_experiment(config_path=DEFAULT_CONFIG, tag="batch", note="", limit=None,
         experiment["wall_seconds"] = experiment["seconds"]
         write_experiment(experiment_file, experiment)
         summary = write_summary(experiment_dir)
+        if experiment["skipped_models"]:
+            section = ["", "## Skipped models (MAKI / connection errors)", ""] + [
+                f"- **{s['model']}** ({s.get('case_id', '-')}): {s['reason']}" for s in experiment["skipped_models"]
+            ]
+            summary = (summary or "").rstrip() + "\n" + "\n".join(section) + "\n"
+            (experiment_dir / "summary.md").write_text(summary, encoding="utf-8")
         print("\n\n" + summary)
         print(f"Experiment folder: {experiment_dir}")
     return experiment_dir

@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from loop_pipeline.answer_generation import OUTPUT_FORMAT, build_system_prompt, check_max_tokens, outcome, run_loop
+from loop_pipeline.maki_errors import format_maki_error, is_maki_error
 
 from .checking import AnswerChecker, gold_bundle, is_gold_bundle
 from .mapping_call import load_concepts, mapping_instructions
@@ -599,12 +600,19 @@ def run(args, prepared, check, revisable=False):
         print(f"Prompt ontology and shapes: {bundle.ontology.parent} (mapping: {bundle.mapping_source})")
         bundle_output = output / bundle.name if len(bundles) > 1 else output
         bundle_output.mkdir(exist_ok=True)
-        run_bundle(bundle, prepared["cases"], prepared["rules"], prepared["llm"], prepared["rounds"],
-                   args.answer_file, bundle_output, check=check, show_shacl=not args.hide_shacl,
-                   revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
-                   history=prepared["history"], max_requests=prepared["max_requests"],
-                   feedback_mode=prepared.get("feedback_mode", "detailed"),
-                   verbalizer_model=prepared.get("verbalizer_model"))
+        maki_err = run_bundle(
+            bundle, prepared["cases"], prepared["rules"], prepared["llm"], prepared["rounds"],
+            args.answer_file, bundle_output, check=check, show_shacl=not args.hide_shacl,
+            revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
+            history=prepared["history"], max_requests=prepared["max_requests"],
+            feedback_mode=prepared.get("feedback_mode", "detailed"),
+            verbalizer_model=prepared.get("verbalizer_model"),
+        )
+        if maki_err is not None:
+            # Stop remaining bundles for this model after a MAKI/connection error; keep saved cases.
+            if bundle_output != output:
+                (output / "maki_error.json").write_text(json.dumps(maki_err, indent=2) + "\n", encoding="utf-8")
+            break
     print(f"Results: {output}")
     return output
 
@@ -621,8 +629,13 @@ def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
 def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
                max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None):
-    """Run every case with one Loop 1 result and write one folder per case."""
+    """Run every case with one Loop 1 result and write one folder per case.
+
+    On a MAKI API, HTTP, timeout, or connection error, writes maki_error.json in `output`,
+    skips remaining cases for this model without raising, and returns the error record (else None).
+    """
     check = resolve_check(check, gold_in_loop)
+    completed = 0
     for case in cases:
         case_dir = output / case.label
         case_dir.mkdir()
@@ -638,9 +651,24 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
                          "confirmation": LOOP2_CONFIRMATION, **feedback_extra},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
-        result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,
-                          revisable=revisable, score_vocabulary=score_vocabulary, defer_gold=defer_gold,
-                          max_requests=max_requests)
+        try:
+            result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,
+                              revisable=revisable, score_vocabulary=score_vocabulary, defer_gold=defer_gold,
+                              max_requests=max_requests)
+        except Exception as exc:
+            if not is_maki_error(exc):
+                raise
+            reason = format_maki_error(exc)
+            print(f"WARNING: MAKI/connection error for {llm['model']} on {case.label} — "
+                  f"skipping remaining cases for this model: {reason}")
+            err_record = {
+                "model": llm["model"], "case_id": case.case_id, "variant": case.variant,
+                "cases_completed": completed, "cases_total": len(cases), "reason": reason,
+            }
+            (output / "maki_error.json").write_text(json.dumps(err_record, indent=2) + "\n", encoding="utf-8")
+            return err_record
         (case_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        completed += 1
         shown = result["outcome"] if not result["gold_pending"] else f"gold pending, loop: {result['loop_outcome']}"
         print(f"{case.label}: {shown} ({result['rounds']} round(s))")
+    return None
