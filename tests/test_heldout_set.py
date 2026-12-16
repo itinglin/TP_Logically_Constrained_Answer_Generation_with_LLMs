@@ -6,6 +6,7 @@ import pytest
 
 import run_pipeline
 from Problem_instance_generator import generate_heldout_set as gh
+from Problem_instance_generator import generate_tight_set as gt
 from Problem_instance_generator.generate_hard_holdout import content_key, known_instances
 from Problem_instance_generator.generate_instances import generate_dataset, label, generate_instance, load_csv
 from Problem_instance_generator.render_problem_texts import RENDERERS, render_all, text_path
@@ -53,6 +54,13 @@ def test_generation_is_reproducible(tmp_path):
     known = known_instances(gh.KNOWN_FILES, output=HELDOUT["source"])
     data = gh.generate_heldout({"Hard": 20, "Harder": 10}, 3001, known, pool=gh.POOL)
     data += gh.extend_with_rest_of_pool(data, 3001, known)  # ho_031 ... ho_050, added on 2026-12-14
+    # ho_051 ... ho_064: the Tight tier, added on 2026-12-16 (none of the 50 instances above is reused)
+    seeds = known[0] | {i["seed"] for i in data}
+    contents = known[1] | {content_key(i) for i in data}
+    tight = gt.generate_tight(4001, (seeds, contents))
+    for n, instance in enumerate(tight):
+        instance["case_id"] = f"ho_{len(data) + n + 1:03d}"
+    data += tight
     path = gh.save_heldout_csv(data, tmp_path / gh.OUTPUT_NAME)
     def lines(p):  # line endings may differ after a Windows checkout
         return p.read_text(encoding="utf-8").splitlines()
@@ -74,7 +82,7 @@ def test_rendered_dev_texts_pass_the_audit(tmp_path):
 
 def test_heldout_texts_are_committed_audited_and_up_to_date(tmp_path):
     report = audit(HELDOUT["problem_sets"], HELDOUT["source"], HELDOUT["variants"])
-    assert report["passed"] and report["base_cases"] == 50, report
+    assert report["passed"] and report["base_cases"] == 64, report
     render_all(HELDOUT["source"], tmp_path)
     for path in tmp_path.rglob("*.txt"):
         committed = HELDOUT["problem_sets"] / path.relative_to(tmp_path)
@@ -110,7 +118,7 @@ def test_loader_reads_the_heldout_set_and_infers_it_from_case_ids():
     assert [c.label for c in cases][:3] == ["ho_001_pv1", "ho_001_pv2a", "ho_001_pv3b"]
     rows = {r["case_id"]: r for r in load_csv(HELDOUT["source"])}
     assert all(c.expected_solvable == rows[c.case_id]["solvable"] for c in cases)
-    assert len(ProblemCase.load("Hard", None, ("pv3b",), RULES, "heldout")) == 50
+    assert len(ProblemCase.load("Hard", None, ("pv3b",), RULES, "heldout")) == 64
     assert resolve_dataset(["hard_001"]) == "dev" and resolve_dataset(None) == "dev"
     with pytest.raises(ValueError, match="no wording pv2b"):
         ProblemCase.load("Hard", ["ho_001"], ("pv2b",), RULES)
