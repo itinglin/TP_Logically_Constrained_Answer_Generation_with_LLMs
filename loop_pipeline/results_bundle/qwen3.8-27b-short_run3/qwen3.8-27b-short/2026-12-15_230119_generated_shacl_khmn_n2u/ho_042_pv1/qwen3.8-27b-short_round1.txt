@@ -1,0 +1,224 @@
+To solve this problem, we must assign each book (B1-B15) to a shelf (S1-S6) while satisfying all constraints.
+
+**Step 1: Analyze Book Properties and Constraints**
+
+*   **Books:**
+    *   **Biology Group (Top-level: Biology):**
+        *   B1: Biology, Normal
+        *   B2: Genetics, Normal, Rare
+        *   B6: MolecularBiology, Normal, Series1
+        *   B7: Genetics, Normal, Series1
+        *   B11: Biology, Normal
+        *   B12: Genetics, Normal, Rare
+        *   B13: MolecularBiology, Normal
+    *   **Chemistry Group (Top-level: Chemistry):**
+        *   B3: InorganicChemistry, Normal
+        *   B4: InorganicChemistry, Normal
+        *   B5: InorganicChemistry, Normal
+        *   B8: Chemistry, Normal, Rare
+        *   B9: Chemistry, Normal
+        *   B10: Chemistry, Normal
+        *   B15: Chemistry, Normal, Series1
+    *   **Physics Group (Top-level: Physics):**
+        *   B14: Mechanics, Normal
+
+*   **Shelves:**
+    *   S1: Cap 3, Normal, General
+    *   S2: Cap 3, Oversized, Special
+    *   S3: Cap 2, Normal (no size specified -> not Oversized), Special
+    *   S4: Cap 4, Normal, Special
+    *   S5: Cap 2, Oversized, Special
+    *   S6: Cap 2, Oversized, General
+
+*   **Key Constraints:**
+    *   **Rule 3 (Topics):** Books on the same shelf must have compatible topics (same top-level).
+        *   Biology books can only be with Biology/Genetics/MolecularBiology.
+        *   Chemistry books can only be with Chemistry/Organic/Inorganic.
+        *   Physics books can only be with Physics/Mechanics/Optics.
+    *   **Rule 5 (Size):** Large books need Oversized shelves. All books here are Normal (or unspecified, which defaults to Normal). So, size constraint is not restrictive for books.
+    *   **Rule 6 (Rare):** Rare books (B2, B8, B12) must be on Special shelves (S2, S3, S4, S5).
+    *   **Rule 7 (Series):** Books in Series1 (B6, B7, B15) must be on the *same* shelf.
+        *   Also, any shelf containing a Series book can *only* contain Series books.
+        *   Let's check the topics of Series1 books:
+            *   B6: MolecularBiology (Biology)
+            *   B7: Genetics (Biology)
+            *   B15: Chemistry (Chemistry)
+        *   **Conflict:** B6 and B7 are Biology, B15 is Chemistry. They have incompatible top-level topics.
+        *   Rule 3 states: "All books stored on the same shelf must have the same top-level topic".
+        *   Rule 7 states: "All books of a series must be stored on the same shelf."
+        *   Therefore, B6, B7, and B15 must be on the same shelf.
+        *   However, B6/B7 (Biology) and B15 (Chemistry) cannot be on the same shelf due to Rule 3.
+
+Let's double-check the topic hierarchy and compatibility definition.
+Rule 9:
+- Biology
+  - MolecularBiology
+  - Genetics
+- Chemistry
+  - OrganicChemistry
+  - InorganicChemistry
+- Physics
+  - Mechanics
+  - Optics
+
+Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+- B6 (MolecularBiology) and B7 (Genetics) have the same parent (Biology). They are compatible.
+- B15 (Chemistry) has no parent listed in the hierarchy (it is a top-level topic itself, or its parent is undefined/null). Even if we consider "Chemistry" as the top-level, it is distinct from "Biology".
+- Are Biology and Chemistry compatible?
+  - Are they the same? No.
+  - Is one parent of the other? No.
+  - Do they have the same parent?
+    - Biology's parent is not defined (it's a root).
+    - Chemistry's parent is not defined (it's a root).
+    - Usually, root topics don't have a parent. If they don't have a parent, they don't have the *same* parent (unless the parent is "null" and we consider nulls equal, but typically in these logic puzzles, distinct root categories are incompatible).
+    - Let's look at the SHACL shape for Rule 3:
+      ```sparql
+      FILTER NOT EXISTS {
+          ?topic1 :ParentTopic ?parent1 .
+          ?topic2 :ParentTopic ?parent2 .
+          FILTER (?parent1 = ?parent2)
+      }
+      ```
+      If a topic does not have a `:ParentTopic`, the triple `?topic :ParentTopic ?parent` does not exist. So the `FILTER NOT EXISTS` block regarding parents will fail to find a match, meaning it won't trigger a violation *via the parent check* if parents are missing.
+      However, the first check is `FILTER (?topic1 = ?topic2)`.
+      The second is `?topic2 :ParentTopic* ?topic1`.
+      The third is `?topic1 :ParentTopic* ?topic2`.
+      
+      If B6 is MolecularBiology and B15 is Chemistry:
+      1. Are they equal? No.
+      2. Is MolecularBiology an ancestor of Chemistry? No.
+      3. Is Chemistry an ancestor of MolecularBiology? No.
+      4. Do they have the same parent?
+         - MolecularBiology has parent Biology.
+         - Chemistry has no parent (in the provided ontology snippet, `:Chemistry` is not listed with a `:ParentTopic`).
+         - So `?parent1` is `:Biology`. `?parent2` does not exist. The triple `:Chemistry :ParentTopic ?parent2` is not in the graph. Thus, the pattern `?topic2 :ParentTopic ?parent2` fails to match. The `FILTER NOT EXISTS` block containing this pattern will evaluate to true (because the inner query returns no results), so the `NOT EXISTS` is false? Wait.
+         
+         Let's re-read the SPARQL carefully.
+         ```
+         FILTER NOT EXISTS {
+             ?topic1 :ParentTopic ?parent1 .
+             ?topic2 :ParentTopic ?parent2 .
+             FILTER (?parent1 = ?parent2)
+         }
+         ```
+         If `?topic2` (Chemistry) does *not* have a parent, the query `?topic2 :ParentTopic ?parent2` returns no rows. Therefore, the entire block inside `NOT EXISTS` returns no rows. `NOT EXISTS` on an empty result set is **TRUE**.
+         
+         This implies that if two topics do not have parents, or one doesn't, the "same parent" check does *not* trigger a violation. It effectively passes.
+         
+         However, we must also check if they are compatible via the other conditions.
+         - Same topic? No.
+         - Ancestor relationship? No.
+         
+         So, does Rule 3 *forbid* putting Biology and Chemistry on the same shelf?
+         The rule says: "All books stored on the same shelf must have the same top-level topic".
+         The definition of "same top-level topic" is: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+         
+         If Biology and Chemistry do not satisfy any of these three conditions, they do **not** have the same top-level topic.
+         Therefore, they cannot be on the same shelf.
+         
+         Let's verify if Biology and Chemistry have the same parent.
+         In the ontology provided:
+         `:MolecularBiology :ParentTopic :Biology .`
+         `:Genetics :ParentTopic :Biology .`
+         `:OrganicChemistry :ParentTopic :Chemistry .`
+         `:InorganicChemistry :ParentTopic :Chemistry .`
+         `:Mechanics :ParentTopic :Physics .`
+         `:Optics :ParentTopic :Physics .`
+         
+         `:Biology`, `:Chemistry`, `:Physics` are not listed as having parents.
+         
+         So, for B6 (MolecularBiology) and B15 (Chemistry):
+         1. `?topic1` = MolecularBiology, `?topic2` = Chemistry.
+         2. Equal? No.
+         3. Ancestor? No.
+         4. Same Parent?
+            - MolecularBiology has parent Biology.
+            - Chemistry has NO parent.
+            - The SPARQL check `?topic2 :ParentTopic ?parent2` fails.
+            - So the "Same Parent" condition is NOT met.
+         
+         Since none of the conditions for "same top-level topic" are met, they are **incompatible**.
+         
+         Therefore, B6, B7, and B15 cannot be on the same shelf because B6/B7 (Biology branch) are incompatible with B15 (Chemistry branch).
+         
+         But Rule 7 says they **must** be on the same shelf.
+         
+         This creates a direct contradiction.
+         
+         Let's re-read Rule 7 carefully.
+         "All books of a series must be stored on the same shelf."
+         "A shelf that holds a book of a series may only hold books that belong to a series."
+         
+         Books in Series1: B6, B7, B15.
+         They must be on the same shelf.
+         B6 (MolecularBiology) and B15 (Chemistry) are on that shelf.
+         Rule 3 requires all books on a shelf to have compatible topics.
+         MolecularBiology and Chemistry are not compatible.
+         
+         Thus, the problem is unsolvable.
+
+Let's double check if I missed any nuance.
+Could "Chemistry" be considered to have a parent? No, the ontology doesn't say so.
+Could "Biology" and "Chemistry" be considered to have the same parent "Science"? No, "Science" is not in the ontology.
+Could the "same parent" rule imply that if they *don't* have parents, they are compatible?
+The text says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This is a definition of compatibility. If the conditions are not met, they are not compatible.
+Since Biology and Chemistry are distinct root nodes, they do not share a parent (they have none). They are not the same. Neither is parent of the other.
+Therefore, they are not compatible.
+
+Is it possible that B15 is not in Series1?
+Problem text: "B15: topic Chemistry, size Normal, rare false, series Series1". Yes, it is.
+
+Is it possible that B6 or B7 are not in Series1?
+Problem text: "B6: ... series Series1", "B7: ... series Series1". Yes, they are.
+
+So we have:
+1. B6, B7, B15 must be on the same shelf (Rule 7).
+2. B6 (MolecularBiology) and B15 (Chemistry) must be on the same shelf.
+3. B6 and B15 have incompatible topics (Rule 3).
+
+This is a contradiction.
+
+Let's quickly check if there's any other interpretation.
+What if "top-level topic" means the highest ancestor?
+For MolecularBiology, the highest ancestor is Biology.
+For Chemistry, the highest ancestor is Chemistry.
+Biology != Chemistry.
+So they have different top-level topics.
+Rule 3 says they must have the *same* top-level topic.
+They don't.
+So they can't be on the same shelf.
+
+The contradiction stands.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 7 requires books B6, B7, and B15 (all in Series1) to be stored on the same shelf. However, B6 has the topic MolecularBiology (top-level Biology) and B15 has the topic Chemistry (top-level Chemistry). According to Rule 3 and the topic hierarchy in Rule 9, Biology and Chemistry are distinct top-level topics with no common parent and no ancestor relationship, making them incompatible. Therefore, B6 and B15 cannot be stored on the same shelf, which violates Rule 7.
+
+UNSOLVABLE

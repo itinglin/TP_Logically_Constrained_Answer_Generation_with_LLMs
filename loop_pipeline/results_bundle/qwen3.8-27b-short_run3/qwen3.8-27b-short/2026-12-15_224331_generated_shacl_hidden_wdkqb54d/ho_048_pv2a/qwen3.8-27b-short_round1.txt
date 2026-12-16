@@ -1,0 +1,218 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step derivation:**
+
+1.  **Analyze Books and Constraints:**
+    *   **B1** (Biology): Normal size, not rare.
+    *   **B2** (Genetics): Normal size, not rare. Parent: Biology.
+    *   **B3** (MolecularBiology): Normal size, not rare. Parent: Biology.
+    *   **B4** (InorganicChemistry): Normal size, not rare. Parent: Chemistry.
+    *   **B5** (Chemistry): Normal size, not rare.
+    *   **B6** (Physics): Normal size, not rare.
+    *   **B7** (Mechanics): Normal size, not rare. Parent: Physics.
+    *   **B8** (InorganicChemistry): Normal size, not rare. Parent: Chemistry.
+    *   **B9** (Biology): Normal size, not rare.
+    *   **B10** (Genetics): Normal size, not rare. Parent: Biology.
+    *   **B11** (Biology): **Rare** (`isRare` true). Must be on a `:Special` shelf.
+    *   **B12** (Mechanics): Normal size, not rare. Parent: Physics.
+    *   **B13** (Chemistry): **Large**, **Rare**. Must be on `:Oversized` AND `:Special` shelf.
+    *   **B14** (Mechanics): **Large**. Must be on `:Oversized` shelf.
+
+2.  **Analyze Shelves:**
+    *   **S1**: Cap 1, Oversized, Special. (Can hold Large + Rare)
+    *   **S2**: Cap 2, Normal (default), General (default). (Cannot hold Large or Rare)
+    *   **S3**: Cap 2, Normal (default), Special. (Can hold Rare, cannot hold Large)
+    *   **S4**: Cap 3, Oversized, General. (Can hold Large, cannot hold Rare)
+    *   **S5**: Cap 3, Normal (default), General (default). (Cannot hold Large or Rare)
+    *   **S6**: Cap 4, Oversized, General. (Can hold Large, cannot hold Rare)
+
+3.  **Assign Special/Large Books:**
+    *   **B13** (Chemistry, Large, Rare): Needs Oversized + Special. Only **S1** fits.
+        *   Assign **B13 -> S1**.
+        *   S1 is now full (Cap 1).
+    *   **B11** (Biology, Rare): Needs Special. S1 is full. Only **S3** remains as a Special shelf.
+        *   Assign **B11 -> S3**.
+    *   **B14** (Mechanics, Large): Needs Oversized. S1 is full. Available Oversized shelves: S4, S6.
+        *   Let's tentatively assign **B14 -> S4**.
+
+4.  **Group by Topic Compatibility (Rule 3):**
+    *   **Biology Group**: B1, B2, B3, B9, B10, B11.
+        *   B11 is on S3. S3 is Special, Cap 2.
+        *   S3 can hold one more book. The books on S3 must be compatible with Biology.
+        *   Candidates for S3: B1, B2, B3, B9, B10. All are Biology-compatible.
+        *   Let's pick **B1 -> S3**.
+        *   S3 is now full (B11, B1).
+        *   Remaining Biology books: B2, B3, B9, B10.
+    *   **Chemistry Group**: B4, B5, B8, B13.
+        *   B13 is on S1. S1 is full.
+        *   Remaining Chemistry books: B4, B5, B8.
+        *   They need a shelf. S1 is taken. Other shelves must be compatible with Chemistry.
+        *   S2, S5, S6 are General/Normal or Oversized. They don't have a specific topic restriction other than internal consistency.
+        *   Let's put B4, B5, B8 on **S6** (Cap 4, Oversized, General).
+        *   Assign **B4 -> S6**, **B5 -> S6**, **B8 -> S6**.
+        *   S6 has 3 books. Capacity 4. OK.
+    *   **Physics Group**: B6, B7, B12, B14.
+        *   B14 is on S4. S4 is Oversized, General, Cap 3.
+        *   Remaining Physics books: B6, B7, B12.
+        *   They must go on S4 if we want to group them, or on another shelf compatible with Physics.
+        *   S4 has capacity 3. B14 is there. It can hold 2 more.
+        *   Let's assign **B6 -> S4** and **B7 -> S4**.
+        *   S4 is now full (B14, B6, B7).
+        *   Remaining Physics book: **B12**.
+        *   B12 needs a shelf. It cannot go to S4 (full).
+        *   Can B12 go to S2 or S5?
+        *   S2 (Cap 2) and S5 (Cap 3) are available.
+        *   B12 is Mechanics (Physics).
+        *   Let's assign **B12 -> S5**.
+
+5.  **Place Remaining Biology Books:**
+    *   Remaining: B2, B3, B9, B10.
+    *   Available Shelves:
+        *   S2: Cap 2, Normal, General.
+        *   S5: Cap 3, Normal, General. Currently has B12 (Physics).
+        *   S6: Cap 4, Oversized, General. Currently has B4, B5, B8 (Chemistry).
+    *   Rule 3: All books on a shelf must have the same top-level topic.
+    *   S5 has B12 (Physics). So S5 can only hold Physics books.
+    *   S6 has Chemistry books. So S6 can only hold Chemistry books.
+    *   S2 is empty. It can hold any topic.
+    *   We have 4 Biology books (B2, B3, B9, B10) left.
+    *   S2 has capacity 2.
+    *   We cannot put Biology books on S5 (Physics) or S6 (Chemistry).
+    *   We cannot put them on S1 (Full), S3 (Full), S4 (Full).
+    *   So all 4 Biology books must go to S2?
+    *   S2 capacity is 2. We have 4 books.
+    *   **Conflict!**
+
+    Let's re-evaluate. Did I make a suboptimal choice earlier?
+
+    **Re-evaluating B14 (Large, Mechanics):**
+    B14 must go to S4 or S6.
+    If B14 goes to **S6**:
+    *   S6 (Oversized, General, Cap 4).
+    *   B14 is Physics.
+    *   Other Physics books: B6, B7, B12.
+    *   If B14 is on S6, B6, B7, B12 can also be on S6.
+    *   S6 can hold 4 books. B14, B6, B7, B12 fit perfectly.
+    *   Assign **B14 -> S6**, **B6 -> S6**, **B7 -> S6**, **B12 -> S6**.
+    *   S6 is full.
+
+    Now, where do the Chemistry books go?
+    *   Chemistry books: B4, B5, B8. (B13 is on S1).
+    *   Available shelves: S2 (Cap 2), S4 (Cap 3, Oversized, General), S5 (Cap 3, Normal, General).
+    *   S4 is empty. S5 is empty. S2 is empty.
+    *   Let's put B4, B5, B8 on **S4**.
+    *   Assign **B4 -> S4**, **B5 -> S4**, **B8 -> S4**.
+    *   S4 is full (Cap 3).
+
+    Now, where do the Biology books go?
+    *   Biology books: B1, B2, B3, B9, B10. (B11 is on S3).
+    *   B11 is on S3 (Special, Cap 2).
+    *   S3 has 1 slot left.
+    *   Let's put **B1 -> S3**.
+    *   S3 is full.
+    *   Remaining Biology books: B2, B3, B9, B10. (4 books).
+    *   Available shelves:
+        *   S2: Cap 2, Normal, General.
+        *   S5: Cap 3, Normal, General.
+    *   Total capacity available for Biology: 2 + 3 = 5.
+    *   We have 4 books. This fits.
+    *   However, Rule 3 says all books on a shelf must have the same top-level topic.
+    *   S2 and S5 are separate shelves.
+    *   We can split the Biology books between S2 and S5.
+    *   Assign **B2 -> S2**, **B3 -> S2**. (S2 full).
+    *   Assign **B9 -> S5**, **B10 -> S5**. (S5 has 2 books, Cap 3).
+
+    Let's check this assignment:
+    *   **S1**: B13 (Chem, Large, Rare). Cap 1. OK.
+    *   **S2**: B2 (Gen), B3 (MolBio). Both Biology top-level. Cap 2. OK.
+    *   **S3**: B11 (Bio, Rare), B1 (Bio). Both Biology top-level. Cap 2. OK.
+    *   **S4**: B4 (InorgChem), B5 (Chem), B8 (InorgChem). All Chemistry top-level. Cap 3. OK.
+    *   **S5**: B9 (Bio), B10 (Gen). Both Biology top-level. Cap 3. OK.
+    *   **S6**: B14 (Mech, Large), B6 (Phys), B7 (Mech), B12 (Mech). All Physics top-level. Cap 4. OK.
+
+    Check specific rules:
+    *   **Rule 5 (Large on Oversized)**:
+        *   B13 (Large) on S1 (Oversized). OK.
+        *   B14 (Large) on S6 (Oversized). OK.
+    *   **Rule 6 (Rare on Special)**:
+        *   B11 (Rare) on S3 (Special). OK.
+        *   B13 (Rare) on S1 (Special). OK.
+    *   **Rule 7 (Series)**: No series mentioned. OK.
+    *   **Rule 4 (Capacity)**:
+        *   S1: 1/1.
+        *   S2: 2/2.
+        *   S3: 2/2.
+        *   S4: 3/3.
+        *   S5: 2/3.
+        *   S6: 4/4.
+        *   All OK.
+    *   **Rule 3 (Topic Compatibility)**:
+        *   S1: Chem. OK.
+        *   S2: Bio (Gen, MolBio are children of Bio). OK.
+        *   S3: Bio. OK.
+        *   S4: Chem (InorgChem is child of Chem). OK.
+        *   S5: Bio. OK.
+        *   S6: Phys (Mech is child of Phys). OK.
+
+    This solution works.
+
+    **Final Assignments:**
+    *   B1 -> S3
+    *   B2 -> S2
+    *   B3 -> S2
+    *   B4 -> S4
+    *   B5 -> S4
+    *   B6 -> S6
+    *   B7 -> S6
+    *   B8 -> S4
+    *   B9 -> S5
+    *   B10 -> S5
+    *   B11 -> S3
+    *   B12 -> S6
+    *   B13 -> S1
+    *   B14 -> S6
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S2 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S6 .
+:B7 :storedOn :S6 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S6 .
+:B13 :storedOn :S1 .
+:B14 :storedOn :S6 .
+```

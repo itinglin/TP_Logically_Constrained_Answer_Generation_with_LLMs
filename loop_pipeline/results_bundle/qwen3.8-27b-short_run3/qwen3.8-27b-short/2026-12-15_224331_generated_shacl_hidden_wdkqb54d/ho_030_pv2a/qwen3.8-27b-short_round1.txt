@@ -1,0 +1,422 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Constraints by Book:**
+    *   **B1** (Physics, Rare): Must be on a `Special` shelf. Topic Physics.
+    *   **B2** (Genetics): Topic Biology (parent of Genetics).
+    *   **B3** (Genetics, Large, Rare): Must be on `Oversized` and `Special` shelf. Topic Biology.
+    *   **B4** (Optics): Topic Physics.
+    *   **B5** (Biology, Rare): Must be on `Special` shelf. Topic Biology.
+    *   **B6** (Genetics, Large): Must be on `Oversized` shelf. Topic Biology.
+    *   **B7** (Physics): Topic Physics.
+    *   **B8** (OrganicChemistry, Series1): Topic Chemistry. Series constraint applies.
+    *   **B9** (MolecularBiology, Large): Must be on `Oversized` shelf. Topic Biology.
+    *   **B10** (Chemistry, Series1): Topic Chemistry. Series constraint applies.
+    *   **B11** (OrganicChemistry): Topic Chemistry.
+    *   **B12** (OrganicChemistry, Rare, Series1): Must be on `Special` shelf. Topic Chemistry. Series constraint applies.
+
+2.  **Group by Topic Compatibility (Rule 3 & 9):**
+    *   **Biology Group:** B2, B3, B5, B6, B9. (Topics: Genetics, Biology, MolecularBiology all share parent Biology).
+    *   **Physics Group:** B1, B4, B7. (Topics: Physics, Optics share parent Physics).
+    *   **Chemistry Group:** B8, B10, B11, B12. (Topics: OrganicChemistry, Chemistry share parent Chemistry).
+
+3.  **Apply Series Constraint (Rule 7):**
+    *   Series1 contains B8, B10, B12.
+    *   All three must be on the same shelf.
+    *   That shelf can *only* hold books from a series.
+    *   Therefore, B11 (no series) cannot be on the same shelf as B8, B10, B12.
+    *   B8, B10, B12 form a distinct cluster.
+
+4.  **Apply Size and Collection Constraints (Rules 5 & 6):**
+    *   **Biology Group:**
+        *   B3 (Large, Rare): Needs `Oversized` + `Special`.
+        *   B6 (Large): Needs `Oversized`.
+        *   B9 (Large): Needs `Oversized`.
+        *   B5 (Rare): Needs `Special`.
+        *   B2 (Normal): Any.
+        *   Since B3, B6, B9 are Large, they must be on `Oversized` shelves.
+        *   Since B3 and B5 are Rare, they must be on `Special` shelves.
+        *   So, any shelf holding B3 or B5 must be `Special`.
+        *   Any shelf holding B3, B6, or B9 must be `Oversized`.
+        *   Therefore, a shelf holding any of {B3, B5, B6, B9} must be `Oversized` AND `Special` if it holds a rare book, or just `Oversized` if it holds no rare books.
+        *   Available `Oversized` + `Special` shelves: S2 (cap 4), S3 (cap 3).
+        *   Available `Oversized` + `General` shelves: S5 (cap 3).
+        *   B3 and B5 are Rare. They must go to S2 or S3.
+        *   B6 and B9 are Large but not Rare. They can go to S2, S3, or S5.
+        *   However, Rule 3 says all books on a shelf must have compatible topics. B2, B3, B5, B6, B9 are all Biology-compatible.
+        *   Let's look at capacity. We have 5 Biology books.
+        *   S2 (cap 4, Oversized, Special) and S3 (cap 3, Oversized, Special) are the main candidates for the Large/Rare books.
+        *   If we put B3 (Large, Rare) on S2, S2 is used for Biology.
+        *   If we put B5 (Rare) on S2, S2 is used for Biology.
+        *   If we put B6 (Large) on S2, S2 is used for Biology.
+        *   If we put B9 (Large) on S2, S2 is used for Biology.
+        *   Can we fit all 5 Biology books on S2 and S3?
+            *   S2 cap 4, S3 cap 3. Total cap 7. Enough for 5 books.
+            *   Constraint: B3, B6, B9 need Oversized. S2 and S3 are Oversized. OK.
+            *   Constraint: B3, B5 need Special. S2 and S3 are Special. OK.
+            *   So we can distribute B2, B3, B5, B6, B9 between S2 and S3.
+
+    *   **Chemistry Group:**
+        *   Series1: B8, B10, B12.
+        *   B12 is Rare. So the shelf for Series1 must be `Special`.
+        *   B8, B10, B12 are Normal size (implied, no Large tag).
+        *   So we need a `Special` shelf with capacity >= 3.
+        *   Candidates: S1 (cap 4, Special, Normal size), S2 (cap 4, Special, Oversized), S3 (cap 3, Special, Oversized), S4 (cap 1, Special, Normal size).
+        *   S4 is too small (cap 1 < 3).
+        *   So Series1 must go to S1, S2, or S3.
+        *   B11 (OrganicChemistry, no series) cannot join Series1 shelf (Rule 7: shelf with series books can only hold series books).
+        *   So B11 must go to a different shelf.
+        *   B11 is Normal size, not Rare. It can go to any shelf with compatible topic (Chemistry).
+        *   So we need a second shelf for B11.
+        *   Total Chemistry books: 4.
+        *   Shelf A (Series1): Holds B8, B10, B12. Cap >= 3. Must be Special.
+        *   Shelf B (B11): Holds B11. Cap >= 1. Topic Chemistry.
+
+    *   **Physics Group:**
+        *   B1 (Physics, Rare), B4 (Optics), B7 (Physics).
+        *   B1 is Rare. Must be on `Special` shelf.
+        *   B4, B7 are Normal, not Rare.
+        *   All must be on the same shelf? No, Rule 3 says books on the *same* shelf must have compatible topics. It does *not* say all books of a topic must be on the same shelf. But usually, it's efficient to group them. However, we are constrained by shelf capacities and other rules.
+        *   Let's check available shelves.
+
+5.  **Assigning Shelves:**
+
+    *   **Shelves:**
+        *   S1: Cap 4, Special, Normal
+        *   S2: Cap 4, Special, Oversized
+        *   S3: Cap 3, Special, Oversized
+        *   S4: Cap 1, Special, Normal
+        *   S5: Cap 3, General, Oversized
+
+    *   **Step 1: Place Series1 (B8, B10, B12)**
+        *   Needs Special, Cap >= 3.
+        *   Options: S1, S2, S3.
+        *   Let's try placing them on **S1**.
+        *   S1 now holds B8, B10, B12. (3 books, Cap 4).
+        *   S1 is Special. OK.
+        *   S1 is Normal size. Books are Normal. OK.
+        *   B11 (Chemistry) cannot go on S1 (Series rule).
+
+    *   **Step 2: Place B11 (Chemistry)**
+        *   Needs a shelf with Chemistry topic.
+        *   Cannot be S1 (Series rule).
+        *   Remaining shelves: S2, S3, S4, S5.
+        *   B11 is Normal, not Rare.
+        *   Let's look at other constraints first to see what's left.
+
+    *   **Step 3: Place Biology Books (B2, B3, B5, B6, B9)**
+        *   B3 (Large, Rare), B6 (Large), B9 (Large) need Oversized.
+        *   B5 (Rare) needs Special.
+        *   B2 (Normal) needs nothing specific.
+        *   Oversized Shelves: S2, S3, S5.
+        *   Special Oversized Shelves: S2, S3.
+        *   B3 and B5 must be on S2 or S3.
+        *   B6 and B9 must be on S2, S3, or S5.
+        *   If we put B3 and B5 on S2 (Cap 4):
+            *   S2 holds B3, B5.
+            *   Can we add B6 or B9? Yes, S2 is Oversized.
+            *   Let's put B3, B5, B6 on S2. (3 books).
+            *   Remaining Biology: B2, B9.
+            *   B9 is Large. Needs Oversized.
+            *   B2 is Normal.
+            *   Can B9 and B2 go on S3 (Cap 3, Oversized, Special)?
+            *   Yes. S3 holds B9, B2. (2 books).
+            *   Check S3: Oversized (OK for B9), Special (OK for B2? B2 is not rare, so Special is fine, just not required).
+            *   Check S2: Oversized (OK for B3, B6), Special (OK for B3, B5).
+            *   This works for Biology.
+            *   Shelves used for Biology: S2, S3.
+
+    *   **Step 4: Place Physics Books (B1, B4, B7)**
+        *   B1 (Rare) needs Special.
+        *   B4, B7 (Normal) need nothing.
+        *   Remaining Shelves: S4, S5. (S1 has Series1, S2/S3 have Biology).
+        *   Wait, S1 has 1 spot left (Cap 4, used 3). But S1 has Series1 books. Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+        *   B1, B4, B7 do not belong to a series. So they **cannot** go on S1.
+        *   So Physics books must go to S4 or S5.
+        *   S4: Cap 1, Special, Normal.
+        *   S5: Cap 3, General, Oversized.
+        *   B1 is Rare, so it MUST be on a Special shelf.
+        *   S5 is General. So B1 **cannot** go on S5.
+        *   Therefore, B1 **must** go on S4.
+        *   S4 holds B1. (1 book, Cap 1). Full.
+        *   Remaining Physics books: B4, B7.
+        *   They must go on a shelf with Physics topic.
+        *   Available shelves: S5.
+        *   S5 is General, Oversized, Cap 3.
+        *   B4, B7 are Normal, not Rare.
+        *   Can they go on S5?
+        *   Topic: S5 is empty, so we assign them. Topic Physics. Compatible.
+        *   Size: Normal books on Oversized shelf. OK.
+        *   Collection: General. OK (not rare).
+        *   Capacity: 2 books <= 3. OK.
+        *   So S5 holds B4, B7.
+
+    *   **Step 5: Place B11 (Chemistry)**
+        *   We have placed:
+            *   S1: B8, B10, B12 (Series1)
+            *   S2: B3, B5, B6 (Biology)
+            *   S3: B2, B9 (Biology)
+            *   S4: B1 (Physics)
+            *   S5: B4, B7 (Physics)
+        *   Where does B11 go?
+        *   B11 is Chemistry.
+        *   S1 is full of Series1 books. B11 is not Series1. Cannot go on S1.
+        *   S2, S3 have Biology books. B11 is Chemistry. Incompatible topic.
+        *   S4 has Physics. Incompatible.
+        *   S5 has Physics. Incompatible.
+        *   **Problem:** B11 has nowhere to go.
+
+    *   **Re-evaluating the assignment:**
+        *   The bottleneck is B11. It needs a Chemistry shelf that does *not* contain Series1 books.
+        *   This implies we need **two** shelves for Chemistry: one for Series1, one for B11.
+        *   Or, can B11 join the Series1 shelf? No, Rule 7 forbids non-series books on series shelves.
+        *   So we need a second Chemistry shelf.
+        *   Which shelves are available for Chemistry?
+        *   S1, S2, S3, S4, S5.
+        *   S2, S3 are Oversized. S1, S4 are Normal. S5 is Oversized.
+        *   Chemistry books (B8, B10, B11, B12) are all Normal size.
+        *   So they can go on Normal or Oversized shelves.
+        *   B12 is Rare, so the Series1 shelf must be Special.
+        *   B11 is not Rare, so its shelf can be General or Special.
+        *   Let's try to free up a shelf for B11.
+        *   Currently, Biology takes S2 and S3. Physics takes S4 and S5. Series1 takes S1.
+        *   We have 5 shelves and 5 groups (Biology, Physics, Series1, B11, ... wait, B11 is part of Chemistry group but separated).
+        *   Essentially we have 4 "clusters":
+            1.  Biology (5 books)
+            2.  Physics (3 books)
+            3.  Series1 (3 books)
+            4.  B11 (1 book)
+        *   We have 5 shelves.
+        *   Can we merge any clusters?
+            *   Biology and Physics? No, incompatible topics.
+            *   Biology and Series1? No, incompatible topics.
+            *   Physics and Series1? No, incompatible topics.
+            *   Physics and B11? No, incompatible topics.
+            *   Series1 and B11? No, Rule 7.
+        *   So we need 4 distinct shelves for these 4 clusters.
+        *   We have 5 shelves. So one shelf will be empty or we can split a cluster.
+        *   Let's check capacities again.
+            *   Biology (5 books): Needs 2 shelves if max cap is 4? Or 1 shelf if cap >= 5? Max cap is 4. So Biology needs at least 2 shelves.
+            *   Physics (3 books): Can fit in 1 shelf (Cap 3 or 4).
+            *   Series1 (3 books): Can fit in 1 shelf (Cap 3 or 4).
+            *   B11 (1 book): Can fit in 1 shelf.
+        *   Total shelves needed: 2 (Biology) + 1 (Physics) + 1 (Series1) + 1 (B11) = 5 shelves.
+        *   We have exactly 5 shelves. So **every shelf must be used**, and we cannot split any cluster further than necessary, nor can we merge clusters.
+        *   This means:
+            *   2 Shelves for Biology.
+            *   1 Shelf for Physics.
+            *   1 Shelf for Series1.
+            *   1 Shelf for B11.
+
+    *   **Let's re-assign based on this strict 1-to-1 mapping of clusters to shelves (mostly).**
+
+    *   **Cluster: Series1 (B8, B10, B12)**
+        *   Needs Special. Cap >= 3.
+        *   Candidates: S1 (4, Sp, Norm), S2 (4, Sp, Ov), S3 (3, Sp, Ov), S4 (1, Sp, Norm - Too Small).
+        *   So Series1 is on S1, S2, or S3.
+
+    *   **Cluster: B11 (B11)**
+        *   Needs Chemistry. Cap >= 1.
+        *   Can be General or Special.
+        *   Candidates: S1, S2, S3, S4, S5.
+        *   Cannot be the same as Series1 shelf.
+
+    *   **Cluster: Physics (B1, B4, B7)**
+        *   B1 is Rare -> Needs Special.
+        *   So the Physics shelf MUST be Special.
+        *   Cap >= 3.
+        *   Candidates: S1 (4, Sp), S2 (4, Sp), S3 (3, Sp). (S4 is cap 1, too small for 3 books).
+        *   So Physics is on S1, S2, or S3.
+
+    *   **Cluster: Biology (B2, B3, B5, B6, B9)**
+        *   Needs 2 shelves.
+        *   B3, B6, B9 are Large -> Need Oversized.
+        *   B3, B5 are Rare -> Need Special.
+        *   So at least one shelf must be Oversized + Special.
+        *   Actually, since B3, B6, B9 are all Large, they all need Oversized shelves.
+        *   If we split Biology into two shelves, say Sh_B1 and Sh_B2.
+        *   Sh_B1 and Sh_B2 must both be Oversized?
+            *   If a shelf holds a Large book, it must be Oversized.
+            *   If we put B3, B6, B9 on different shelves, those shelves must be Oversized.
+            *   Can we put all Large books on one shelf?
+                *   B3, B6, B9 are 3 books.
+                *   If they are on one shelf, that shelf must be Oversized.
+                *   If that shelf also holds B5 (Rare), it must be Special.
+                *   So one Biology shelf is Oversized + Special.
+                *   The other Biology shelf holds the remaining book(s).
+                *   If the remaining book is B2 (Normal), the second shelf doesn't need to be Oversized or Special.
+                *   If the remaining book is B5 (Rare), the second shelf needs to be Special.
+                *   If the remaining book is B6 (Large), the second shelf needs to be Oversized.
+
+    *   **Let's try to fit this into the specific shelves:**
+        *   Shelves:
+            *   S1: Cap 4, Special, Normal
+            *   S2: Cap 4, Special, Oversized
+            *   S3: Cap 3, Special, Oversized
+            *   S4: Cap 1, Special, Normal
+            *   S5: Cap 3, General, Oversized
+
+        *   **Physics (B1, B4, B7):**
+            *   Needs Special, Cap >= 3.
+            *   Options: S1, S2, S3.
+            *   Let's tentatively assign Physics to **S1**.
+            *   S1 holds B1, B4, B7. (3 books).
+            *   S1 is Special (OK for B1).
+            *   S1 is Normal (OK for all).
+
+        *   **Series1 (B8, B10, B12):**
+            *   Needs Special, Cap >= 3.
+            *   Options: S2, S3. (S1 is taken).
+            *   Let's tentatively assign Series1 to **S2**.
+            *   S2 holds B8, B10, B12. (3 books).
+            *   S2 is Special (OK for B12).
+            *   S2 is Oversized (OK for Normal books).
+
+        *   **B11 (B11):**
+            *   Needs Chemistry.
+            *   Options: S3, S4, S5. (S1, S2 taken).
+            *   S3 is Special, Oversized.
+            *   S4 is Special, Normal.
+            *   S5 is General, Oversized.
+            *   B11 is Normal, not Rare.
+            *   Let's tentatively assign B11 to **S4**.
+            *   S4 holds B11. (1 book).
+            *   S4 is Special (OK).
+            *   S4 is Normal (OK).
+
+        *   **Biology (B2, B3, B5, B6, B9):**
+            *   Remaining Shelves: S3, S5.
+            *   S3: Cap 3, Special, Oversized.
+            *   S5: Cap 3, General, Oversized.
+            *   We need to fit 5 books into S3 and S5.
+            *   Constraints:
+                *   B3, B6, B9 (Large) must be on Oversized shelves. Both S3 and S5 are Oversized. OK.
+                *   B3, B5 (Rare) must be on Special shelves.
+                *   S3 is Special. S5 is General.
+                *   Therefore, **B3 and B5 MUST be on S3**.
+                *   S3 holds B3, B5.
+                *   Can S3 hold more? Cap 3.
+                *   Remaining Biology books: B2, B6, B9.
+                *   B6, B9 are Large. Must be on Oversized. S5 is Oversized.
+                *   B2 is Normal. Can be on S5.
+                *   So S5 must hold B6, B9, and possibly B2.
+                *   Let's check S3 capacity. S3 holds B3, B5. (2 books). Cap 3.
+                *   Can we put B2 on S3?
+                    *   B2 is Normal. S3 is Oversized. OK.
+                    *   B2 is not Rare. S3 is Special. OK.
+                    *   If we put B2 on S3, S3 holds B3, B5, B2. (3 books). Full.
+                    *   Then S5 holds B6, B9. (2 books).
+                    *   S5 is General. B6, B9 are not Rare. OK.
+                    *   S5 is Oversized. B6, B9 are Large. OK.
+                    *   This works!
+
+    *   **Final Assignment Check:**
+        *   **S1 (Cap 4, Special, Normal):**
+            *   Books: B1 (Physics, Rare), B4 (Optics), B7 (Physics).
+            *   Topic: Physics/Optics (Compatible).
+            *   Capacity: 3 <= 4. OK.
+            *   Size: All Normal. Shelf Normal. OK.
+            *   Collection: Special. B1 is Rare. OK.
+            *   Series: None. OK.
+        *   **S2 (Cap 4, Special, Oversized):**
+            *   Books: B8 (OrgChem, Ser1), B10 (Chem, Ser1), B12 (OrgChem, Rare, Ser1).
+            *   Topic: Chemistry/OrgChem (Compatible).
+            *   Capacity: 3 <= 4. OK.
+            *   Size: All Normal. Shelf Oversized. OK.
+            *   Collection: Special. B12 is Rare. OK.
+            *   Series: All Series1. Shelf only has Series1 books. OK.
+        *   **S3 (Cap 3, Special, Oversized):**
+            *   Books: B3 (Gen, Large, Rare), B5 (Bio, Rare), B2 (Gen).
+            *   Topic: Genetics/Biology (Compatible).
+            *   Capacity: 3 <= 3. OK.
+            *   Size: B3 is Large. Shelf Oversized. OK. B2, B5 Normal. OK.
+            *   Collection: Special. B3, B5 are Rare. OK.
+            *   Series: None. OK.
+        *   **S4 (Cap 1, Special, Normal):**
+            *   Books: B11 (OrgChem).
+            *   Topic: OrganicChemistry.
+            *   Capacity: 1 <= 1. OK.
+            *   Size: Normal. Shelf Normal. OK.
+            *   Collection: Special. B11 not Rare. OK.
+            *   Series: None. OK.
+        *   **S5 (Cap 3, General, Oversized):**
+            *   Books: B6 (Gen, Large), B9 (MolBio, Large).
+            *   Topic: Genetics/MolecularBiology (Compatible, parent Biology).
+            *   Capacity: 2 <= 3. OK.
+            *   Size: B6, B9 Large. Shelf Oversized. OK.
+            *   Collection: General. B6, B9 not Rare. OK.
+            *   Series: None. OK.
+
+    *   **All Books Assigned?**
+        *   B1: S1
+        *   B2: S3
+        *   B3: S3
+        *   B4: S1
+        *   B5: S3
+        *   B6: S5
+        *   B7: S1
+        *   B8: S2
+        *   B9: S5
+        *   B10: S2
+        *   B11: S4
+        *   B12: S2
+        *   All 12 books assigned.
+
+    *   **All Rules Checked?**
+        *   Rule 1: Yes.
+        *   Rule 2: Yes.
+        *   Rule 3:
+            *   S1: Physics, Optics (Parent Physics). OK.
+            *   S2: OrgChem, Chem (Parent Chemistry). OK.
+            *   S3: Gen, Bio (Parent Biology). OK.
+            *   S4: OrgChem. OK.
+            *   S5: Gen, MolBio (Parent Biology). OK.
+        *   Rule 4: Capacities respected.
+        *   Rule 5: Large books (B3, B6, B9) on Oversized shelves (S3, S5, S5). OK.
+        *   Rule 6: Rare books (B1, B3, B5, B12) on Special shelves (S1, S3, S3, S2). OK.
+        *   Rule 7: Series1 (B8, B10, B12) on S2. S2 contains only Series1 books. OK.
+        *   Rule 9: Topics correct.
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S1 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S2 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S2 .
+```
