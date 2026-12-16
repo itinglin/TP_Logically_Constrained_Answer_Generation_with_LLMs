@@ -1,0 +1,616 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Shelves:**
+    *   **S1**: Oversized, Special, Cap 4.
+    *   **S2**: Normal, Special, Cap 5.
+    *   **S3**: Oversized, Special, Cap 1.
+    *   **S4**: Normal, Special, Cap 2.
+    *   **S5**: Oversized, General, Cap 3.
+    *   **S6**: Normal, Special, Cap 2.
+    *   **S7**: Oversized, General, Cap 2.
+    *   **S8**: Normal, Special, Cap 5.
+    *   **S9**: Oversized, Special, Cap 5.
+    *   **S10**: Oversized, General, Cap 1.
+
+2.  **Analyze Books and Constraints:**
+    *   **Rare Books** (Must be on Special shelves): B2 (Mech), B12 (OrgChem), B28 (Chem), B29 (Chem), B8 (Opt, Series4), B18 (Mech, Series3).
+    *   **Large Books** (Must be on Oversized shelves): B3 (OrgChem), B16 (OrgChem), B21 (OrgChem), B22 (Chem), B23 (Chem), B19 (Gen, Series2).
+    *   **Series Constraints:**
+        *   **Series1**: B1 (MolBio), B9 (MolBio). Must be on same shelf. Topic: Biology/MolBio.
+        *   **Series2**: B19 (Gen, Large), B20 (Bio). Must be on same shelf. Topic: Biology/Gen. B19 is Large -> Shelf must be Oversized.
+        *   **Series3**: B18 (Mech, Rare), B26 (Phys). Must be on same shelf. Topic conflict? Rule 3 says books on same shelf must have compatible topics. Mechanics (Parent Physics) and Physics (Parent Physics). They share the same parent (Physics). So they are compatible. B18 is Rare -> Shelf must be Special.
+        *   **Series4**: B5 (Phys), B25 (Opt), B8 (Opt, Rare). Must be on same shelf. Topics: Physics, Optics (Parent Physics), Optics. All compatible (same parent Physics). B8 is Rare -> Shelf must be Special.
+
+3.  **Placement Strategy:**
+
+    *   **Series3 (B18, B26):**
+        *   B18 is Rare -> Special Shelf.
+        *   B18 is Mechanics, B26 is Physics. Compatible.
+        *   Available Special Shelves: S1, S2, S3, S4, S6, S8, S9.
+        *   Let's tentatively place them on **S6** (Cap 2, Special, Normal).
+        *   Check: B18 (Normal size? Not marked Large, so Normal). B26 (Normal). S6 is Normal. OK.
+        *   *Assignment: B18, B26 -> S6.*
+
+    *   **Series4 (B5, B25, B8):**
+        *   B8 is Rare -> Special Shelf.
+        *   B5 (Phys), B25 (Opt), B8 (Opt). Compatible.
+        *   Count: 3 books.
+        *   Available Special Shelves with Cap >= 3: S1 (Cap 4), S2 (Cap 5), S8 (Cap 5), S9 (Cap 5).
+        *   Let's place them on **S1** (Cap 4, Special, Oversized).
+        *   *Assignment: B5, B25, B8 -> S1.*
+
+    *   **Series2 (B19, B20):**
+        *   B19 is Large -> Oversized Shelf.
+        *   B19 is Genetics, B20 is Biology. Compatible.
+        *   Available Oversized Shelves: S1 (Full? No, 3/4 used), S3 (Cap 1, too small), S5 (General), S7 (General), S9 (Special, Cap 5), S10 (General, Cap 1).
+        *   Can we use S1? S1 has B5, B25, B8 (Series4). Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   B19 and B20 belong to Series2.
+            *   B5, B25, B8 belong to Series4.
+            *   Can they share a shelf? Rule 7 says "All books of a series must be stored on the same shelf." It does *not* explicitly forbid mixing different series on the same shelf, *unless* the rule "A shelf that holds a book of a series may only hold books that belong to a series" is interpreted strictly.
+            *   Interpretation: If a shelf has *any* series book, it cannot have *non-series* books. It doesn't say it can't have books from *other* series. However, usually "shelved together" implies exclusivity or at least grouping. Let's look closer. "All books of a series must be stored on the same shelf." This is a constraint on the series members. "A shelf that holds a book of a series may only hold books that belong to a series." This means if Book X (Series A) is on Shelf Y, then every book on Shelf Y must have a `:series` property. It does not say they must be the *same* series.
+            *   So, can Series2 and Series4 share S1?
+                *   S1 has B5 (Series4), B25 (Series4), B8 (Series4).
+                *   If we add B19 (Series2), B20 (Series2), all books on S1 have a series.
+                *   Topics: S1 currently has Physics/Optics. B19 is Genetics, B20 is Biology.
+                *   Rule 3: Topics on same shelf must be compatible.
+                *   Physics/Optics (Parent Physics) vs Genetics/Biology (Parent Biology).
+                *   Are Physics and Biology compatible? No. They are distinct top-level topics.
+                *   Therefore, **Series2 cannot go on S1**.
+        *   We need an Oversized Shelf with compatible topics (Biology/Genetics).
+        *   Available Oversized Shelves: S3 (Cap 1 - too small for 2 books), S5 (General), S7 (General), S9 (Special), S10 (General, Cap 1).
+        *   S5, S7, S10 are General. S9 is Special.
+        *   Series2 books are not rare. So they can go on General or Special.
+        *   Let's look at remaining books to see where they fit.
+
+    *   **Remaining Books:**
+        *   **Rare:** B2 (Mech), B12 (OrgChem), B28 (Chem), B29 (Chem).
+        *   **Large (Non-Rare):** B3 (OrgChem), B16 (OrgChem), B21 (OrgChem), B22 (Chem), B23 (Chem).
+        *   **Standard (Non-Rare, Non-Large):**
+            *   B4 (Opt), B10 (Opt), B11 (Opt)
+            *   B1 (MolBio, Ser1), B9 (MolBio, Ser1), B13 (MolBio)
+            *   B6 (OrgChem), B14 (OrgChem), B24 (OrgChem)
+            *   B7 (InorgChem), B15 (Chem), B27 (Chem)
+            *   B17 (Gen)
+            *   B30 (Phys)
+
+    *   **Grouping by Topic Compatibility:**
+        *   **Biology Group** (Biology, MolBio, Genetics):
+            *   Series1: B1, B9 (MolBio).
+            *   Series2: B19 (Gen, Large), B20 (Bio).
+            *   Others: B13 (MolBio), B17 (Gen).
+            *   Total Bio-related books: B1, B9, B13, B17, B19, B20. (6 books).
+            *   B19 is Large -> Needs Oversized.
+            *   B1, B9 are Series1 -> Must be together.
+            *   B19, B20 are Series2 -> Must be together.
+            *   Can we put all Bio books on one shelf?
+                *   Need Oversized.
+                *   Capacity needed: 6.
+                *   Available Oversized Shelves: S1 (Cap 4, occupied by Phys/Opt), S3 (Cap 1), S5 (Cap 3), S7 (Cap 2), S9 (Cap 5), S10 (Cap 1).
+                *   None of the available Oversized shelves have capacity 6.
+                *   So Bio books must be split.
+            *   Let's separate Series1 and Series2.
+            *   **Series2 (B19, B20)**: Needs Oversized. Cap 2.
+                *   Options: S5 (Gen, Cap 3), S7 (Gen, Cap 2), S9 (Spec, Cap 5), S1 (Spec, Cap 4 - but topic conflict), S3 (Cap 1 - no), S10 (Cap 1 - no).
+                *   Let's try **S7** (Oversized, General, Cap 2).
+                *   B19 (Gen), B20 (Bio). Compatible.
+                *   *Assignment: B19, B20 -> S7.*
+            *   **Series1 (B1, B9)**: Needs shelf for MolBio.
+                *   Can they join other Bio books?
+                *   Remaining Bio books: B13 (MolBio), B17 (Gen).
+                *   Total Bio books left: B1, B9, B13, B17. (4 books).
+                *   They don't need to be on an Oversized shelf (none are Large).
+                *   They don't need to be Special (none are Rare).
+                *   Can they go on a Normal shelf?
+                *   Available Normal Shelves: S2 (Spec, Cap 5), S4 (Spec, Cap 2), S6 (Spec, Cap 2 - occupied by Ser3), S8 (Spec, Cap 5).
+                *   Wait, S6 is occupied by B18, B26 (Phys).
+                *   So available Normal Shelves for Bio: S2, S4, S8.
+                *   We need capacity 4.
+                *   S2 (Cap 5) or S8 (Cap 5) works.
+                *   Let's put **B1, B9, B13, B17** on **S2** (Special, Cap 5).
+                *   Check Rule 7: Shelf holds Series1 books. Are all books on S2 belonging to a series?
+                    *   B1 (Ser1), B9 (Ser1).
+                    *   B13 (No series), B17 (No series).
+                    *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+                    *   S2 holds B1 (Series). Therefore, S2 can *only* hold books that belong to a series.
+                    *   B13 and B17 do *not* belong to a series.
+                    *   **Conflict!**
+                *   So, Series1 books cannot share a shelf with non-series books.
+                *   This means **B1 and B9 must be on a shelf with ONLY series books.**
+                *   Do we have other series books to join them?
+                *   Series2 is on S7. Series3 on S6. Series4 on S1.
+                *   Can Series1 join Series2, 3, or 4?
+                    *   Series1 (Bio) + Series2 (Bio): Compatible topics.
+                    *   Can we put Series1 (B1, B9) on S7 with Series2 (B19, B20)?
+                        *   S7 Cap 2. Currently has B19, B20. Full.
+                        *   S7 is Cap 2. Cannot add B1, B9.
+                    *   Can we move Series2?
+                        *   Series2 needs Oversized.
+                        *   If we put Series1 and Series2 together, we need an Oversized shelf with Cap >= 4.
+                        *   Options: S1 (Cap 4, but Phys/Opt topic), S9 (Cap 5, Special), S5 (Cap 3, too small), S7 (Cap 2, too small).
+                        *   Only **S9** (Oversized, Special, Cap 5) is a candidate for combined Bio series.
+                        *   Let's try moving Series2 and Series1 to **S9**.
+                        *   Books: B1 (MolBio), B9 (MolBio), B19 (Gen, Large), B20 (Bio).
+                        *   Topics: MolBio, Gen, Bio. All compatible (Parent Biology).
+                        *   Sizes: B19 is Large. S9 is Oversized. OK.
+                        *   Rarity: None rare. S9 is Special. OK (Rare *must* be Special, Non-rare *can* be Special).
+                        *   Series Rule: All books on S9 belong to a series (Ser1 or Ser2). OK.
+                        *   Capacity: 4 books <= Cap 5. OK.
+                        *   *Assignment: B1, B9, B19, B20 -> S9.*
+
+    *   **Re-evaluating Remaining Books:**
+        *   **Placed:**
+            *   S1: B5, B25, B8 (Series4, Phys/Opt, Special, Oversized). Cap 4. 3 books used. 1 slot left.
+            *   S6: B18, B26 (Series3, Phys/Mech, Special, Normal). Cap 2. Full.
+            *   S9: B1, B9, B19, B20 (Series1+2, Bio, Special, Oversized). Cap 5. 4 books used. 1 slot left.
+        *   **Remaining Books:**
+            *   **Rare:** B2 (Mech), B12 (OrgChem), B28 (Chem), B29 (Chem).
+            *   **Large (Non-Rare):** B3 (OrgChem), B16 (OrgChem), B21 (OrgChem), B22 (Chem), B23 (Chem).
+            *   **Standard:**
+                *   Opt: B4, B10, B11.
+                *   MolBio: B13.
+                *   OrgChem: B6, B14, B24.
+                *   InorgChem: B7.
+                *   Chem: B15, B27.
+                *   Gen: B17.
+                *   Phys: B30.
+
+        *   **Constraint Check on S1 (Phys/Opt):**
+            *   S1 is Special, Oversized, Cap 4. Has 1 slot left.
+            *   Can we add a book to S1?
+            *   Rule 7: S1 has Series4 books. Any new book must belong to a series.
+            *   Remaining books with series: None. All remaining books are non-series.
+            *   Therefore, **S1 cannot accept any more books.**
+            *   S1 is effectively "closed" to non-series books.
+            *   So S1 holds exactly: B5, B25, B8.
+
+        *   **Constraint Check on S9 (Bio):**
+            *   S9 is Special, Oversized, Cap 5. Has 1 slot left.
+            *   Rule 7: S9 has Series1 and Series2 books. Any new book must belong to a series.
+            *   Remaining books with series: None.
+            *   Therefore, **S9 cannot accept any more books.**
+            *   S9 holds exactly: B1, B9, B19, B20.
+
+        *   **Constraint Check on S6 (Phys/Mech):**
+            *   S6 is Special, Normal, Cap 2. Full (B18, B26).
+            *   Closed.
+
+    *   **Now we must place the remaining 21 books on the remaining shelves:**
+        *   **Remaining Shelves:**
+            *   S2: Normal, Special, Cap 5.
+            *   S3: Oversized, Special, Cap 1.
+            *   S4: Normal, Special, Cap 2.
+            *   S5: Oversized, General, Cap 3.
+            *   S7: Oversized, General, Cap 2.
+            *   S8: Normal, Special, Cap 5.
+            *   S10: Oversized, General, Cap 1.
+
+        *   **Remaining Books by Category:**
+            *   **Rare (Must be Special):**
+                *   B2 (Mech)
+                *   B12 (OrgChem)
+                *   B28 (Chem)
+                *   B29 (Chem)
+            *   **Large (Must be Oversized):**
+                *   B3 (OrgChem)
+                *   B16 (OrgChem)
+                *   B21 (OrgChem)
+                *   B22 (Chem)
+                *   B23 (Chem)
+            *   **Standard:**
+                *   Opt: B4, B10, B11
+                *   MolBio: B13
+                *   OrgChem: B6, B14, B24
+                *   InorgChem: B7
+                *   Chem: B15, B27
+                *   Gen: B17
+                *   Phys: B30
+
+        *   **Analyzing Large Books:**
+            *   B3, B16, B21 (OrgChem)
+            *   B22, B23 (Chem)
+            *   These 5 books MUST be on Oversized shelves.
+            *   Available Oversized Shelves:
+                *   S3 (Special, Cap 1)
+                *   S5 (General, Cap 3)
+                *   S7 (General, Cap 2)
+                *   S10 (General, Cap 1)
+                *   (S1, S9 are full/closed to non-series).
+            *   Total Capacity of Available Oversized Shelves: 1 + 3 + 2 + 1 = 7 slots.
+            *   We have 5 Large books.
+            *   We also have Rare books that might need Oversized shelves if they are Large?
+                *   B2 (Mech) - Not marked Large. Normal.
+                *   B12 (OrgChem) - Not marked Large. Normal.
+                *   B28 (Chem) - Not marked Large. Normal.
+                *   B29 (Chem) - Not marked Large. Normal.
+            *   So Rare books don't *require* Oversized shelves.
+            *   However, Large books *require* Oversized shelves.
+            *   Let's see if we can fit the 5 Large books into S3, S5, S7, S10.
+            *   **Topic Constraints for Oversized Shelves:**
+                *   S3 (Cap 1): Can hold 1 Large book.
+                *   S5 (Cap 3): Can hold up to 3 Large books.
+                *   S7 (Cap 2): Can hold up to 2 Large books.
+                *   S10 (Cap 1): Can hold 1 Large book.
+            *   Total Large slots: 7. We have 5 Large books. This is feasible capacity-wise.
+            *   **Topic Compatibility:**
+                *   Large OrgChem: B3, B16, B21.
+                *   Large Chem: B22, B23.
+                *   Note: OrganicChemistry and Chemistry are compatible (Parent Chemistry).
+                *   So OrgChem and Chem books can share a shelf.
+                *   Can we put all 5 Large books on one shelf?
+                    *   Max Cap is S5 (3). No.
+                    *   So they must be split.
+                *   Let's distribute:
+                    *   **S5 (Cap 3, General)**: Put 3 Large OrgChem books? B3, B16, B21.
+                        *   Topic: OrgChem. Compatible.
+                        *   Size: Large. S5 is Oversized. OK.
+                        *   Rarity: Not Rare. S5 is General. OK.
+                        *   Series: None. S5 has no series books. OK.
+                        *   *Assignment: B3, B16, B21 -> S5.*
+                    *   **S7 (Cap 2, General)**: Put 2 Large Chem books? B22, B23.
+                        *   Topic: Chem. Compatible.
+                        *   Size: Large. S7 is Oversized. OK.
+                        *   Rarity: Not Rare. S7 is General. OK.
+                        *   Series: None. S7 has no series books. OK.
+                        *   *Assignment: B22, B23 -> S7.*
+                    *   **S3 (Cap 1, Special)**: Empty so far.
+                    *   **S10 (Cap 1, General)**: Empty so far.
+
+        *   **Placing Rare Books:**
+            *   Rare books must be on Special shelves.
+            *   Available Special Shelves:
+                *   S2 (Normal, Cap 5)
+                *   S3 (Oversized, Cap 1)
+                *   S4 (Normal, Cap 2)
+                *   S8 (Normal, Cap 5)
+                *   (S1, S6, S9 are full).
+            *   Rare Books:
+                *   B2 (Mech)
+                *   B12 (OrgChem)
+                *   B28 (Chem)
+                *   B29 (Chem)
+            *   Let's look at topics.
+                *   B2 is Mechanics.
+                *   B12 is OrgChem.
+                *   B28, B29 are Chem.
+            *   Mechanics (Parent Physics) is NOT compatible with Chemistry (Parent Chemistry).
+            *   So B2 cannot share a shelf with B12, B28, or B29.
+            *   B2 must be on a shelf with only Physics-compatible topics (or alone).
+            *   B12, B28, B29 are Chemistry-compatible. They can share.
+
+            *   **Placement of B2 (Mech):**
+                *   Needs a Special shelf.
+                *   Cannot mix with Chem books.
+                *   Can it mix with other Phys books?
+                *   Remaining Phys books: B30 (Phys, Standard).
+                *   Remaining Opt books: B4, B10, B11 (Opt, Standard).
+                *   Opt and Mech are compatible (Parent Physics).
+                *   So B2 can go with B30, B4, B10, B11.
+                *   Where to put them?
+                *   Special Shelves available: S2, S4, S8, S3.
+                *   S3 is Oversized Cap 1.
+                *   S4 is Normal Cap 2.
+                *   S2 is Normal Cap 5.
+                *   S8 is Normal Cap 5.
+                *   Let's try to group B2 with some Phys/Opt books on a Special shelf.
+                *   Let's use **S4** (Cap 2, Special, Normal).
+                    *   Put B2 (Mech) and B30 (Phys)?
+                    *   Topics: Mech, Phys. Compatible.
+                    *   Sizes: Normal. S4 Normal. OK.
+                    *   *Assignment: B2, B30 -> S4.*
+
+            *   **Placement of B12, B28, B29 (Chem/OrgChem):**
+                *   Needs Special shelf.
+                *   Can they share with other Chem/OrgChem books?
+                *   Remaining Chem/OrgChem books:
+                    *   Standard OrgChem: B6, B14, B24.
+                    *   Standard Chem: B15, B27.
+                    *   Standard InorgChem: B7.
+                    *   (Large ones are on S5, S7).
+                *   Total Chem-group books left: B12 (Rare), B28 (Rare), B29 (Rare), B6, B14, B24, B15, B27, B7. (9 books).
+                *   Available Special Shelves: S2 (Cap 5), S8 (Cap 5), S3 (Cap 1).
+                *   Total Capacity: 5 + 5 + 1 = 11.
+                *   We have 9 books. Fits.
+                *   Check Topic Compatibility:
+                    *   OrgChem, Chem, InorgChem all have Parent Chemistry. Compatible.
+                *   Check Series: None of these have series. So shelves can hold non-series books.
+                *   Check Size: All are Normal size (Large ones already placed).
+                    *   B12, B28, B29 are Normal.
+                    *   B6, B14, B24, B15, B27, B7 are Normal.
+                    *   Shelves S2, S8 are Normal. S3 is Oversized (can hold Normal).
+                *   Let's distribute:
+                    *   **S2 (Cap 5, Special, Normal)**:
+                        *   Put B12, B28, B29 (Rare) + B6, B14.
+                        *   Count: 5.
+                        *   Topics: OrgChem, Chem. Compatible.
+                        *   *Assignment: B12, B28, B29, B6, B14 -> S2.*
+                    *   **S8 (Cap 5, Special, Normal)**:
+                        *   Remaining Chem-group: B24 (OrgChem), B15 (Chem), B27 (Chem), B7 (InorgChem).
+                        *   Count: 4.
+                        *   Topics: OrgChem, Chem, InorgChem. Compatible.
+                        *   *Assignment: B24, B15, B27, B7 -> S8.*
+                    *   **S3 (Cap 1, Special, Oversized)**:
+                        *   Empty.
+                        *   We have 1 slot. Do we have any books left?
+                        *   Let's check remaining books.
+
+        *   **Remaining Books Check:**
+            *   Placed:
+                *   S1: B5, B25, B8
+                *   S2: B12, B28, B29, B6, B14
+                *   S4: B2, B30
+                *   S5: B3, B16, B21
+                *   S6: B18, B26
+                *   S7: B22, B23
+                *   S8: B24, B15, B27, B7
+                *   S9: B1, B9, B19, B20
+            *   Total Placed: 3 + 5 + 2 + 3 + 2 + 2 + 4 + 4 = 25 books.
+            *   Total Books: 30.
+            *   Missing: 5 books.
+            *   Which ones?
+                *   B10 (Opt)
+                *   B11 (Opt)
+                *   B4 (Opt)
+                *   B13 (MolBio)
+                *   B17 (Gen)
+            
+            *   Wait, I missed B4, B10, B11 (Opt) and B13 (MolBio) and B17 (Gen) in my previous grouping.
+            *   Let's re-verify the "Standard" list:
+                *   B4 (Opt), B10 (Opt), B11 (Opt) -> Optics.
+                *   B13 (MolBio) -> MolBio.
+                *   B17 (Gen) -> Genetics.
+            
+            *   Where can these go?
+            *   **B4, B10, B11 (Optics):**
+                *   Compatible with Physics/Mechanics.
+                *   Not Rare. Not Large.
+                *   Can go on General or Special.
+                *   Can they go on S1? No, S1 is closed to non-series.
+                *   Can they go on S4? S4 has B2 (Mech), B30 (Phys). Cap 2. Full.
+                *   Can they go on S6? S6 has B18 (Mech), B26 (Phys). Cap 2. Full.
+                *   Can they go on S9? No, closed to non-series.
+                *   Can they go on S2, S8? Those are Chemistry shelves. Optics (Physics) not compatible with Chemistry.
+                *   Can they go on S5, S7? Those are Chemistry shelves (Large OrgChem/Chem). Optics not compatible.
+                *   Can they go on S3? S3 is Special, Oversized, Cap 1. Empty.
+                    *   Can we put B4 on S3? Yes.
+                    *   But we have 3 Optics books. S3 holds 1.
+                *   Can they go on S10? S10 is General, Oversized, Cap 1. Empty.
+                    *   Can we put B10 on S10? Yes.
+                    *   Still 1 Optics book left (B11).
+            
+            *   **B13 (MolBio) and B17 (Gen):**
+                *   Compatible with Biology.
+                *   Not Rare. Not Large.
+                *   Can they go on S9? No, closed to non-series.
+                *   Can they go on S2, S8? Chemistry. No.
+                *   Can they go on S1, S6? Physics. No.
+                *   Can they go on S5, S7? Chemistry. No.
+                *   Can they go on S4? Physics. No.
+                *   Can they go on S3? S3 is Special.
+                *   Can they go on S10? S10 is General.
+                *   Can they go on S2/S8? No.
+                
+            *   **Problem:**
+                *   We have 5 unplaced books: B4, B10, B11 (Opt/Phys), B13 (Bio), B17 (Bio).
+                *   Available Shelves:
+                    *   S3 (Special, Oversized, Cap 1)
+                    *   S10 (General, Oversized, Cap 1)
+                    *   S2 (Special, Normal, Cap 5) - Full?
+                        *   I put 5 books on S2: B12, B28, B29, B6, B14.
+                        *   Can I rearrange S2 to fit Bio books?
+                        *   S2 is Special. B13, B17 are not Rare. They can go on Special.
+                        *   But S2 currently has Chemistry books.
+                        *   Bio and Chem are NOT compatible.
+                        *   So B13, B17 cannot go on S2 if S2 has Chem books.
+                        *   Could I move Chem books elsewhere?
+                        *   S8 has 4 Chem books. Cap 5.
+                        *   If I move 1 Chem book from S2 to S8, S2 has 1 slot.
+                        *   But B13/B17 are Bio. Still can't mix with Chem.
+                        *   So I need a shelf with NO Chem books for Bio books.
+                        *   Or a shelf with NO Bio books for Chem books.
+                        
+                *   Let's look at the shelves again.
+                    *   S1: Phys/Opt (Series). Closed.
+                    *   S6: Phys/Mech (Series). Closed.
+                    *   S9: Bio (Series). Closed.
+                    *   S5: OrgChem (Large). General.
+                    *   S7: Chem (Large). General.
+                    *   S4: Mech/Phys (Rare/Std). Special.
+                    *   S2: Chem (Rare/Std). Special.
+                    *   S8: Chem (Std). Special.
+                    *   S3: Empty. Special. Oversized. Cap 1.
+                    *   S10: Empty. General. Oversized. Cap 1.
+
+                *   Books to place:
+                    *   B4, B10, B11 (Opt/Phys)
+                    *   B13, B17 (Bio)
+
+                *   B13, B17 (Bio) need a shelf.
+                    *   Cannot be on S1, S6 (Phys).
+                    *   Cannot be on S5, S7, S2, S8, S4 (Chem/Phys).
+                    *   Must be on S3 or S10.
+                    *   S3 Cap 1. S10 Cap 1.
+                    *   We have 2 Bio books.
+                    *   Can they share a shelf?
+                    *   S3 is Cap 1. No.
+                    *   S10 is Cap 1. No.
+                    *   Can they share with each other on a larger shelf?
+                    *   No other shelf has compatible topics (Bio).
+                    *   S9 is Bio, but closed to non-series.
+                    *   **Is there a way to put B13 or B17 on a Series shelf?**
+                    *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+                    *   B13 and B17 do NOT belong to a series.
+                    *   So they CANNOT go on S1, S6, S9.
+                    *   Therefore, B13 and B17 MUST be on a non-series shelf.
+                    *   The only non-series shelves available are S3 and S10 (and the ones I filled, but those have incompatible topics).
+                    *   S3 Cap 1. S10 Cap 1.
+                    *   We have 2 books.
+                    *   One book on S3, one on S10.
+                    *   Let's say B13 -> S3, B17 -> S10.
+                    *   This works for Bio books.
+
+                *   Now, where do B4, B10, B11 (Opt/Phys) go?
+                    *   They are Opt/Phys.
+                    *   Cannot go on S3 (Bio) or S10 (Bio).
+                    *   Cannot go on S5, S7, S2, S8, S4 (Chem).
+                    *   Cannot go on S1, S6, S9 (Closed Series).
+                    *   **There are no shelves left for B4, B10, B11.**
+
+    *   **Is the problem unsolvable?**
+        *   Let's check if I can rearrange to make room.
+        *   The bottleneck is the **Opt/Phys books** (B4, B10, B11, B30) and **Bio books** (B13, B17).
+        *   B30 is placed on S4 (with B2).
+        *   B4, B10, B11 are left.
+        *   B13, B17 are left.
+        *   S3 and S10 are the only "neutral" shelves (empty, small cap).
+        *   S3 (Special, Oversized, Cap 1).
+        *   S10 (General, Oversized, Cap 1).
+        *   We have 5 books that don't fit in the "full" shelves (S1, S6, S9 closed; S2, S4, S5, S7, S8 have incompatible topics or are full).
+        *   Wait, are S2, S4, S5, S7, S8 full?
+            *   S4 (Cap 2): B2, B30. Full.
+            *   S5 (Cap 3): B3, B16, B21. Full.
+            *   S7 (Cap 2): B22, B23. Full.
+            *   S2 (Cap 5): B12, B28, B29, B6, B14. Full.
+            *   S8 (Cap 5): B24, B15, B27, B7. 4 books. 1 slot left.
+        *   Can I put an Opt book on S8?
+            *   S8 has Chem books. Opt (Phys) not compatible with Chem.
+        *   Can I put a Bio book on S8?
+            *   No.
+        *   Can I put a Chem book on S8?
+            *   Yes, but I don't have any Chem books left.
+        
+        *   Can I move books to make room?
+            *   **S8** has 1 slot. Topic: Chem.
+            *   **S4** has 0 slots. Topic: Phys.
+            *   **S5** has 0 slots. Topic: Chem.
+            *   **S7** has 0 slots. Topic: Chem.
+            *   **S2** has 0 slots. Topic: Chem.
+            
+            *   We need to place:
+                *   3 Opt/Phys books (B4, B10, B11).
+                *   2 Bio books (B13, B17).
+            
+            *   We have 2 shelves with 1 slot each (S3, S10).
+            *   And 1 shelf with 1 slot (S8 - but wrong topic).
+            
+            *   Can we free up a slot on a Phys-compatible shelf?
+                *   S1 (Phys/Opt) is full? No, Cap 4, has 3. But closed to non-series.
+                *   S6 (Phys/Mech) is full (Cap 2).
+                *   S4 (Phys) is full (Cap 2).
+                
+                *   Can we move B30 (Phys) from S4 to S1?
+                    *   S1 is closed to non-series. B30 is non-series. No.
+                
+                *   Can we move B2 (Mech, Rare) from S4?
+                    *   B2 is Rare. Must be Special.
+                    *   S4 is Special.
+                    *   If we move B2 to S3 (Special, Cap 1)?
+                    *   S3 becomes B2.
+                    *   S4 becomes empty.
+                    *   Now S4 (Normal, Special, Cap 2) is available for Phys books.
+                    *   Put B30, B4 on S4.
+                    *   S4 is full.
+                    *   We still have B10, B11 (Opt) and B13, B17 (Bio).
+                    *   S10 (General, Oversized, Cap 1) is available.
+                    *   Put B10 on S10.
+                    *   We still have B11 (Opt) and B13, B17 (Bio).
+                    *   S3 is occupied by B2.
+                    *   No more shelves.
+                    
+            *   Can we use S8's slot?
+                *   S8 is Chem.
+                *   We have no Chem books left.
+                *   So S8's slot is useless.
+
+            *   It seems we have **5 books** (B4, B10, B11, B13, B17) and only **2 slots** (S3, S10) that are topic-compatible or neutral, and one slot (S8) that is topic-incompatible.
+            
+            *   Wait, is S10 compatible with Bio?
+                *   S10 is General, Oversized. No topic restriction unless books are there.
+                *   If S10 is empty, it can hold Bio.
+                *   If S3 is empty, it can hold Bio.
+                *   So S3 and S10 can hold B13 and B17.
+                *   That leaves B4, B10, B11 (Opt) with **no shelf**.
+                *   S1 is closed. S6 is full. S4 is full (or can be refilled with 2).
+                *   If we move B2 to S3, S4 frees up.
+                *   S4 can take 2 Opt books (B4, B10).
+                *   S10 can take 1 Bio book (B13).
+                *   S3 has B2.
+                *   Who takes B11 (Opt) and B17 (Bio)?
+                *   No shelves left.
+                
+            *   Total Capacity Check:
+                *   S1: 4 (Used 3, Closed)
+                *   S2: 5 (Used 5)
+                *   S3: 1 (Used 0)
+                *   S4: 2 (Used 2)
+                *   S5: 3 (Used 3)
+                *   S6: 2 (Used 2)
+                *   S7: 2 (Used 2)
+                *   S8: 5 (Used 4)
+                *   S9: 5 (Used 4, Closed)
+                *   S10: 1 (Used 0)
+                
+                *   Total Capacity: 4+5+1+2+3+2+2+5+5+1 = 30.
+                *   Total Books: 30.
+                *   So capacity is exactly enough.
+                
+                *   The issue is **Topic Compatibility** and **Series Closure**.
+                
+                *   Books that MUST go to Phys/Opt shelves:
+                    *   B4, B10, B11 (Opt)
+                    *   B30 (Phys)
+                    *   B2 (Mech)
+                    *   (B5, B25, B8, B18, B26 are already placed).
+                    *   Total Phys/Opt books: 6.
+                    *   Shelves that can hold Phys/Opt:
+                        *   S1 (Cap 4, Closed to non-series). Holds B5, B25, B8.
+                        *   S6 (Cap 2, Closed to non-series). Holds B18, B26.
+                        *   S4 (Cap 2, Special). Can hold non-series.
+                        *   S3 (Cap 1, Special). Can hold non-series.
+                        *   S10 (Cap 1, General). Can hold non-series.
+                        *   S2, S5, S7, S8, S9 are Chem/Bio. Incompatible.
+                        
+                    *   Available slots for Non-Series Phys/Opt books:
+                        *   S4: 2 slots.
+                        *   S3: 1 slot.
+                        *   S10: 1 slot.
+                        *   Total: 4 slots.
+                        
+                    *   Non-Series Phys/Opt books to place:
+                        *   B4, B10, B11, B30, B2.
+                        *   Total: 5 books.
+                        
+                    *   **5 books > 4 slots.**
+                    
+                    *   Therefore, it is impossible to place all Phys/Opt books.
+
+Rule 3 (Topic Compatibility) and Rule 7 (Series Shelf Restriction) create a capacity deficit for Physics/Optics books on non-series shelves.
+
+UNSOLVABLE

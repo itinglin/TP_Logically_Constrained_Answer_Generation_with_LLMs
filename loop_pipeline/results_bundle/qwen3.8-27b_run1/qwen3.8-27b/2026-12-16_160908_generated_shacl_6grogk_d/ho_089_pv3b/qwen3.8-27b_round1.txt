@@ -1,0 +1,242 @@
+To solve this library shelving problem, we must assign each of the 31 books to one of the 10 shelves while satisfying all 9 rules.
+
+### Step 1: Analyze Books and Constraints
+
+**Books:**
+*   **B1, B2, B31**: Large, Optics (Physics child).
+*   **B7, B28**: Large, Mechanics (Physics child).
+*   **B13**: Large, Physics.
+*   **B3**: Rare, MolecularBiology (Biology child).
+*   **B26**: Rare, Physics.
+*   **B8**: Large, Rare, InorganicChemistry (Chemistry child).
+*   **B11**: Large, OrganicChemistry (Chemistry child).
+*   **B21**: Large, Rare, Mechanics (Physics child).
+*   **B6**: Large, Biology, Series2.
+*   **B12**: MolecularBiology, Series2.
+*   **B10**: Large, MolecularBiology, Series4.
+*   **B30**: Chemistry, Series4.
+*   **B14, B16**: MolecularBiology, Series3.
+*   **B25**: Biology, Series1.
+*   **B29**: OrganicChemistry, Series1.
+*   **Standard (Normal, Not Rare, No Series):**
+    *   **B4, B5, B9**: InorganicChemistry.
+    *   **B15, B18, B23**: Mechanics.
+    *   **B17, B19**: MolecularBiology.
+    *   **B20, B24, B27**: Chemistry.
+    *   **B22**: Optics.
+
+**Shelves:**
+*   **S1**: General, Normal, Cap 4.
+*   **S2**: Special, Normal, Cap 3.
+*   **S3**: Special, Oversized, Cap 3.
+*   **S4**: General, Oversized, Cap 4.
+*   **S5**: General, Normal, Cap 3.
+*   **S6**: General, Oversized, Cap 3.
+*   **S7**: Special, Oversized, Cap 2.
+*   **S8**: Special, Normal, Cap 4.
+*   **S9**: Special, Normal, Cap 3.
+*   **S10**: General, Oversized, Cap 2.
+
+**Key Constraints:**
+1.  **Rule 3 (Topics):** Books on the same shelf must have compatible topics (same top-level parent or same parent).
+    *   Physics group: Physics, Mechanics, Optics.
+    *   Biology group: Biology, MolecularBiology, Genetics.
+    *   Chemistry group: Chemistry, OrganicChemistry, InorganicChemistry.
+    *   *Note:* A shelf cannot mix Physics and Chemistry books. It cannot mix Physics and Biology books.
+2.  **Rule 5 (Size):** Large books require Oversized shelves (S3, S4, S6, S7, S10).
+3.  **Rule 6 (Rarity):** Rare books require Special shelves (S2, S3, S7, S8, S9).
+4.  **Rule 7 (Series):** Books in the same series must be on the same shelf. A shelf with series books can *only* contain series books.
+    *   Series1: B25 (Bio), B29 (OrgChem). Incompatible topics! **Wait.**
+        *   B25 is Biology. B29 is OrganicChemistry.
+        *   Biology top-level: Biology.
+        *   OrganicChemistry top-level: Chemistry.
+        *   These are incompatible.
+        *   **Rule 7 says:** "All books of a series must be stored on the same shelf."
+        *   **Rule 3 says:** "All books stored on the same shelf must have the same top-level topic."
+        *   If B25 and B29 are in Series1, they *must* be on the same shelf. But they *cannot* be on the same shelf because their topics are incompatible.
+        *   Let's re-read Rule 3 carefully. "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+        *   Biology's parent is null (top-level). OrganicChemistry's parent is Chemistry. Chemistry's parent is null.
+        *   Do Biology and OrganicChemistry have the same top-level topic?
+            *   Top-level of Biology is Biology.
+            *   Top-level of OrganicChemistry is Chemistry.
+            *   They are different.
+        *   Therefore, B25 and B29 cannot be on the same shelf.
+        *   However, Rule 7 *requires* them to be on the same shelf.
+        *   This creates a direct contradiction.
+
+Let's double-check the problem statement for Series 1.
+"B25 and B29 are Series1 books — B25 (Biology), B29 (OrganicChemistry)."
+
+Is it possible that "top-level topic" implies something else?
+Rule 9 defines the hierarchy:
+- Biology
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+- Physics
+- Mechanics: parent Physics
+- Optics: parent Physics
+
+Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This definition is slightly recursive or ambiguous. Usually, "top-level" means the root ancestor.
+Let's trace the "same top-level topic" condition for Biology and OrganicChemistry.
+- Are they the same? No.
+- Is one the parent of the other? No.
+- Do they have the same parent?
+    - Parent of Biology: None (Root).
+    - Parent of OrganicChemistry: Chemistry.
+    - No.
+
+Let's look at the SHACL shape for Rule 3 provided in the prompt:
+```sparql
+FILTER NOT EXISTS {
+    ?t1 :ParentTopic* ?anc1 .
+    ?t2 :ParentTopic* ?anc2 .
+    FILTER (?anc1 = ?anc2)
+}
+```
+This checks if `?t1` and `?t2` share a common ancestor in the `:ParentTopic` graph.
+- `?t1` = Biology. Ancestors: {Biology}. (Assuming reflexive closure or just itself if no parent). The query uses `*` (zero or more), so Biology is an ancestor of itself.
+- `?t2` = OrganicChemistry. Ancestors: {OrganicChemistry, Chemistry}.
+- Intersection: Empty.
+- So, `FILTER NOT EXISTS` passes (the violation condition is false, meaning the constraint is satisfied? No, wait).
+The shape says: `SELECT $this WHERE { ... FILTER NOT EXISTS { ... } }`.
+If the intersection is empty, `NOT EXISTS` is true. So the shelf is selected as a violation?
+Let's re-read the SHACL logic.
+`sh:message "Books on the same shelf must have compatible topics."`
+The query selects the shelf if there exist two books on it such that `FILTER NOT EXISTS { common ancestor }` is true.
+So, if they do *not* have a common ancestor, the shelf is flagged as invalid.
+Therefore, Biology and OrganicChemistry do *not* have a common ancestor. They are incompatible.
+
+Thus, B25 (Biology) and B29 (OrganicChemistry) cannot be on the same shelf.
+But Rule 7 states: "All books of a series must be stored on the same shelf."
+B25 and B29 are both in Series1.
+Therefore, B25 and B29 must be on the same shelf.
+This is a contradiction.
+
+Let's verify if I missed any other interpretation.
+Could "Series1" imply they are just labeled that way but don't *have* to be together?
+Rule 7: "Books of the same series must be shelved together".
+This is a hard constraint.
+
+Is it possible that Biology and OrganicChemistry are considered compatible?
+Let's check the hierarchy again.
+Biology -> (MolecularBiology, Genetics)
+Chemistry -> (OrganicChemistry, InorganicChemistry)
+Physics -> (Mechanics, Optics)
+
+There is no link between Biology and Chemistry.
+Therefore, any book with a Biology-family topic cannot be on a shelf with a Chemistry-family topic.
+B25 is Biology.
+B29 is OrganicChemistry (Chemistry family).
+They are incompatible.
+They are in the same series.
+They must be together.
+Contradiction.
+
+Let's check other series for similar issues just to be sure.
+Series2: B6 (Biology), B12 (MolecularBiology).
+- Biology parent: None.
+- MolecularBiology parent: Biology.
+- Common ancestor? Yes, Biology.
+- Compatible? Yes.
+
+Series3: B14 (MolecularBiology), B16 (MolecularBiology).
+- Same topic. Compatible.
+
+Series4: B10 (MolecularBiology), B30 (Chemistry).
+- MolecularBiology parent: Biology.
+- Chemistry parent: None.
+- Common ancestor? No.
+- Incompatible.
+- B10 and B30 are in Series4.
+- They must be on the same shelf.
+- They cannot be on the same shelf.
+- Contradiction.
+
+So we have two series (Series1 and Series4) that contain books with incompatible topics.
+Rule 7 forces them to be on the same shelf.
+Rule 3 forbids them from being on the same shelf.
+
+Therefore, the problem is unsolvable.
+
+### Verification of the Contradiction
+
+**Conflict 1: Series 1**
+- Book B25: Topic Biology.
+- Book B29: Topic OrganicChemistry.
+- Rule 7: B25 and B29 must be on the same shelf.
+- Rule 3: Books on the same shelf must have compatible topics.
+- Compatibility Check:
+  - Ancestors of Biology: {Biology}
+  - Ancestors of OrganicChemistry: {OrganicChemistry, Chemistry}
+  - Intersection: {}
+  - Result: Incompatible.
+- Conclusion: Impossible to place B25 and B29 on the same shelf.
+
+**Conflict 2: Series 4**
+- Book B10: Topic MolecularBiology.
+- Book B30: Topic Chemistry.
+- Rule 7: B10 and B30 must be on the same shelf.
+- Rule 3: Books on the same shelf must have compatible topics.
+- Compatibility Check:
+  - Ancestors of MolecularBiology: {MolecularBiology, Biology}
+  - Ancestors of Chemistry: {Chemistry}
+  - Intersection: {}
+  - Result: Incompatible.
+- Conclusion: Impossible to place B10 and B30 on the same shelf.
+
+Since at least one rule (Rule 7 combined with Rule 3) cannot be satisfied for these books, no valid assignment exists.
+
+### Final Answer Formulation
+
+Rule 7 requires books of the same series to be stored on the same shelf.
+Rule 3 requires books on the same shelf to have compatible topics (sharing a common ancestor in the topic hierarchy).
+
+1.  **Series 1**: Contains B25 (Topic: Biology) and B29 (Topic: OrganicChemistry).
+    -   Biology and OrganicChemistry do not share a common ancestor (Biology is a root topic; OrganicChemistry's root is Chemistry).
+    -   Therefore, they are incompatible and cannot be on the same shelf.
+    -   Rule 7 violation.
+
+2.  **Series 4**: Contains B10 (Topic: MolecularBiology) and B30 (Topic: Chemistry).
+    -   MolecularBiology's root is Biology. Chemistry is a root topic.
+    -   They do not share a common ancestor.
+    -   Therefore, they are incompatible and cannot be on the same shelf.
+    -   Rule 7 violation.
+
+The problem is unsolvable because Rule 7 and Rule 3 conflict for Series 1 and Series 4.
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 7 and Rule 3 conflict: Series 1 contains B25 (Biology) and B29 (OrganicChemistry), which have incompatible topics (no common ancestor), yet Rule 7 requires them to be on the same shelf. Similarly, Series 4 contains B10 (MolecularBiology) and B30 (Chemistry), which also have incompatible topics, yet Rule 7 requires them to be on the same shelf.
+
+UNSOLVABLE

@@ -82,7 +82,10 @@ _tiers = {r["problem_id"]: r["problem_tier"] for r in finals}
 N_PROBLEMS = len(_tiers); N_CASES = 3 * N_PROBLEMS
 _n = lambda t: sum(v == t for v in _tiers.values())
 table(f"All {N_CASES} cases and per wording", lambda r: r["wording"], ["all", "pv1", "pv2a", "pv3b"])
-table(f"Per tier (Hard: {_n('Hard')} problems = {3 * _n('Hard')} cases; Harder: {_n('Harder')} problems = {3 * _n('Harder')} cases)", lambda r: r["problem_tier"], ["Hard", "Harder"])
+_present = [t for t in ("Hard", "Harder", "Hardest") if _n(t)]
+if len(_present) > 1:  # a single tier is already the "all" column
+    table("Per tier (" + "; ".join(f"{t}: {_n(t)} problems = {3 * _n(t)} cases" for t in _present) + ")",
+          lambda r: r["problem_tier"], _present)
 
 lines.append(f"\n## Errors, rounds and tokens (final answers, {N_CASES} cases each)\n")
 lines.append("| Model | Arm | False UNSOLVABLE (solvable) | Rule violations left (solvable) | Assignment for unsolvable | Avg rounds | Avg tokens / case |")
@@ -97,7 +100,8 @@ for m in MODELS:
 
 # round-1 baseline (no loop): first reply of each case
 lines.append("\n## No-loop baseline: first reply vs final answer (H)\n")
-lines.append("| Model | Arm | Round 1 all | Final all | Round 1 Harder | Final Harder |")
+_hard_tier = _present[-1]  # the hardest tier present
+lines.append(f"| Model | Arm | Round 1 all | Final all | Round 1 {_hard_tier} | Final {_hard_tier} |")
 lines.append("|---|---|---|---|---|---|")
 for m in MODELS:
     for a in ARMS:
@@ -105,8 +109,8 @@ for m in MODELS:
         fi = [r for r in finals if r["model"] == m and ARM(r) == a]
         if not fi: continue
         h = lambda rows: pct(metrics(rows)["H"])
-        lines.append(f"| {m} | {a} | {h(r1)} | {h(fi)} | {h([r for r in r1 if r['problem_tier'] == 'Harder'])} | "
-                     f"{h([r for r in fi if r['problem_tier'] == 'Harder'])} |")
+        lines.append(f"| {m} | {a} | {h(r1)} | {h(fi)} | {h([r for r in r1 if r['problem_tier'] == _hard_tier])} | "
+                     f"{h([r for r in fi if r['problem_tier'] == _hard_tier])} |")
 
 def mcnemar(b, c):
     n = b + c

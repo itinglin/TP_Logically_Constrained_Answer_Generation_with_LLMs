@@ -1,0 +1,579 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+**Step-by-step Derivation:**
+
+1.  **Analyze Constraints & Groups:**
+    *   **Rule 7 (Series):** Books in the same series must be on the same shelf. Furthermore, a shelf holding a series book can *only* hold series books.
+        *   **Series1:** B8 (OrgChem, Large), B17 (Chem, Normal), B23 (OrgChem, Large). Topics: OrgChem, Chem, OrgChem. All are children of `Chemistry`. Compatible.
+        *   **Series2:** B4 (Biology, Large), B14 (Biology, Normal), B15 (Biology, Normal). Topics: Biology. Compatible.
+        *   **Series3:** B16 (InorgChem, Normal), B19 (Chem, Normal), B27 (OrgChem, Normal). Topics: InorgChem, Chem, OrgChem. All children of `Chemistry`. Compatible.
+        *   **Series4:** B1 (OrgChem, Normal), B5 (Chem, Large), B26 (OrgChem, Normal). Topics: OrgChem, Chem, OrgChem. All children of `Chemistry`. Compatible.
+    *   **Rule 3 (Topic Compatibility):** Non-series books must be grouped with compatible topics.
+        *   **Biology Group:** B6 (MolBio), B7 (MolBio), B13 (MolBio), B9 (Biology, Rare), B25 (Genetics), B29 (Genetics). All children of `Biology` or `Biology` itself. Compatible.
+        *   **Physics Group:** B2 (Optics), B11 (Optics), B12 (Mechanics), B20 (Mechanics), B21 (Optics), B22 (Mechanics), B24 (Physics), B18 (Physics, Large), B28 (Physics, Large), B10 (Optics, Large, Rare). All children of `Physics` or `Physics` itself. Compatible.
+        *   **Chemistry Group (Non-Series):** B3 (InorgChem, Large). This is the only non-series Chemistry book.
+
+2.  **Analyze Shelf Requirements:**
+    *   **Rare Books (Rule 6):** B9 and B10 must be on `:Special` shelves.
+    *   **Large Books (Rule 5):** B3, B4, B5, B8, B10, B18, B23, B28 must be on `:Oversized` shelves.
+    *   **Series Shelves:**
+        *   Series1 (B8, B17, B23): Needs `:Oversized` (for B8, B23).
+        *   Series2 (B4, B14, B15): Needs `:Oversized` (for B4).
+        *   Series3 (B16, B19, B27): No Large books. Any size.
+        *   Series4 (B1, B5, B26): Needs `:Oversized` (for B5).
+    *   **Non-Series Groups:**
+        *   Biology Group (B6, B7, B9, B13, B25, B29): Contains Rare B9 -> Needs `:Special`. No Large books.
+        *   Physics Group (B2, B10, B11, B12, B18, B20, B21, B22, B24, B28): Contains Rare B10 -> Needs `:Special`. Contains Large B10, B18, B28 -> Needs `:Oversized`.
+        *   B3 (InorgChem, Large): Needs `:Oversized`. Not Rare.
+
+3.  **Assign Shelves:**
+
+    *   **Shelves Available:**
+        *   S1: Cap 1, Oversized, General
+        *   S2: Cap 3, Oversized, (No Collection -> General)
+        *   S3: Cap 2, (Normal), Special
+        *   S4: Cap 4, (Normal), Special
+        *   S5: Cap 3, Oversized, Special
+        *   S6: Cap 2, (Normal), General
+        *   S7: Cap 3, Oversized, (No Collection -> General)
+        *   S8: Cap 4, (Normal), (No Collection -> General)
+        *   S9: Cap 4, Oversized, Special
+        *   S10: Cap 4, (Normal), General
+
+    *   **Placement Logic:**
+
+        *   **Physics Group (10 books):** B2, B10, B11, B12, B18, B20, B21, B22, B24, B28.
+            *   Needs: `:Special` (for B10) and `:Oversized` (for B10, B18, B28).
+            *   Candidate Shelves: S5 (Cap 3, Oversized, Special), S9 (Cap 4, Oversized, Special).
+            *   Total capacity of S5+S9 = 7.
+            *   We have 10 books. This is a problem. Wait, can we split the Physics group?
+            *   Rule 3 says "All books stored on the same shelf must have the same top-level topic". It does *not* say all books of a topic must be on the same shelf. They can be split across multiple shelves as long as each shelf's books are compatible.
+            *   However, Rule 7 says "A shelf that holds a book of a series may only hold books that belong to a series." This applies to series books. Non-series books can be on any shelf, but they can't share a shelf with series books.
+            *   So, the Physics books are non-series. They can be split.
+            *   Let's check the constraints again.
+            *   B10 is Rare AND Large. Must be on Special + Oversized.
+            *   B18 is Large. Must be on Oversized.
+            *   B28 is Large. Must be on Oversized.
+            *   The other Physics books (B2, B11, B12, B20, B21, B22, B24) are Normal and not Rare. They can go on Normal or Oversized shelves, General or Special.
+            *   Let's look at the Special Oversized shelves: S5 (Cap 3) and S9 (Cap 4).
+            *   We must place B10 (Rare, Large) on one of these.
+            *   We must place B18 (Large) and B28 (Large) on *some* Oversized shelf.
+            *   If we put B10, B18, B28 on S5 (Cap 3), that fills S5.
+            *   Then the remaining Physics books (B2, B11, B12, B20, B21, B22, B24 - 7 books) need shelves.
+            *   They are Normal. They can go on S9 (Cap 4, Oversized, Special) and other shelves.
+            *   But wait, S9 is Special. Can non-rare books go on Special? Yes ("Books that are not rare may be stored on any shelf").
+            *   So, put B10, B18, B28 on S5. (3 books, Cap 3). S5 full.
+            *   Remaining Physics: 7 books.
+            *   Put 4 on S9 (Cap 4). S9 full.
+            *   Remaining Physics: 3 books.
+            *   Where can they go? They are Normal. They need a shelf with capacity >= 3 (or split).
+            *   Available shelves: S1 (1, Ov, Gen), S2 (3, Ov, Gen), S3 (2, Norm, Spec), S4 (4, Norm, Spec), S6 (2, Norm, Gen), S7 (3, Ov, Gen), S8 (4, Norm, Gen), S10 (4, Norm, Gen).
+            *   We have other groups to place too.
+
+        *   **Biology Group (6 books):** B6, B7, B9, B13, B25, B29.
+            *   B9 is Rare. Must be on `:Special`.
+            *   Others are Normal.
+            *   Candidates for Special: S3 (Cap 2, Norm), S4 (Cap 4, Norm), S5 (Full), S9 (Full).
+            *   So Biology books must go to S3 and/or S4.
+            *   S3 Cap 2, S4 Cap 4. Total Cap 6.
+            *   We have exactly 6 Biology books.
+            *   So Biology group takes S3 and S4 completely.
+            *   Let's verify: S3 (2 books), S4 (4 books).
+            *   B9 (Rare) must be on S3 or S4. Both are Special. OK.
+            *   All Biology books are compatible. OK.
+
+        *   **Series Groups:**
+            *   **Series1 (B8, B17, B23):** 3 books. B8, B23 Large. Needs Oversized.
+            *   **Series2 (B4, B14, B15):** 3 books. B4 Large. Needs Oversized.
+            *   **Series3 (B16, B19, B27):** 3 books. All Normal. No size/collection constraint specific to series, just capacity.
+            *   **Series4 (B1, B5, B26):** 3 books. B5 Large. Needs Oversized.
+
+            *   Available Oversized Shelves: S1 (Cap 1), S2 (Cap 3), S7 (Cap 3). (S5, S9 used for Physics).
+            *   Wait, S1 has capacity 1. Can it hold a series? Series1 has 3 books. No. Series2 has 3 books. No. Series4 has 3 books. No.
+            *   So S1 cannot hold any of the 3-book series.
+            *   S2 (Cap 3) can hold one 3-book series.
+            *   S7 (Cap 3) can hold one 3-book series.
+            *   We have 3 series that need Oversized shelves: Series1, Series2, Series4.
+            *   We only have 2 available Oversized shelves with capacity >= 3: S2 and S7.
+            *   Is there another Oversized shelf?
+            *   Let's re-evaluate the Physics placement.
+            *   Physics books: B10 (Rare, Large), B18 (Large), B28 (Large).
+            *   They *must* be on Oversized shelves.
+            *   B10 *must* be on Special + Oversized.
+            *   Special + Oversized shelves: S5 (Cap 3), S9 (Cap 4).
+            *   If we put B10 on S5, we have room for 2 more books on S5.
+            *   If we put B18 and B28 on S5, S5 is full (B10, B18, B28).
+            *   Then we have 7 Normal Physics books left.
+            *   They can go on S9 (Special, Oversized, Cap 4) and other shelves.
+            *   This leaves S2 and S7 for Series.
+            *   But we have 3 Series needing Oversized (S1, S2, S4).
+            *   We only have S2 and S7 available for them. S1 is too small.
+            *   Can we move a Physics Large book to S2 or S7?
+            *   S2 and S7 are General (no collection specified).
+            *   Physics books are not Rare (except B10). So B18 and B28 can go on General shelves.
+            *   But S2 and S7 are needed for Series.
+            *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   So S2 and S7 *cannot* hold Physics books if they hold Series books.
+            *   So Series1, Series2, Series4 MUST occupy the available Oversized shelves with Cap >= 3.
+            *   Available Oversized shelves: S1 (1), S2 (3), S5 (3), S7 (3), S9 (4).
+            *   S5 and S9 are Special.
+            *   Can Series go on Special shelves? Yes, if they aren't rare? Wait.
+            *   Rule 6: "Every book marked true for :isRare must be stored on a shelf whose collection is :Special."
+            *   It does NOT say Special shelves can *only* hold Rare books.
+            *   So Series *can* go on Special shelves.
+            *   However, B10 (Physics) is Rare and *must* be on Special.
+            *   So at least one Special shelf must hold B10.
+            *   Special Shelves: S3 (2, Norm), S4 (4, Norm), S5 (3, Ov), S9 (4, Ov).
+            *   Biology (B9 Rare) takes S3 and S4 (as established, 6 books fit exactly into Cap 2 + Cap 4).
+            *   So S3 and S4 are full of Biology books.
+            *   B10 (Rare) must be on S5 or S9.
+            *   So one of S5/S9 is dedicated to B10 (and potentially other Physics books).
+            *   This leaves the other of S5/S9 potentially available for Series?
+            *   Let's check capacities.
+            *   Series1 (3), Series2 (3), Series4 (3). Total 9 books.
+            *   They need Oversized shelves.
+            *   Available Oversized shelves: S1 (1), S2 (3), S5 (3), S7 (3), S9 (4).
+            *   S1 is too small for any series (all are size 3).
+            *   So we have S2, S5, S7, S9.
+            *   One of S5/S9 must hold B10.
+            *   If S5 holds B10, can it hold a Series?
+                *   S5 Cap 3. B10 is 1 book. Space left: 2.
+                *   Series needs 3 books. No.
+                *   So if S5 holds B10, S5 cannot hold a full Series.
+            *   If S9 holds B10, can it hold a Series?
+                *   S9 Cap 4. B10 is 1 book. Space left: 3.
+                *   Series needs 3 books. Yes!
+                *   So S9 can hold B10 + one Series (e.g., Series1).
+            *   So let's try:
+                *   S9: B10 (Physics, Rare, Large) + Series1 (B8, B17, B23).
+                    *   Check compatibility:
+                    *   B10 Topic: Optics (Physics child).
+                    *   Series1 Topics: OrgChem, Chem, OrgChem (Chemistry children).
+                    *   Rule 3: "All books stored on the same shelf must have the same top-level topic".
+                    *   Physics vs Chemistry. **Incompatible.**
+                *   So B10 CANNOT share a shelf with a Chemistry Series.
+            *   Therefore, the shelf holding B10 cannot hold any Chemistry Series books.
+            *   B10 is on S5 or S9.
+            *   So S5 and S9 are "contaminated" by Physics topic if they hold B10.
+            *   Actually, if S5 holds B10, it can only hold Physics books.
+            *   If S9 holds B10, it can only hold Physics books.
+            *   So BOTH S5 and S9, if they hold B10, are restricted to Physics.
+            *   But we only have one B10.
+            *   So only ONE of S5/S9 holds B10. The OTHER one is free from the "Rare" constraint but still Special.
+            *   Can the "free" Special Oversized shelf hold a Series?
+            *   Yes, if the topics match.
+            *   Series are Chemistry.
+            *   Can a Special shelf hold Chemistry? Yes.
+            *   So, one of S5/S9 holds B10 (Physics).
+            *   The other of S5/S9 can hold a Chemistry Series.
+            *   Let's say S5 holds B10. S5 is Cap 3.
+            *   Can S5 hold more Physics books? Yes.
+            *   Can S9 hold a Series? S9 is Cap 4. Series is size 3. Yes.
+            *   So:
+                *   S9: Series1 (3 books).
+                *   S5: B10 + other Physics books.
+            *   Now we have Series2 and Series4 left. They need Oversized shelves.
+            *   Available Oversized shelves: S2 (3), S7 (3). (S1 is too small).
+            *   So S2 takes Series2.
+            *   S7 takes Series4.
+            *   This works for Series!
+            *   Now let's check the remaining Physics books.
+            *   Physics books: B10, B18, B28, B2, B11, B12, B20, B21, B22, B24. (10 books).
+            *   B10 is on S5.
+            *   S5 Cap 3. Room for 2 more.
+            *   B18 (Large) and B28 (Large) need Oversized shelves.
+            *   Can they go on S5? Yes.
+            *   So S5: B10, B18, B28. (3 books). S5 Full.
+            *   Remaining Physics: B2, B11, B12, B20, B21, B22, B24. (7 books).
+            *   These are Normal. They can go on Normal or Oversized shelves.
+            *   They must be on Physics-compatible shelves.
+            *   Available shelves:
+                *   S1 (1, Ov, Gen)
+                *   S3 (Full)
+                *   S4 (Full)
+                *   S6 (2, Norm, Gen)
+                *   S8 (4, Norm, Gen)
+                *   S10 (4, Norm, Gen)
+            *   We have 7 books.
+            *   Capacities: S1(1) + S6(2) + S8(4) + S10(4) = 11. Enough.
+            *   Do we have any constraints on these?
+            *   No Rare books left. No Large books left.
+            *   So we just need to fit 7 books into S1, S6, S8, S10.
+            *   Let's distribute:
+                *   S8 (Cap 4): B2, B11, B12, B20.
+                *   S10 (Cap 4): B21, B22, B24. (3 books).
+                *   S1 (Cap 1): Empty? Or put 1 book here.
+                *   S6 (Cap 2): Empty?
+            *   Wait, I missed B3.
+            *   **B3: InorganicChemistry, Large.**
+            *   B3 is Chemistry topic.
+            *   B3 is Large. Needs Oversized.
+            *   B3 is not Rare.
+            *   B3 is not Series.
+            *   Where can B3 go?
+            *   It cannot go on a shelf with Physics books (Topic mismatch).
+            *   It cannot go on a shelf with Biology books (Topic mismatch).
+            *   It cannot go on a shelf with Series books?
+                *   Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+                *   So B3 (non-series) CANNOT go on S9 (Series1), S2 (Series2), S7 (Series4).
+            *   So B3 must go on a shelf that does NOT contain Series books.
+            *   And it must be Oversized.
+            *   And it must be Chemistry compatible.
+            *   Available Oversized shelves: S1, S2, S5, S7, S9.
+            *   S2, S7, S9 have Series. B3 cannot go there.
+            *   S5 has Physics. B3 cannot go there (Chemistry vs Physics).
+            *   So B3 must go on **S1**.
+            *   S1: Cap 1, Oversized, General.
+            *   B3 fits perfectly.
+
+            *   Now, back to the remaining Physics books (7 books).
+            *   They need shelves.
+            *   Available shelves: S6 (2, Norm, Gen), S8 (4, Norm, Gen), S10 (4, Norm, Gen).
+            *   Total Capacity: 2 + 4 + 4 = 10.
+            *   We have 7 books.
+            *   They are Normal.
+            *   They are Physics.
+            *   Are there any other books left?
+            *   Let's check the count.
+            *   Total Books: 29.
+            *   Placed:
+                *   S3, S4: Biology (6).
+                *   S9: Series1 (3).
+                *   S2: Series2 (3).
+                *   S7: Series4 (3).
+                *   S5: Physics Large (3: B10, B18, B28).
+                *   S1: B3 (1).
+            *   Total Placed: 6 + 3 + 3 + 3 + 3 + 1 = 19.
+            *   Remaining: 10 books.
+            *   Who are they?
+            *   Physics Normal: B2, B11, B12, B20, B21, B22, B24. (7 books).
+            *   Series3: B16, B19, B27. (3 books).
+            *   Total Remaining: 10.
+            *   Series3 books are Chemistry.
+            *   Physics books are Physics.
+            *   They cannot mix on the same shelf (Rule 3).
+            *   So we need to place 7 Physics books and 3 Chemistry (Series3) books.
+            *   Series3 books MUST be on a shelf with ONLY Series books (Rule 7).
+            *   Wait, Rule 7 says "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   So the shelf holding Series3 can only hold Series3 books.
+            *   Series3 has 3 books.
+            *   So we need a shelf with capacity >= 3 for Series3.
+            *   Available shelves: S6 (2), S8 (4), S10 (4).
+            *   S6 is too small for Series3 (3 books).
+            *   So Series3 must go to S8 or S10.
+            *   Let's put Series3 on S8 (Cap 4).
+            *   Then S8 holds B16, B19, B27. (3 books). S8 has 1 spot left.
+            *   Can S8 hold Physics books?
+            *   No. S8 holds Series books. Rule 7 forbids non-series books on Series shelves.
+            *   So S8 is effectively full for our purposes (cannot add Physics).
+            *   Remaining Physics books: 7.
+            *   Remaining Shelves: S6 (2), S10 (4).
+            *   Total Capacity: 6.
+            *   We have 7 Physics books.
+            *   **Capacity Exceeded.**
+
+            *   **Is there a mistake?**
+            *   Let's re-read Rule 7.
+            *   "All books of a series must be stored on the same shelf."
+            *   "A shelf that holds a book of a series may only hold books that belong to a series."
+            *   This implies that a shelf with Series3 books can ONLY hold Series3 books.
+            *   So S8 (holding Series3) cannot hold Physics.
+            *   So Physics books must go to S6 and S10.
+            *   S6 Cap 2. S10 Cap 4. Total 6.
+            *   We have 7 Physics books.
+            *   **Unsolvability?**
+
+            *   Let's check if we can move Series3.
+            *   Series3 needs an Oversized shelf?
+            *   B16 (InorgChem, Normal), B19 (Chem, Normal), B27 (OrgChem, Normal).
+            *   No Large books. So Series3 does NOT need Oversized.
+            *   Can Series3 go on a Normal shelf?
+            *   Yes.
+            *   But it still needs a shelf that *only* holds series books.
+            *   Are there any other shelves available?
+            *   We used:
+                *   S1 (B3)
+                *   S2 (Series2)
+                *   S3 (Bio)
+                *   S4 (Bio)
+                *   S5 (Phys Large)
+                *   S7 (Series4)
+                *   S8 (Series3)
+                *   S9 (Series1)
+            *   Left: S6, S10.
+            *   S6 (2, Norm, Gen), S10 (4, Norm, Gen).
+            *   If we move Series3 to S10 (Cap 4), it fits (3 books).
+            *   Then S10 cannot hold Physics.
+            *   Physics books (7) must go to S6 (Cap 2).
+            *   7 > 2. Still fails.
+
+            *   Can we change the Physics placement?
+            *   Physics books: 10 total.
+            *   B10, B18, B28 (Large) on S5 (Oversized).
+            *   Can we put some Large Physics books elsewhere?
+            *   Large Physics books must be on Oversized.
+            *   Oversized shelves: S1 (Used by B3), S2 (Series2), S5 (Used), S7 (Series4), S9 (Series1).
+            *   Can we put B18 or B28 on S2, S7, or S9?
+            *   No, because those shelves hold Series books. Rule 7 forbids non-series books on Series shelves.
+            *   Can we put B18 or B28 on S1?
+            *   S1 holds B3 (Chemistry). B18 is Physics. Topic mismatch.
+            *   So B18 and B28 MUST be on S5 (or S9 if we swap).
+            *   If we put B10, B18, B28 on S5, S5 is full.
+            *   If we put B10 on S9, and Series1 on S5?
+                *   S5 (Oversized, Special). Series1 is Chemistry. S5 is Special. OK.
+                *   S9 (Oversized, Special). B10 (Physics).
+                *   Then S9 can hold other Physics books.
+                *   S9 Cap 4. B10 + 3 others.
+                *   Remaining Physics Large: B18, B28.
+                *   They need Oversized.
+                *   Available Oversized: S1 (B3), S2 (Series2), S5 (Series1), S7 (Series4).
+                *   S2, S5, S7 have Series. Can't put B18/B28 there.
+                *   S1 has B3 (Chem). Can't put B18/B28 there.
+                *   So B18 and B28 have nowhere to go!
+                *   Unless... we move B3.
+                *   B3 is Chemistry, Large. Needs Oversized.
+                *   If B3 moves to a Series shelf? No, Rule 7.
+                *   If B3 moves to S5/S9?
+                *   If S5 holds Series1 (Chem), B3 (Chem) can join?
+                *   No, Rule 7: "A shelf that holds a book of a series may only hold books that belong to a series."
+                *   B3 is NOT a series book. So B3 cannot join Series1.
+                *   So B3 must be on a non-series shelf.
+                *   Non-series Oversized shelves: S1, S5, S9.
+                *   If S5 holds Series1, S5 is "Series shelf". B3 can't go there.
+                *   So B3 must be on S1 or S9.
+                *   If B3 is on S9, and B10 is on S9...
+                *   S9 Cap 4.
+                *   Books: B3 (Chem), B10 (Phys). Topic mismatch!
+                *   So B3 and B10 cannot be on the same shelf.
+                *   So B3 and B10 must be on different shelves.
+                *   Non-series Oversized shelves: S1, S5, S9.
+                *   One holds B3 (Chem).
+                *   One holds B10 (Phys, Rare).
+                *   The third one (if any) is empty or holds other non-series books.
+                *   But we also have B18, B28 (Phys, Large).
+                *   They must be on Oversized.
+                *   They cannot be on the shelf with B3 (Chem vs Phys).
+                *   They CAN be on the shelf with B10 (Phys vs Phys).
+                *   So:
+                    *   Shelf A (Oversized): Holds B10, B18, B28. (3 books).
+                    *   Shelf B (Oversized): Holds B3. (1 book).
+                    *   Shelf C (Oversized): Available?
+                *   We have 3 non-series Oversized shelves: S1, S5, S9.
+                *   Assign:
+                    *   S5: B10, B18, B28. (Full).
+                    *   S1: B3. (Full).
+                    *   S9: Empty?
+                *   Now, where do the Series go?
+                *   Series1, 2, 4 need Oversized.
+                *   Series3 does not.
+                *   Available Oversized shelves for Series:
+                    *   S2 (3, Ov, Gen)
+                    *   S7 (3, Ov, Gen)
+                    *   S9 (4, Ov, Special)
+                *   So we have S2, S7, S9 for Series1, 2, 4.
+                *   This works!
+                *   S2: Series2.
+                *   S7: Series4.
+                *   S9: Series1.
+                *   Now, where is Series3?
+                *   Series3 (3 books, Normal).
+                *   Needs a shelf with Cap >= 3.
+                *   Must be a "Series-only" shelf.
+                *   Available Shelves:
+                    *   S3 (2, Norm, Spec) - Too small.
+                    *   S4 (4, Norm, Spec) - Used by Biology?
+                    *   S6 (2, Norm, Gen) - Too small.
+                    *   S8 (4, Norm, Gen) - Available.
+                    *   S10 (4, Norm, Gen) - Available.
+                *   So Series3 goes to S8 or S10.
+                *   Let's say S8.
+                *   Now, Biology (6 books).
+                *   Needs Special.
+                *   S3 (2), S4 (4).
+                *   S3 + S4 = 6. Perfect.
+                *   Biology goes to S3, S4.
+                *   Now, remaining Physics books (Normal): B2, B11, B12, B20, B21, B22, B24. (7 books).
+                *   Remaining Shelves:
+                    *   S6 (2, Norm, Gen)
+                    *   S10 (4, Norm, Gen)
+                    *   (S9 is used by Series1).
+                *   Capacity S6 + S10 = 6.
+                *   We have 7 books.
+                *   **Still Fails.**
+
+            *   Is there any way to free up space?
+            *   Can Biology split?
+            *   Biology is 6 books.
+            *   Special Shelves: S3 (2), S4 (4), S5 (3, Ov), S9 (4, Ov).
+            *   If we use S5 for Biology?
+            *   S5 is Oversized. Biology books are Normal. OK.
+            *   But S5 is currently holding B10, B18, B28.
+            *   Can we move B10, B18, B28?
+            *   They need Oversized.
+            *   If S5 is Biology, it can't hold Physics.
+            *   So B10, B18, B28 must go to S1, S9, or other Oversized.
+            *   S1 holds B3.
+            *   S9 holds Series1.
+            *   If we move Series1 to S2?
+            *   S2 holds Series2.
+            *   Swap?
+            *   Let's try to maximize capacity for Physics Normal books.
+            *   Physics Normal books (7) need Normal or Oversized shelves.
+            *   They cannot be on Series shelves.
+            *   They cannot be on Biology shelves (Topic).
+            *   They cannot be on Chemistry shelves (Topic).
+            *   So they need "Physics-only" shelves.
+            *   Shelves that can be Physics-only:
+                *   S1 (Ov, Gen) - Currently B3.
+                *   S5 (Ov, Spec) - Currently Phys Large.
+                *   S9 (Ov, Spec) - Currently Series1.
+                *   S6 (Norm, Gen) - Available.
+                *   S8 (Norm, Gen) - Available.
+                *   S10 (Norm, Gen) - Available.
+                *   S3 (Norm, Spec) - Currently Bio.
+                *   S4 (Norm, Spec) - Currently Bio.
+                *   S2 (Ov, Gen) - Currently Series2.
+                *   S7 (Ov, Gen) - Currently Series4.
+
+            *   To fit 7 Physics Normal books, we need 7 capacity units of shelves that are NOT Series, NOT Bio, NOT Chem.
+            *   Current allocation of "Non-Physics" shelves:
+                *   S1: B3 (Chem).
+                *   S3, S4: Bio.
+                *   S2, S7, S9: Series.
+                *   S8: Series3.
+            *   Available for Physics:
+                *   S5: 3 spots used by Phys Large. 0 left.
+                *   S6: 2 spots.
+                *   S10: 4 spots.
+                *   Total: 6 spots.
+                *   Need 7.
+
+            *   Can we free up a spot?
+            *   Can S5 hold more? No, Cap 3.
+            *   Can we move B3 (Chem) from S1?
+            *   B3 needs Oversized.
+            *   If B3 moves to S9?
+            *   S9 holds Series1 (Chem).
+            *   Rule 7: S9 holds Series, so it can ONLY hold Series books.
+            *   B3 is not Series. So B3 cannot go to S9.
+            *   Can B3 move to S2 or S7?
+            *   S2/S7 hold Series. B3 cannot go there.
+            *   So B3 MUST be on a non-series Oversized shelf.
+            *   Non-series Oversized: S1, S5, S9.
+            *   S5 is full with Phys Large.
+            *   S9 is Series.
+            *   So B3 MUST be on S1.
+            *   So S1 is blocked for Physics.
+
+            *   Can we move Series3?
+            *   Series3 is on S8.
+            *   If we move Series3 to S10?
+            *   S10 becomes Series shelf.
+            *   Then S8 is free.
+            *   S8 is Norm, Gen, Cap 4.
+            *   S6 is Norm, Gen, Cap 2.
+            *   S10 is blocked.
+            *   Available for Physics: S6 (2) + S8 (4) = 6.
+            *   Still 6. Need 7.
+
+            *   Can we move Biology?
+            *   Biology is on S3 (2) and S4 (4).
+            *   If we move Biology to S5?
+            *   S5 is Oversized.
+            *   If S5 holds Biology, it cannot hold Phys Large.
+            *   Phys Large (B10, B18, B28) must move.
+            *   Where?
+            *   They need Oversized.
+            *   S1 (B3), S9 (Series1).
+            *   If we move Series1 to S2?
+            *   S2 holds Series2.
+            *   Swap S2 and S9?
+            *   Let's say S9 holds Series2. S2 holds Series1.
+            *   Still Series shelves.
+            *   Phys Large needs Non-Series Oversized.
+            *   Only S1, S5, S9 are Non-Series Oversized?
+            *   No, S2, S7, S9 are Series in my previous setup.
+            *   If we designate S9 as Non-Series, it can hold Phys Large.
+            *   But then Series1 needs a home.
+            *   Series1 needs Oversized.
+            *   Available Oversized: S1, S2, S5, S7, S9.
+            *   If S9 is Phys Large, Series1 must go to S2, S7, or S5 (if S5 is free).
+            *   If S5 is Biology, it's not free for Series.
+            *   So Series1 goes to S2 or S7.
+            *   Let's try:
+                *   S5: Biology (3 books? No, Bio is 6).
+                *   Bio needs 6 capacity. S5 is 3.
+                *   So Bio needs S5 + S3/S4/S9/S10...
+                *   If Bio is on S5 (3) and S3 (2) and S10 (1)?
+                *   S10 is Normal. Bio is Normal. OK.
+                *   But S10 would then be a Bio shelf.
+                *   Then S10 cannot hold Physics.
+                *   This doesn't help Physics capacity.
+
+            *   **Conclusion:**
+                *   Physics Normal books: 7.
+                *   Available capacity on shelves compatible with Physics (Non-Series, Non-Bio, Non-Chem):
+                    *   S6: 2
+                    *   S8: 4
+                    *   S10: 4
+                    *   S5: 0 (Full with Large)
+                    *   S1: 0 (Full with B3)
+                    *   S9: 0 (Series)
+                *   Max capacity = 2 + 4 + 4 = 10?
+                *   Wait, if S8 and S10 are NOT Series shelves?
+                *   I put Series3 on S8.
+                *   If I put Series3 on S10?
+                *   Then S8 is free.
+                *   S6 (2) + S8 (4) + S10 (0, Series) = 6.
+                *   If I put Series3 on S6?
+                *   S6 Cap 2. Series3 is 3 books. Doesn't fit.
+                *   If I put Series3 on S3?
+                *   S3 Cap 2. Doesn't fit.
+                *   If I put Series3 on S4?
+                *   S4 Cap 4. Fits.
+                *   But S4 is Special. Series3 books are not Rare. OK.
+                *   But S4 was holding Biology.
+                *   If S4 holds Series3, Biology must move.
+                *   Biology (6 books) needs Special.
+                *   Special Shelves: S3 (2), S4 (4), S5 (3, Ov), S9 (4, Ov).
+                *   If S4 is Series3, Bio needs S3 (2) + S5 (3) + S9 (1)?
+                *   S5 is Oversized. Bio is Normal. OK.
+                *   S9 is Oversized. Bio is Normal. OK.
+                *   But S5 and S9 are needed for Phys Large and Series1?
+                *   If S5 holds Bio, it can't hold Phys Large.
+                *   Phys Large (3 books) needs Oversized.
+                *   S1 (B3), S9 (Bio).
+                *   S9 can hold Bio.
+                *   Phys Large needs S1?
+                *   S1 holds B3 (Chem). Phys is Physics. Mismatch.
+                *   So Phys Large has no home.
+
+            *   It seems **UNSOLVABLE**.
+
+UNSOLVABLE

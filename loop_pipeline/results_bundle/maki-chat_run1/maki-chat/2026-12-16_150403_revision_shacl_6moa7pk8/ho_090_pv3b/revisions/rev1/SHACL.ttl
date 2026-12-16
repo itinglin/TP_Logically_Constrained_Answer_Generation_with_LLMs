@@ -1,0 +1,263 @@
+@prefix ex: <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Rule 3: Shelf contains books of compatible topics
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                # Find pairs of books on the same shelf with incompatible topics
+                ?b1 ex:storedOn $this .
+                ?b2 ex:storedOn $this .
+                FILTER (?b1 != ?b2)
+                ?b1 ex:bookTopic ?t1 .
+                ?b2 ex:bookTopic ?t2 .
+                
+                # Check if topics are NOT compatible
+                # Compatible if: same, one is parent of other, or same parent
+                FILTER NOT EXISTS {
+                    # Same topic
+                    FILTER (?t1 = ?t2)
+                }
+                FILTER NOT EXISTS {
+                    # t1 is parent of t2
+                    ?t1 ex:ParentTopic ?t2 .
+                }
+                FILTER NOT EXISTS {
+                    # t2 is parent of t1
+                    ?t2 ex:ParentTopic ?t1 .
+                }
+                FILTER NOT EXISTS {
+                    # Same parent
+                    ?t1 ex:ParentTopic ?p .
+                    ?t2 ex:ParentTopic ?p .
+                }
+            }
+        """ ;
+    ] .
+
+# Rule 4: Shelf capacity
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4" ;
+        sh:message "The number of books on a shelf must not exceed its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+                $this ex:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+# Rule 5: Large books must be on oversized shelves
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5" ;
+        sh:message "Large books must be stored on oversized shelves." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:bookSize ex:Large .
+                $this ex:storedOn ?shelf .
+                # Shelf must be Oversized
+                FILTER NOT EXISTS {
+                    ?shelf ex:shelfSize ex:Oversized .
+                }
+            }
+        """ ;
+    ] .
+
+# Rule 6: Rare books must be in special collection
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6" ;
+        sh:message "Rare books must be stored in the special collection." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:isRare true .
+                $this ex:storedOn ?shelf .
+                # Shelf must be Special
+                FILTER NOT EXISTS {
+                    ?shelf ex:collection ex:Special .
+                }
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 1: Books of the same series must be shelved together
+ex:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "All books of a series must be stored on the same shelf." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:series ?s .
+                ?other ex:series ?s .
+                FILTER (?other != $this)
+                $this ex:storedOn ?shelf1 .
+                ?other ex:storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 2: A shelf that holds a book of a series may only hold books that belong to a series
+ex:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a series book may only hold series books." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                # There is at least one book on this shelf with a series
+                ?seriesBook ex:storedOn $this .
+                ?seriesBook ex:series ?s .
+                # There is a book on this shelf without a series
+                ?noSeriesBook ex:storedOn $this .
+                FILTER NOT EXISTS {
+                    ?noSeriesBook ex:series ?s2 .
+                }
+            }
+        """ ;
+    ] .
+
+# ==========================================================================
+# Shapes derived from the ontology's OWL axioms by owl2shacl (generation = owl2shacl).
+# They are added automatically: to change one, change the OWL axiom in the ontology.
+# ==========================================================================
+
+
+# derived from the ontology (owl2shacl): ex:Book ex:bookSize
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path ex:bookSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:class ex:BookSize ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be a ex:BookSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:in ( ex:Normal ex:Large ) ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be one of ( ex:Normal ex:Large ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:bookTopic
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 1" ;
+    sh:property [ sh:path ex:bookTopic ; sh:minCount 1 ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:maxCount 1 ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:class ex:Topic ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: every value must be a ex:Topic (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:isRare
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path ex:isRare ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message "ex:Book ex:isRare: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:isRare ; sh:datatype xsd:boolean ;
+                  sh:description "Rule 6" ; sh:message "ex:Book ex:isRare: every value must be a literal of type xsd:boolean (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:series
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 7" ;
+    sh:property [ sh:path ex:series ; sh:maxCount 1 ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:series ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:series ; sh:class ex:Series ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: every value must be a ex:Series (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:storedOn
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 2" ;
+    sh:property [ sh:path ex:storedOn ; sh:minCount 1 ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:maxCount 1 ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:class ex:Shelf ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: every value must be a ex:Shelf (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:capacity
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4" ;
+    sh:property [ sh:path ex:capacity ; sh:minCount 1 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:maxCount 1 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:datatype xsd:integer ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: every value must be a literal of type xsd:integer (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:minInclusive 0 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: every value must be >= 0 (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:collection
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path ex:collection ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:class ex:Collection ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be a ex:Collection (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:in ( ex:General ex:Special ) ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be one of ( ex:General ex:Special ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:shelfSize
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path ex:shelfSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:class ex:ShelfSize ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be a ex:ShelfSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:in ( ex:Normal ex:Oversized ) ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be one of ( ex:Normal ex:Oversized ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Topic ex:ParentTopic
+[] a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:description "Rule 9" ;
+    sh:property [ sh:path ex:ParentTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 9" ; sh:message "ex:Topic ex:ParentTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:ParentTopic ; sh:class ex:Topic ;
+                  sh:description "Rule 9" ; sh:message "ex:Topic ex:ParentTopic: every value must be a ex:Topic (derived from the ontology's OWL axioms)" ] .

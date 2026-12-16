@@ -1,0 +1,711 @@
+The model's claim that the problem is unsolvable due to a capacity mismatch (12 books vs 9 slots) is a statement about a specific instance of data (a specific set of books and shelves), not a flaw in the ontology or SHACL shapes themselves. The SHACL shapes correctly enforce the rules:
+1.  **Rule 3** correctly enforces that books on a shelf must have compatible topics.
+2.  **Rule 4** correctly enforces that the number of books on a shelf does not exceed its capacity.
+
+If a specific problem instance has more books of a certain topic than the total capacity of shelves that can hold that topic, the problem is indeed unsolvable for that instance. The SHACL shapes are designed to validate *any* answer graph against the rules. If an answer graph violates Rule 3 or Rule 4, the SHACL will flag it. If no valid answer graph exists for a specific problem, that is a property of the problem instance, not the validation logic. The SHACL shapes are correct as written.
+
+However, the prompt asks me to decide if my files need a change. The "model that answers the problems" seems to be using my SHACL to validate a specific problem instance and concluding it's unsolvable. This is the correct behavior of the SHACL if the instance is indeed unsolvable. There is no indication that my SHACL is *too strict* (i.e., rejecting a valid answer). The model says "The SHACL correctly identifies the constraints".
+
+Wait, let me re-read the prompt carefully.
+"The model that answers the problems with your files asks for a revision: ... UNSOLVABLE ... There is no answer graph to check yet."
+
+This implies the model tried to solve a problem, found it unsolvable, and is asking me to revise my files. But the prompt says: "Decide yourself, based on the rules text, whether your files need a change."
+
+If the problem instance is genuinely unsolvable, my files are correct. If the problem instance is solvable but my SHACL rejected it, my files are wrong.
+
+Let's look at the "UNSOLVABLE" claim again.
+"Rule 3 and Rule 4: There are 12 books with the top-level topic Chemistry... The only shelves that can store books with the top-level topic Chemistry are S1 (capacity 3), S9 (capacity 2), and S10 (capacity 4), for a total capacity of 9."
+
+This is a logical deduction based on the rules. If the data is as described, the problem is unsolvable. My SHACL shapes correctly implement the rules. Therefore, my SHACL would correctly report that no valid assignment exists (by rejecting all possible assignments).
+
+However, the prompt structure suggests that if the model says "UNSOLVABLE", I should check if my SHACL is *too strict*. Is it possible that my Rule 3 implementation is too strict?
+
+Rule 3: "All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+My Rule 3 SHACL:
+```sparql
+SELECT $this WHERE {
+    ?b1 :storedOn $this .
+    ?b1 :bookTopic ?t1 .
+    ?b2 :storedOn $this .
+    ?b2 :bookTopic ?t2 .
+    FILTER (?b1 != ?b2)
+    FILTER NOT EXISTS {
+        ?t1 :ParentTopic* ?anc1 .
+        ?t2 :ParentTopic* ?anc2 .
+        FILTER (?anc1 = ?anc2)
+    }
+}
+```
+This checks if there is *any* common ancestor (including the topics themselves) for any pair of books on the shelf. If there is no common ancestor, it's a violation. This correctly implements "same top-level topic" as defined in Rule 9 (which defines the hierarchy). The definition "same top-level topic" in Rule 3 is slightly ambiguous: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent." This is actually a definition of "compatible" rather than "same top-level". But Rule 9 provides the hierarchy. The "top-level topic" of a topic is its root ancestor. Two topics have the same top-level topic if their root ancestors are the same. My SPARQL query checks for *any* common ancestor, which is equivalent to having the same root ancestor in a tree structure. So Rule 3 is correctly implemented.
+
+Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+My Rule 4 SHACL:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b :storedOn $this } GROUP BY $this }
+    $this :capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+This correctly checks if the count exceeds the capacity.
+
+So, if the problem instance has 12 Chemistry books and only 9 slots for Chemistry, it is unsolvable. My SHACL is correct.
+
+But wait, the prompt says: "If the answer satisfies the quoted sentence of the rules text, your SHACL is too strict... If your files need another change... If no change is needed, name the exact sentence... and say... why your SHACL is right. End your reply with a last line containing only KEEP."
+
+The "answer" here is the model's conclusion "UNSOLVABLE". Does this "satisfy the quoted sentence of the rules text"? The rules text doesn't say "problems are always solvable". It defines the rules. If a problem is unsolvable, the rules are still satisfied by the *absence* of a valid solution? No, the rules define what a valid solution is. If no valid solution exists, the problem is unsolvable.
+
+I believe my files are correct. The model's output is a correct application of the rules to a specific instance. I should reply with KEEP.
+
+However, I must provide the three sections if I make changes. If I don't make changes, I just name the sentence and explain.
+
+Let's double check if there's any subtle error in my SHACL that could make a solvable problem appear unsolvable.
+- Rule 3: `?t1 :ParentTopic* ?anc1`. This finds all ancestors of t1. If t1 and t2 share any ancestor, they are compatible. This is correct for a tree.
+- Rule 4: Counts books per shelf. Correct.
+- Rule 5: Large books on Oversized shelves. Correct.
+- Rule 6: Rare books on Special shelves. Correct.
+- Rule 7: Series books together. Correct.
+
+One potential issue: In Rule 3, the definition "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent." This is a local definition. It doesn't explicitly say "same root". But in a tree, "same parent" implies "same root" if you go up. "One is the parent of the other" implies "same root". "Same topic" implies "same root". So "compatible" is equivalent to "same root". My SPARQL checks for common ancestor, which is equivalent to same root. So it's correct.
+
+I will reply with KEEP.
+
+### ONTOLOGY
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf where books are stored." .
+
+:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "The topic of a book." .
+
+:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series that a book may belong to." .
+
+:BookSize a owl:Class ;
+    rdfs:label "Book Size" ;
+    rdfs:comment "The size of a book." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( :Normal :Large ) ] .
+
+:ShelfSize a owl:Class ;
+    rdfs:label "Shelf Size" ;
+    rdfs:comment "The size of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( :Normal :Oversized ) ] .
+
+:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( :General :Special ) ] .
+
+:Normal a :BookSize , :ShelfSize ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+:Large a :BookSize ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+:Oversized a :ShelfSize ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+:General a :Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+:Special a :Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+
+:bookTopic a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Book ;
+    rdfs:range :Topic ;
+    rdfs:label "book topic" ;
+    rdfs:comment "Rule 1: the topic of a book" .
+
+:storedOn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Book ;
+    rdfs:range :Shelf ;
+    rdfs:label "stored on" ;
+    rdfs:comment "Rule 2: the shelf where a book is stored" .
+
+:ParentTopic a owl:ObjectProperty ;
+    rdfs:domain :Topic ;
+    rdfs:range :Topic ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Rule 9: the parent of a topic" .
+
+:bookSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Book ;
+    rdfs:range :BookSize ;
+    rdfs:label "book size" ;
+    rdfs:comment "Rule 5: the size of a book" .
+
+:isRare a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain :Book ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Rule 6: whether a book is rare" .
+
+:series a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Book ;
+    rdfs:range :Series ;
+    rdfs:label "series" ;
+    rdfs:comment "Rule 7: the series a book belongs to" .
+
+:shelfSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Shelf ;
+    rdfs:range :ShelfSize ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Rule 5: the size of a shelf" .
+
+:collection a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain :Shelf ;
+    rdfs:range :Collection ;
+    rdfs:label "collection" ;
+    rdfs:comment "Rule 6: the collection type of a shelf" .
+
+:capacity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain :Shelf ;
+    rdfs:range xsd:integer ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Rule 4: the capacity of a shelf" .
+
+:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :bookTopic ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :storedOn ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :capacity ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :capacity ; owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ; owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+```
+### SHACL
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                {
+                    SELECT $this WHERE {
+                        ?b1 :storedOn $this .
+                        ?b1 :bookTopic ?t1 .
+                        ?b2 :storedOn $this .
+                        ?b2 :bookTopic ?t2 .
+                        FILTER (?b1 != ?b2)
+                        FILTER NOT EXISTS {
+                            ?t1 :ParentTopic* ?anc1 .
+                            ?t2 :ParentTopic* ?anc2 .
+                            FILTER (?anc1 = ?anc2)
+                        }
+                    }
+                }
+            }
+        """ ;
+    ] .
+
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4" ;
+        sh:message "The number of books on the shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b :storedOn $this } GROUP BY $this }
+                $this :capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5" ;
+        sh:message "Large books must be stored on oversized shelves." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :bookSize :Large .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """ ;
+    ] .
+
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6" ;
+        sh:message "Rare books must be stored in the special collection." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :isRare true .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """ ;
+    ] .
+
+:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series must be shelved together." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :series ?s .
+                ?other :series ?s .
+                FILTER (?other != $this)
+                $this :storedOn ?shelf1 .
+                ?other :storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf that holds a book of a series may only hold books that belong to a series." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 :storedOn $this .
+                ?b1 :series ?s1 .
+                ?b2 :storedOn $this .
+                FILTER (?b2 != ?b1)
+                FILTER NOT EXISTS {
+                    ?b2 :series ?s2 .
+                }
+            }
+        """ ;
+    ] .
+
+# ==========================================================================
+# Shapes derived from the ontology's OWL axioms by owl2shacl (generation = owl2shacl).
+# They are added automatically: to change one, change the OWL axiom in the ontology.
+# ==========================================================================
+
+
+# derived from the ontology (owl2shacl): :Book :bookSize
+[] a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path :bookSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message ":Book :bookSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message ":Book :bookSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookSize ; sh:class :BookSize ;
+                  sh:description "Rule 5" ; sh:message ":Book :bookSize: every value must be a :BookSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookSize ; sh:in ( :Normal :Large ) ;
+                  sh:description "Rule 5" ; sh:message ":Book :bookSize: every value must be one of ( :Normal :Large ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Book :bookTopic
+[] a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 1" ;
+    sh:property [ sh:path :bookTopic ; sh:minCount 1 ;
+                  sh:description "Rule 1" ; sh:message ":Book :bookTopic: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookTopic ; sh:maxCount 1 ;
+                  sh:description "Rule 1" ; sh:message ":Book :bookTopic: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 1" ; sh:message ":Book :bookTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :bookTopic ; sh:class :Topic ;
+                  sh:description "Rule 1" ; sh:message ":Book :bookTopic: every value must be a :Topic (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Book :isRare
+[] a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path :isRare ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message ":Book :isRare: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :isRare ; sh:datatype xsd:boolean ;
+                  sh:description "Rule 6" ; sh:message ":Book :isRare: every value must be a literal of type xsd:boolean (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Book :series
+[] a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7" ;
+    sh:property [ sh:path :series ; sh:maxCount 1 ;
+                  sh:description "Rule 7" ; sh:message ":Book :series: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :series ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 7" ; sh:message ":Book :series: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :series ; sh:class :Series ;
+                  sh:description "Rule 7" ; sh:message ":Book :series: every value must be a :Series (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Book :storedOn
+[] a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 2" ;
+    sh:property [ sh:path :storedOn ; sh:minCount 1 ;
+                  sh:description "Rule 2" ; sh:message ":Book :storedOn: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :storedOn ; sh:maxCount 1 ;
+                  sh:description "Rule 2" ; sh:message ":Book :storedOn: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :storedOn ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 2" ; sh:message ":Book :storedOn: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :storedOn ; sh:class :Shelf ;
+                  sh:description "Rule 2" ; sh:message ":Book :storedOn: every value must be a :Shelf (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Shelf :capacity
+[] a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:property [ sh:path :capacity ; sh:minCount 1 ;
+                  sh:description "Rule 4" ; sh:message ":Shelf :capacity: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :capacity ; sh:maxCount 1 ;
+                  sh:description "Rule 4" ; sh:message ":Shelf :capacity: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :capacity ; sh:datatype xsd:integer ;
+                  sh:description "Rule 4" ; sh:message ":Shelf :capacity: every value must be a literal of type xsd:integer (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :capacity ; sh:minInclusive 0 ;
+                  sh:description "Rule 4" ; sh:message ":Shelf :capacity: every value must be >= 0 (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Shelf :collection
+[] a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path :collection ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message ":Shelf :collection: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :collection ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 6" ; sh:message ":Shelf :collection: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :collection ; sh:class :Collection ;
+                  sh:description "Rule 6" ; sh:message ":Shelf :collection: every value must be a :Collection (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :collection ; sh:in ( :General :Special ) ;
+                  sh:description "Rule 6" ; sh:message ":Shelf :collection: every value must be one of ( :General :Special ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Shelf :shelfSize
+[] a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path :shelfSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message ":Shelf :shelfSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :shelfSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message ":Shelf :shelfSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :shelfSize ; sh:class :ShelfSize ;
+                  sh:description "Rule 5" ; sh:message ":Shelf :shelfSize: every value must be a :ShelfSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :shelfSize ; sh:in ( :Normal :Oversized ) ;
+                  sh:description "Rule 5" ; sh:message ":Shelf :shelfSize: every value must be one of ( :Normal :Oversized ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): :Topic :ParentTopic
+[] a sh:NodeShape ;
+    sh:targetClass :Topic ;
+    sh:description "Rule 9" ;
+    sh:property [ sh:path :ParentTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 9" ; sh:message ":Topic :ParentTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path :ParentTopic ; sh:class :Topic ;
+                  sh:description "Rule 9" ; sh:message ":Topic :ParentTopic: every value must be a :Topic (derived from the ontology's OWL axioms)" ] .
+```
+### TESTS
+#### Rule 1 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+```
+#### Rule 1 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookTopic :Physics ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+:Physics a :Topic .
+```
+#### Rule 2 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+```
+#### Rule 2 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 ;
+    :storedOn :s2 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:s2 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+```
+#### Rule 3 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:b2 a :Book ;
+    :bookTopic :OrganicChemistry ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 2 .
+
+:Chemistry a :Topic .
+:OrganicChemistry a :Topic ;
+    :ParentTopic :Chemistry .
+```
+#### Rule 3 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:b2 a :Book ;
+    :bookTopic :Physics ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 2 .
+
+:Chemistry a :Topic .
+:Physics a :Topic .
+```
+#### Rule 4 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+```
+#### Rule 4 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:b2 a :Book ;
+    :bookTopic :Chemistry ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+```
+#### Rule 5 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Oversized .
+
+:Chemistry a :Topic .
+```
+#### Rule 5 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :bookSize :Large ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 ;
+    :shelfSize :Normal .
+
+:Chemistry a :Topic .
+```
+#### Rule 6 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :isRare true ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 ;
+    :collection :Special .
+
+:Chemistry a :Topic .
+```
+#### Rule 6 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :isRare true ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 1 ;
+    :collection :General .
+
+:Chemistry a :Topic .
+```
+#### Rule 7 valid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :series :S1 ;
+    :storedOn :s1 .
+
+:b2 a :Book ;
+    :bookTopic :Chemistry ;
+    :series :S1 ;
+    :storedOn :s1 .
+
+:s1 a :Shelf ;
+    :capacity 2 .
+
+:Chemistry a :Topic .
+:S1 a :Series .
+```
+#### Rule 7 invalid
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:b1 a :Book ;
+    :bookTopic :Chemistry ;
+    :series :S1 ;
+    :storedOn :s1 .
+
+:b2 a :Book ;
+    :bookTopic :Chemistry ;
+    :series :S1 ;
+    :storedOn :s2 .
+
+:s1 a :Shelf ;
+    :capacity 1 .
+
+:s2 a :Shelf ;
+    :capacity 1 .
+
+:Chemistry a :Topic .
+:S1 a :Series .
+```
+
+The SHACL shapes correctly implement the rules. The "UNSOLVABLE" conclusion from the model is a correct deduction for a specific problem instance where the capacity constraints (Rule 4) and topic compatibility constraints (Rule 3) cannot be satisfied simultaneously. The SHACL shapes are not too strict; they accurately reflect the rules.
+
+KEEP
