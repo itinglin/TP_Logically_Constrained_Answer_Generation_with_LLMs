@@ -8,7 +8,7 @@ from loop_pipeline.expected_graph import build_expected_graph, to_rdf_value
 from loop_pipeline.instances import solution_to_turtle
 from loop_pipeline.loop_checker import (
     BOOK_FACTS, CHECK_LOCK, EX, PROBLEM, claims_unsolvable, parse_answer_graph,
-    shacl_check, short, violation,
+    ShaclRuntimeError, shacl_check, short, violation,
 )
 
 from Problem_instance_generator.solver import check_assignment
@@ -300,7 +300,15 @@ class AnswerChecker:
     def _validate(self, result, graph, shapes, ontology, vocabulary):
         """Run pySHACL. vocabulary: rename gold terms in the messages to the model's names (None = keep)."""
         with CHECK_LOCK:
-            violations, report = shacl_check(graph, shapes, ontology, consistency="shacl")
+            try:
+                violations, report = shacl_check(graph, shapes, ontology, consistency="shacl")
+            except ShaclRuntimeError as exc:   # the shapes cannot run: reported like a violation, never a pass
+                message = (f"The SHACL could not be run on your answer graph (pySHACL error: {exc}). "
+                           "This is an error in the SHACL itself, not a rule your answer breaks. "
+                           "If you may request a SHACL revision, request one now and give this error.")
+                result.update(conforms=False, raw_report=message, shacl_runtime_error=True,
+                              violations=[violation("shacl", "SHACL runtime error", None, message)])
+                return result
         if vocabulary is not None and vocabulary.terms:
             for issue in violations:
                 if issue["focus"]:

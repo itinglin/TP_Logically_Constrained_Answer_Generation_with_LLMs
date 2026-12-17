@@ -353,11 +353,24 @@ def has_consistency_shapes(path):
     return any(str(s).startswith(str(PROBLEM)) for s in load_graph(path).subjects())
 
 
+class ShaclRuntimeError(RuntimeError):
+    """pySHACL could not run the shapes on the data (e.g. a SPARQL constraint it cannot execute)."""
+
+
 def shacl_check(graph, shacl_file, ontology_file, consistency="python"):
-    """Validate with the team's SHACL shapes. Returns (violations, report_text)."""
+    """Validate with the team's SHACL shapes. Returns (violations, report_text).
+
+    Raises ShaclRuntimeError when pySHACL cannot run the shapes (it then returns a failure object
+    instead of a report graph); the caller decides how to report it.
+    """
     shapes = load_graph(shacl_file) if consistency == "shacl" else rule_shapes(shacl_file)
-    conforms, report, report_text = validate(
-        graph, shacl_graph=shapes, ont_graph=load_graph(ontology_file), inference="rdfs")
+    try:
+        conforms, report, report_text = validate(
+            graph, shacl_graph=shapes, ont_graph=load_graph(ontology_file), inference="rdfs")
+    except Exception as exc:
+        raise ShaclRuntimeError(" ".join(str(exc).split())[:400]) from exc
+    if not hasattr(report, "subjects"):
+        raise ShaclRuntimeError(" ".join(str(getattr(report, "message", report)).split())[:400])
     found = []
     for result in report.subjects(RDF.type, SH.ValidationResult):
         focus = report.value(result, SH.focusNode)
