@@ -23,7 +23,9 @@ Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One 
 
 ## Errors, rounds and tokens (final answers)
 
-| Model | Arm | Cases | False UNSOLVABLE | Rule violations left | Assignment for unsolvable | Avg rounds | Avg answer tokens / case | Avg verbalizer tokens / case | Verbalizer calls |
+Failures on unsolvable problems here are missing or malformed answers. The A/C rows repeat step 1 for comparison. See the [Gold rule audit](../heldout_audit_2026-12-17/REPORT.md).
+
+| Model | Arm | Cases | False UNSOLVABLE | Other failures (solvable) | Failures (unsolvable) | Avg rounds | Avg answer tokens / case | Avg verbalizer tokens / case | Verbalizer calls |
 |---|---|---|---|---|---|---|---|---|---|
 | maki-chat | A | 78 | 14 | 1 | 0 | 2.14 | 23,279 | 0 | 0 |
 | maki-chat | C | 78 | 12 | 0 | 0 | 2.01 | 31,463 | 0 | 0 |

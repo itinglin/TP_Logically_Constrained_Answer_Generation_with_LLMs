@@ -59,6 +59,19 @@ def test_non_revision_reply_without_turtle_fence_is_still_the_answer(tmp_path):
     assert final["answer_bundle"] == original
 
 
+def test_empty_revision_history_is_a_missing_answer_not_a_corrupt_run(tmp_path):
+    _, _, folder, meta = make_history(tmp_path)
+    meta.update(answer="", revision=None)
+    for number in (1, 2):
+        (folder / f"round{number}.txt").write_text("")
+    history, final = pipeline.answer_timeline(tmp_path, folder, meta, bool, lambda text: False)
+    assert not any(item["is_new_answer"] for item in history.values())
+    assert final["answer"] == "" and final["answer_origin_round"] is None
+    (folder / "round1.txt").write_text("previous answer")
+    with pytest.raises(ValueError, match="disagrees"):
+        pipeline.answer_timeline(tmp_path, folder, meta, bool, lambda text: False)
+
+
 def test_missing_history_or_different_final_is_not_guessed(tmp_path):
     _, _, folder, meta = make_history(tmp_path)
     meta["answer"] = "different final answer"

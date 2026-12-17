@@ -35,10 +35,9 @@ def metrics(rows):
     cs = sum(r["task_correct"] == "True" for r in s); cu = sum(r["task_correct"] == "True" for r in u)
     As = cs / len(s) if s else float("nan"); Au = cu / len(u) if u else float("nan")
     H = 2 * As * Au / (As + Au) if s and u and As + Au else 0.0
-    # false UNSOLVABLE: solvable answered UNSOLVABLE; assignment on unsolvable: wrong graph for unsolvable
     fu = sum(r["validation_status"] == "unsolvable_incorrect" for r in s)
     return dict(n=len(rows), H=H, cs=cs, ns=len(s), cu=cu, nu=len(u), false_unsolvable=fu,
-                graph_on_unsolvable=len(u) - cu, wrong_graph_solvable=len(s) - cs - fu)
+                unsolvable_failures=len(u) - cu, other_solvable_failures=len(s) - cs - fu)
 
 def pct(x): return "–" if x != x else f"{100 * x:.1f}%"
 
@@ -89,14 +88,14 @@ if len(_present) > 1:  # a single tier is already the "all" column
           lambda r: r["problem_tier"], _present)
 
 lines.append(f"\n## Errors, rounds and tokens (final answers, {N_CASES} cases each)\n")
-lines.append("| Model | Arm | False UNSOLVABLE (solvable) | Rule violations left (solvable) | Assignment for unsolvable | Avg rounds | Avg tokens / case |")
+lines.append("| Model | Arm | False UNSOLVABLE (solvable) | Other failures (solvable) | Failures (unsolvable) | Avg rounds | Avg tokens / case |")
 lines.append("|---|---|---|---|---|---|---|")
 for m in MODELS:
     for a in ARMS:
         rows = [r for r in finals if r["model"] == m and ARM(r) == a]
         if not rows: continue
         x = metrics(rows); c = cost[(m, a)]
-        lines.append(f"| {m} | {a} | {x['false_unsolvable']} | {x['wrong_graph_solvable']} | {x['graph_on_unsolvable']} | "
+        lines.append(f"| {m} | {a} | {x['false_unsolvable']} | {x['other_solvable_failures']} | {x['unsolvable_failures']} | "
                      f"{c[1] / c[0]:.2f} | {c[2] / c[0]:,.0f} |")
 
 # round-1 baseline (no loop): first reply of each case
@@ -141,9 +140,11 @@ for r in finals:
     tiers[r["problem_id"]] = r["problem_tier"]
     if r["task_correct"] != "True":
         fails[r["problem_id"]] += 1
-        kind = ("false UNSOLVABLE" if r["validation_status"] == "unsolvable_incorrect" else
-                "assignment for unsolvable" if r["expected_solvable"] == "False" else
-                "rule violation left (" + (r["violated_rule_ids"] or "?").replace(";", ",") + ")")
+        kind = r["validation_status"]
+        if kind == "unsolvable_incorrect":
+            kind = "false UNSOLVABLE"
+        elif kind == "gold_violations" and r["violated_rule_ids"]:
+            kind = "rule violation left (" + r["violated_rule_ids"].replace(";", ",") + ")"
         kinds[r["problem_id"]][kind] += 1
 lines.append("| Problem | Tier | Failed finals (of " + str(len({(r['model'], ARM(r), r['wording']) for r in finals})) + ") | Error types |")
 lines.append("|---|---|---|---|")

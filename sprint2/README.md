@@ -52,6 +52,7 @@ Code: `Shape synthesis loop/` (Loop 1), `loop1_decision.py`, `loop_pipeline/answ
 
 | Topic | Results |
 |---|---|
+| All held-out scores and rule errors (6,516 case-runs, 76 problems) | [Evaluation audit](../evaluation/results/heldout_audit_2026-12-17/REPORT.md), [rule breakdown](../evaluation/results/heldout_audit_2026-12-17/rules.csv) |
 | Held-out step 3: thinking's J, A+V and C+V (900 runs) | [STEP3_ANALYSIS](../evaluation/results/heldout_step3_thinkingJ_2026-12-16/STEP3_ANALYSIS.md), [reproduce](../evaluation/results/heldout_step3_thinkingJ_2026-12-16/REPRODUCE.md) |
 | Hardest tier, step 1 arms (1,014 runs) | [README](../evaluation/results/heldout_hardest_step1_2026-12-16/README.md), [STEP1_ANALYSIS](../evaluation/results/heldout_hardest_step1_2026-12-16/STEP1_ANALYSIS.md) |
 | Hardest tier, step 2 verbalizer + 27b-short exploratory (702 runs) | [README](../evaluation/results/heldout_hardest_step2_2026-12-16/README.md), [STEP2_ANALYSIS](../evaluation/results/heldout_hardest_step2_2026-12-16/STEP2_ANALYSIS.md) |

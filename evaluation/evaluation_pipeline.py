@@ -82,7 +82,7 @@ def initial_bundle(root, meta, episode=None):
 def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable, bundle_override=None):
     """Answer origin is before a same-reply revision; validation can use the new bundle."""
     records = [json.loads(s) for s in (folder / "stats.jsonl").read_text().splitlines() if s.strip()]
-    if [r["round"] for r in records] != list(range(1, meta["rounds"] + 1)):
+    if not records or [r["round"] for r in records] != list(range(1, meta["rounds"] + 1)):
         raise ValueError("Incomplete or duplicate round history")
     episode = folder.relative_to(root).as_posix() if folder.is_relative_to(root) else None
     active, last, origin, origin_round = bundle_override or initial_bundle(root, meta, episode), None, None, None
@@ -108,6 +108,8 @@ def answer_timeline(root, folder, meta, contains_answer, claims_unsolvable, bund
         timeline[number] = {"answer": current, "answer_bundle": origin, "answer_origin_round": origin_round,
                             "before_bundle": before, "validation_bundle": active,
                             "is_new_answer": new_answer, "record": record}
+    if last is None and raw == "" and meta.get("answer") == "":
+        last = ""
     if last != meta.get("answer"):
         raise ValueError("Final answer disagrees with the saved answer history")
     final = {**timeline[meta["rounds"]], "answer": last, "answer_bundle": origin,

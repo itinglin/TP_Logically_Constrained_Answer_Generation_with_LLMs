@@ -29,7 +29,9 @@ Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One 
 
 ## Errors, rounds and tokens (final answers, 78 cases each)
 
-| Model | Arm | False UNSOLVABLE (solvable) | Rule violations left (solvable) | Assignment for unsolvable | Avg rounds | Avg tokens / case |
+These are outcome counts. Other failures include a parse failure on ho_075. On unsolvable problems the six failures are five missing answers and one parse failure. See the [Gold rule audit](../heldout_audit_2026-12-17/REPORT.md).
+
+| Model | Arm | False UNSOLVABLE (solvable) | Other failures (solvable) | Failures (unsolvable) | Avg rounds | Avg tokens / case |
 |---|---|---|---|---|---|---|
 | maki-chat | A | 14 | 1 | 0 | 2.17 | 24,616 |
 | maki-chat | C | 12 | 0 | 0 | 2.06 | 31,783 |
@@ -100,7 +102,7 @@ Cells: H (solvable correct / solvable · UNSOLVABLE detected / unsolvable). One 
 |---|---|---|---|
 | ho_068 | Hardest | 29 | false UNSOLVABLE ×29 |
 | ho_090 | Hardest | 26 | false UNSOLVABLE ×25, rule violation left (3) ×1 |
-| ho_075 | Hardest | 23 | false UNSOLVABLE ×21, rule violation left (3,4) ×1, rule violation left (?) ×1 |
+| ho_075 | Hardest | 23 | false UNSOLVABLE ×21, rule violation left (3,4) ×1, parse_failure ×1 |
 | ho_077 | Hardest | 18 | false UNSOLVABLE ×16, rule violation left (3,4,7) ×1, rule violation left (4,7) ×1 |
 | ho_086 | Hardest | 16 | false UNSOLVABLE ×15, rule violation left (3,4) ×1 |
 | ho_071 | Hardest | 12 | false UNSOLVABLE ×11, rule violation left (3,4) ×1 |

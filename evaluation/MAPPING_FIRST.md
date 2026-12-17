@@ -6,7 +6,15 @@ There is one assignment score: independently mapped placements plus trusted
 problem facts, checked by Gold SHACL; UNSOLVABLE uses the exact solver.
 Call B's mapping affects the experimental loop, never Gold interpretation.
 
-## Replay the committed held-out results
+## Audit all saved held-out results
+
+See the [6,516-case audit](results/heldout_audit_2026-12-17/REPORT.md). Run
+`python -m evaluation.audit_heldout --output /tmp/heldout-audit` to check the saved ledgers,
+replay exceptional finals and rebuild the CSVs offline. The audit keeps verbalizer,
+transferred J, exploratory run3 and both Gold conditions separate. For a new batch,
+score it first and add its non-overlapping ledger to `SOURCES` in `audit_heldout.py`.
+
+## Replay the original 720 held-out results
 
 From the repository root, with the existing requirements installed:
 
@@ -40,7 +48,7 @@ For non-Gold cases, an explicit saved `shape_bundle` path takes precedence. Hist
 their existing fallback. Saved paths from another computer are relocated only
 within known repository roots; directory traversal is rejected.
 
-The manifest binds two independent `mapping_qwen3.5-122b.json` artifacts to their
+The manifest binds independent `mapping_qwen3.5-122b.json` artifacts to their
 `*_call_c.json` logs, ontology/reference snapshots and hashes. The adapter checks
 that the selected terms match the logged response and validates the URIs it
 actually consumes. This is the legacy namespace/terms protocol, not Call C v2.
@@ -77,4 +85,4 @@ cannot become SHACL false alarms; UNSOLVABLE receives no fabricated SHACL verdic
 A zero Gold-invalid denominator gives an unavailable false-accept rate. Report
 generated rounds separately from duplicate final-selection records.
 
-See [the held-out results](results/heldout_mapping_first_2026-12-14/REPORT.md).
+See [the original 720-case results](results/heldout_mapping_first_2026-12-14/REPORT.md).

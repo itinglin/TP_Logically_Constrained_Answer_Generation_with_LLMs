@@ -10,7 +10,7 @@ checked with an OWL ontology and SHACL shapes, and the violations are fed back t
 
 Each sprint README has the flow, the conclusions and links to the experiment results.
 
-New held-out evaluation: [independent mapping-first results](evaluation/results/heldout_mapping_first_2026-12-14/REPORT.md)
+Held-out evaluation: [6,516 outcomes and rule errors](evaluation/results/heldout_audit_2026-12-17/REPORT.md)
 and [offline scoring commands](evaluation/MAPPING_FIRST.md).
 Loop 1 SHACL generation, the two strongest methods (J and D): [how to run them and their results](sprint2/LOOP1_METHODS.md).
 

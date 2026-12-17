@@ -57,7 +57,7 @@ def metrics(rows):
     H = 2 * As * Au / (As + Au) if s and u and As + Au else 0.0
     fu = sum(r["validation_status"] == "unsolvable_incorrect" for r in s)
     return dict(H=H, cs=cs, ns=len(s), cu=cu, nu=len(u), false_unsolvable=fu,
-                graph_on_unsolvable=len(u) - cu, wrong_graph_solvable=len(s) - cs - fu)
+                unsolvable_failures=len(u) - cu, other_solvable_failures=len(s) - cs - fu)
 
 
 def pct(x): return "–" if x != x else f"{100 * x:.1f}%"
@@ -111,7 +111,7 @@ if len(TIERS) > 1:
     table("Per tier", lambda r: r["problem_tier"], TIERS)
 
 lines.append("\n## Errors, rounds and tokens (final answers)\n")
-lines.append("| Model | Arm | Cases | False UNSOLVABLE | Rule violations left | Assignment for unsolvable | Avg rounds "
+lines.append("| Model | Arm | Cases | False UNSOLVABLE | Other failures (solvable) | Failures (unsolvable) | Avg rounds "
              "| Avg answer tokens / case | Avg verbalizer tokens / case | Verbalizer calls |")
 lines.append("|---|---|---|---|---|---|---|---|---|---|")
 for m in MODELS:
@@ -119,8 +119,8 @@ for m in MODELS:
         rows = [r for r in finals if r["model"] == m and arm(r) == a]
         if not rows: continue
         x = metrics(rows); c = cost[(m, a)]; n = c[0] or 1
-        lines.append(f"| {m} | {a} | {len(rows)} | {x['false_unsolvable']} | {x['wrong_graph_solvable']} | "
-                     f"{x['graph_on_unsolvable']} | {c[1] / n:.2f} | {c[2] / n:,.0f} | {c[3] / n:,.0f} | {c[4]} |")
+        lines.append(f"| {m} | {a} | {len(rows)} | {x['false_unsolvable']} | {x['other_solvable_failures']} | "
+                     f"{x['unsolvable_failures']} | {c[1] / n:.2f} | {c[2] / n:,.0f} | {c[3] / n:,.0f} | {c[4]} |")
 
 lines.append("\n## First reply (no loop) vs final answer (H)\n")
 lines.append(f"| Model | Arm | Round 1 all | Final all | Round 1 {HT} | Final {HT} |")

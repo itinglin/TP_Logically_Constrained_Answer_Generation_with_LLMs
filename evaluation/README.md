@@ -2,7 +2,7 @@
 
 For the new J mapping-first/held-out results, use the
 [independent scoring guide](MAPPING_FIRST.md) and
-[720-case report](results/heldout_mapping_first_2026-12-14/REPORT.md).
+[6,516-case audit and rule breakdown](results/heldout_audit_2026-12-17/REPORT.md).
 
 Scores saved Loop 2 answers after all answers are written. Generated-SHACL conditions
 use Gold only for evaluation; explicitly labelled Gold upper-bound controls use it inside Loop 2.
@@ -15,8 +15,8 @@ saved answer ──► Call C mapping (model's terms -> reference terms) ──�
 - **One score** (since 2026-12-13): an answer is correct if its mapped placements plus the problem facts
   pass the Gold SHACL, or if it says UNSOLVABLE for an unsolvable problem (exact solver). Facts an answer
   restates are not scored. The earlier strict restated-fact score was removed.
-- **Call C:** qwen3.5-122b, temperature 0, one request per ontology, cached by input hash. Prompt and
-  request: [CALL_C_METHOD.md](CALL_C_METHOD.md). A missing mapping leaves the answer pending, not wrong.
+- **Call C:** qwen3.5-122b. The [v2 protocol](CALL_C_METHOD.md) uses temperature 0; the held-out J runs use
+  [separate saved mappings](MAPPING_FIRST.md) whose logs do not establish temperature. A missing required mapping leaves the score pending.
 - **Metrics:** As (solvable accuracy), Au (unsolvable accuracy), H (their harmonic mean), with checked
   denominators and coverage. Protocol: [EVALUATION_PROTOCOL.md](EVALUATION_PROTOCOL.md).
 
@@ -24,7 +24,8 @@ saved answer ──► Call C mapping (model's terms -> reference terms) ──�
 
 | Report | What it shows |
 |---|---|
-| [evaluation_2026-12-13_latest](results/evaluation_2026-12-13_latest/REPORT.md) | All 1,731 Loop 2 problem-runs, incl. owl2shacl and cross-validator ([reproduce](results/evaluation_2026-12-13_latest/REPRODUCE.md)) |
+| [Held-out audit](results/heldout_audit_2026-12-17/REPORT.md) | Scores, failures and Gold rules across 6,516 held-out runs, with historical results separate |
+| [evaluation_2026-12-13_latest](results/evaluation_2026-12-13_latest/REPORT.md) | Earlier 1,731 Loop 2 problem-runs, incl. owl2shacl and cross-validator ([reproduce](results/evaluation_2026-12-13_latest/REPRODUCE.md)) |
 | [evaluation_2026-12-11_17e5621b_pv2c](results/evaluation_2026-12-11_17e5621b_pv2c/README.md) | Q1–Q5 analysis: fixed vs free naming, A vs C, C+R |
 | [connected_evaluation_2026-12-09](results/connected_evaluation_2026-12-09/REPORT.md) | First 220-case connected evaluation |
 | [loop2_rule_violations_6e973a4](results/loop2_rule_violations_6e973a4/REPORT.md) | Which rules Loop 2 answers break, per round |
