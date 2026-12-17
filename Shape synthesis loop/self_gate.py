@@ -188,13 +188,18 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False, own_mutations=False, rules=None, dual=None):
+              syntax_only=False, own_mutations=False, rules=None, dual=None, smoke_run=0, smoke_seed=0):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
     syntax_only=True is check 1, the syntax gate (gate = "syntax"): only steps 1 and 2 run (ontology and
     SHACL syntax, terms, SPARQL, meta-SHACL); there is no rule coverage and there are no self-tests, so
     tests may be None.
+
+    smoke_run=N (gate G1.5, [gate] smoke_run with gate = "syntax"): after the syntax checks, N small sample
+    graphs are generated from the LLM's OWN ontology (own_worlds.random_world, no gold knowledge) and
+    validated with the LLM's SHACL. The shapes only have to run without a pySHACL error; whether the
+    samples conform is not looked at, so nothing is said about the rules.
 
     dual (method 7, [gate] dual_encoding): {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"};
     after every other step passed, a second encoding of the rules votes against the SHACL (dual_encoding.py).
@@ -256,6 +261,17 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
             validate(Graph(), shacl_graph=shapes, meta_shacl=True)
         except Exception as e:
             return finish("meta_shacl", ["The shapes are not well-formed SHACL: " + " ".join(str(e).split())[:600]])
+
+    if syntax_only and smoke_run:   # G1.5: the shapes must also run on sample data built from the own ontology
+        from own_worlds import random_world
+        validator = ShaclValidator(shacl_text, str(ontology_path), inference)
+        for i in range(smoke_run):
+            sample = random_world(ontology, ns, smoke_seed + i, noisy=False)
+            conforms, results = run_shapes(validator, shapes, sample)
+            report["smoke_samples"] = i + 1
+            if conforms is None:
+                return finish("shacl_runtime", [f"Your SHACL could not be run on a small sample graph built from "
+                                                f"your own ontology ({len(sample)} triples): " + results[0]])
 
     if syntax_only:   # check 1: the files are well-formed; nothing is said about the rules
         return finish()

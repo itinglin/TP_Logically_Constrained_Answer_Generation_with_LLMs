@@ -335,7 +335,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
                                                  meta_shacl=g["meta_shacl"], inference=g["inference"], log=log,
                                                  syntax_only=syntax_mode,
-                                                 own_mutations=bool(g.get("own_mutations")), dual=dual)
+                                                 own_mutations=bool(g.get("own_mutations")), dual=dual,
+                                                 smoke_run=int(g.get("smoke_run", 0)) if syntax_mode else 0,
+                                                 smoke_seed=g["seed_base"] + 100 * round_no)
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
@@ -436,6 +438,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
               "rounds": rounds_used, "naming": run["naming"], "fact_rules": run["fact_rules"], "gate": run["gate"],
               "prompt_version": run.get("prompt_version", "v1"), "own_mutations": bool(g.get("own_mutations")),
               "clause_examples": bool(g.get("clause_examples")),
+              "smoke_run": int(g.get("smoke_run", 0)) if syntax_mode else 0,
               "generation": run.get("generation", "full"),
               "dual_encoding": bool(g.get("dual_encoding")),
               "from_round": int(onto_path.stem.split("_")[0][5:]) if last_files else None,
