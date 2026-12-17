@@ -63,7 +63,7 @@ Totals over the 9 runs: G1 0/9 usable at 131k tokens, G1.5 3/9 (3 of 6 passed) a
    were spent on exactly this error (`shacl_runtime`), which the models fix from the pySHACL message alone.
 6. **What G1.5 still lets through is the ontology design.** The 3 passed-but-wrong runs (maki-chat run2,
    qwen3.8-27b run2, thinking run3) all declare one `Normal` size per class (book / shelf) instead of a shared
-   value, so the gold ontology check stops them and their rules are not scored. J has no such run: its
-   "value left out" clause examples make the model write the size values the rules compare.
+   value, so the gold ontology check stops them and their rules are not scored. J has no such run; a likely reason (not tested) is that its
+   examples compare book and shelf sizes directly, which fails when the two use different individuals.
 7. **Cost:** G1.5 costs about half of J's tokens and a third to a half of its time, for half the usable runs.
    Per usable run: G1.5 about 152k tokens, J about 166k, so G1.5 is not clearly cheaper per working SHACL.
