@@ -1,0 +1,153 @@
+@prefix bs: <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# ─── Rule 3: topic compatibility on a shelf ───────────────────────────────────
+
+bs:Rule3Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3" ;
+        sh:message "The shelf contains books with incompatible topics." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT DISTINCT $this WHERE {
+                ?b1 bs:storedOn $this .
+                ?b1 bs:bookTopic ?t1 .
+                ?b2 bs:storedOn $this .
+                ?b2 bs:bookTopic ?t2 .
+                FILTER(?b1 != ?b2)
+                FILTER NOT EXISTS {
+                    { FILTER(?t1 = ?t2) }
+                    UNION
+                    { ?t2 bs:parentTopic ?t1 }
+                    UNION
+                    { ?t1 bs:parentTopic ?t2 }
+                    UNION
+                    { ?t1 bs:parentTopic ?p . ?t2 bs:parentTopic ?p }
+                }
+            }
+        """
+    ] .
+
+# ─── Rule 4: shelf capacity ───────────────────────────────────────────────────
+
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4" ;
+        sh:message "The shelf holds more books than its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+                FILTER(?shelf = $this)
+                $this bs:capacity ?cap .
+                FILTER(?n > ?cap)
+            }
+        """
+    ] .
+
+# ─── Rule 5: large books on oversized shelves ─────────────────────────────────
+
+bs:Rule5Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5" ;
+        sh:message "A large book is not stored on an oversized shelf." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:bookSize bs:BookLarge .
+                $this bs:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf bs:shelfSize bs:ShelfOversized }
+            }
+        """
+    ] .
+
+# ─── Rule 6: rare books in special collection ─────────────────────────────────
+
+bs:Rule6Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6" ;
+        sh:message "A rare book is not stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:isRare true .
+                $this bs:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf bs:collection bs:Special }
+            }
+        """
+    ] .
+
+# ─── Rule 7, clause 1: same series on same shelf ──────────────────────────────
+
+bs:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series are not all on the same shelf." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT DISTINCT $this WHERE {
+                $this bs:series ?s .
+                $this bs:storedOn ?shelf1 .
+                ?other bs:series ?s .
+                ?other bs:storedOn ?shelf2 .
+                FILTER(?shelf1 != ?shelf2)
+            }
+        """
+    ] .
+
+# ─── Rule 7, clause 2: series shelf holds only series books ───────────────────
+
+bs:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a series book also holds a book without a series." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:storedOn ?shelf .
+                FILTER NOT EXISTS { $this bs:series ?s }
+                FILTER EXISTS {
+                    ?other bs:storedOn ?shelf .
+                    ?other bs:series ?s2 .
+                }
+            }
+        """
+    ] .
+
+# ─── Rule 9: topic hierarchy integrity ────────────────────────────────────────
+
+bs:Rule9Shape a sh:NodeShape ;
+    sh:targetClass bs:Topic ;
+    sh:description "Rule 9" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 9" ;
+        sh:message "A topic must not be its own parent." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:parentTopic $this .
+            }
+        """
+    ] .

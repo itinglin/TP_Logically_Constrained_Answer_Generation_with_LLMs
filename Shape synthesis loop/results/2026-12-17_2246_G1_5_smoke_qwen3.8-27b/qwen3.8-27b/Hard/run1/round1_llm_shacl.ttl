@@ -1,0 +1,152 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Rule 3: Topic compatibility
+lib:TopicCompatibilityShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 3, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3, clause 1" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                ?b1 lib:storedOn $this .
+                ?b2 lib:storedOn $this .
+                ?b1 lib:bookTopic ?t1 .
+                ?b2 lib:bookTopic ?t2 .
+                FILTER (?b1 != ?b2)
+                # Check if topics are NOT compatible
+                # Compatible if: same, one is parent of other, or same parent
+                # We find a pair that is NOT compatible
+                {
+                    # t1 and t2 are different
+                    FILTER (?t1 != ?t2)
+                    # t1 is not parent of t2 and t2 is not parent of t1
+                    FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+                    FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+                    # They don't have the same parent
+                    # Get parents of t1 and t2
+                    OPTIONAL { ?t1 lib:parentTopic ?p1 }
+                    OPTIONAL { ?t2 lib:parentTopic ?p2 }
+                    # If both have parents, they must be different
+                    # If one has no parent, it's a root. Roots are only compatible if same (already checked)
+                    # So if both have parents, check if p1 != p2
+                    # If one has no parent, they are not compatible unless they are the same (already checked)
+                    # Actually, if t1 is root and t2 is not, and t2's parent is not t1, they are not compatible.
+                    # Let's simplify: Two topics are compatible if they share a common ancestor (including themselves).
+                    # So we check if they do NOT share a common ancestor.
+                    # Common ancestor exists if there is ?a such that ?t1 lib:parentTopic* ?a AND ?t2 lib:parentTopic* ?a
+                    FILTER NOT EXISTS {
+                        ?t1 lib:parentTopic* ?a .
+                        ?t2 lib:parentTopic* ?a .
+                    }
+                }
+            }
+        """ ;
+    ] .
+
+# Rule 4: Capacity
+lib:CapacityShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on the shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?s (COUNT(?b) AS ?count) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+                FILTER (?s = $this)
+                $this lib:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+# Rule 5: Large books on oversized shelves
+lib:LargeBookShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 5, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5, clause 1" ;
+        sh:message "A large book must be stored on an oversized shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                # Book is Large (explicitly or by default? No, default is Normal. So only if explicitly Large)
+                $this lib:bookSize lib:Large .
+                $this lib:storedOn ?shelf .
+                # Shelf must be Oversized
+                FILTER NOT EXISTS { ?shelf lib:shelfSize lib:Oversized }
+            }
+        """ ;
+    ] .
+
+# Rule 6: Rare books in special collection
+lib:RareBookShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 6, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6, clause 1" ;
+        sh:message "A rare book must be stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:isRare true .
+                $this lib:storedOn ?shelf .
+                # Shelf must be Special
+                FILTER NOT EXISTS { ?shelf lib:collection lib:Special }
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 1: Books of same series on same shelf
+lib:SeriesTogetherShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series must be stored on the same shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:series ?s .
+                ?other lib:series ?s .
+                FILTER (?other != $this)
+                $this lib:storedOn ?shelf1 .
+                ?other lib:storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 2: Shelf with series book only holds series books
+lib:SeriesShelfShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a book of a series may only hold books that belong to a series." ;
+        sh:select """
+            PREFIX lib: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+            SELECT $this WHERE {
+                # Shelf has at least one book with a series
+                ?b1 lib:storedOn $this .
+                ?b1 lib:series ?s1 .
+                # There is another book on the shelf without a series
+                ?b2 lib:storedOn $this .
+                FILTER (?b2 != ?b1)
+                FILTER NOT EXISTS { ?b2 lib:series ?s2 }
+            }
+        """ ;
+    ] .

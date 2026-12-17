@@ -1,0 +1,134 @@
+@prefix : <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Rule3Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?book1 :storedOn $this .
+                ?book1 :bookTopic ?topic1 .
+                ?book2 :storedOn $this .
+                ?book2 :bookTopic ?topic2 .
+                FILTER (?book1 != ?book2)
+                FILTER NOT EXISTS {
+                    FILTER (?topic1 = ?topic2)
+                }
+                FILTER NOT EXISTS {
+                    ?topic2 :parentTopic+ ?topic1 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 :parentTopic+ ?topic2 .
+                }
+                FILTER NOT EXISTS {
+                    ?topic1 :parentTopic ?parent1 .
+                    ?topic2 :parentTopic ?parent2 .
+                    FILTER (?parent1 = ?parent2)
+                }
+            }
+        """ ;
+    ] .
+
+:Rule4Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 4" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4" ;
+        sh:message "The number of books on a shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT ?shelf (COUNT(?book) AS ?count) WHERE { ?book :storedOn ?shelf } GROUP BY ?shelf }
+                FILTER (?shelf = $this)
+                $this :capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+:Rule5Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 5" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5" ;
+        sh:message "A large book must be stored on an oversized shelf." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :bookSize :Large .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :shelfSize :Oversized .
+                }
+            }
+        """ ;
+    ] .
+
+:Rule6Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 6" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6" ;
+        sh:message "A rare book must be stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :isRare true .
+                $this :storedOn ?shelf .
+                FILTER NOT EXISTS {
+                    ?shelf :collection :Special .
+                }
+            }
+        """ ;
+    ] .
+
+:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass :Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series must be stored on the same shelf." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this :series ?series .
+                ?otherBook :series ?series .
+                FILTER (?otherBook != $this)
+                $this :storedOn ?shelf1 .
+                ?otherBook :storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass :Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a book of a series may only hold books that belong to a series." ;
+        sh:select """
+            PREFIX : <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?seriesBook :storedOn $this .
+                ?seriesBook :series ?s .
+                ?nonSeriesBook :storedOn $this .
+                FILTER NOT EXISTS {
+                    ?nonSeriesBook :series ?ns .
+                }
+            }
+        """ ;
+    ] .
