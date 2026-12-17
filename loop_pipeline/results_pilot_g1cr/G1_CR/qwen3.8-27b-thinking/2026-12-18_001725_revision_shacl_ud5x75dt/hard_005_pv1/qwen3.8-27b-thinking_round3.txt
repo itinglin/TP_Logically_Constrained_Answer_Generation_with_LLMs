@@ -1,0 +1,88 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: `bs:Rule4Shape` uses a nested SELECT that does not include the pre-bound variable `$this` in its SELECT clause, causing pySHACL to fail with: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+The current SPARQL:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+$this bs:capacity ?cap .
+FILTER(?n > ?cap)
+```
+
+The fix: replace the nested SELECT with a single-level query:
+```
+SELECT $this WHERE {
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+This avoids the nested SELECT entirely and binds `$this` directly in the inner query.
+
+---
+
+My assignment is correct. Let me re-verify shelf by shelf:
+
+**S1 (cap 2):** B1 (Chemistry), B7 (InorganicChemistry) → 2 ≤ 2 ✓; both parent Chemistry → same top-level ✓; no large, no rare, no series ✓
+
+**S2 (cap 2, Normal, General):** B6 (Mechanics), B12 (Mechanics) → 2 ≤ 2 ✓; same topic ✓; no large, no rare, no series ✓
+
+**S3 (cap 3, Normal, Special):** B2 (MolecularBiology), B5 (MolecularBiology, rare=true), B8 (Genetics, rare=true) → 3 ≤ 3 ✓; MolecularBiology parent Biology, Genetics parent Biology → same parent ✓; rare books on Special shelf ✓; no large, no series ✓
+
+**S4 (cap 2, Oversized, General):** B9 (Optics), B11 (Physics) → 2 ≤ 2 ✓; Optics parent Physics → same top-level ✓; no large, no rare, no series ✓
+
+**S5 (cap 1, General):** B10 (OrganicChemistry) → 1 ≤ 1 ✓; no large, no rare, no series ✓
+
+**S6 (cap 3, Normal, Special):** B3 (Biology), B4 (Genetics) → 2 ≤ 3 ✓; Genetics parent Biology → same top-level ✓; no large, no rare, no series ✓
+
+All 12 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S6 .
+:B4 :storedOn :S6 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S1 .
+:B8 :storedOn :S3 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S2 .
+```

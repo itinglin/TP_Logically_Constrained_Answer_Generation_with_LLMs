@@ -1,0 +1,174 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: The `Rule4Shape` SPARQL query fails to execute in pySHACL because the variable `$this` is not included in the SELECT clause of the nested subquery. The error is: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+The shape should check instead:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    FILTER (?count > ?cap)
+}
+```
+Or simply:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    ?b ex:storedOn $this .
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+Actually, the simplest fix for pySHACL compatibility is to ensure `$this` is in the outer SELECT and the logic is valid. The current query:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The error suggests pySHACL is strict about pre-bound variables in nested queries. However, the standard SHACL spec allows `$this` in the outer query. Let's look at the error again: "All potentially pre-bound variables must be selected from a nested SELECT query." This usually happens if `$this` was used *inside* the nested select, which it isn't here. Wait, maybe the issue is that pySHACL requires `$this` to be in the SELECT of the *outer* query (which it is) but the error message is misleading or specific to how it parses the nested query.
+
+Let's try a simpler SPARQL for Rule 4 that avoids nested selects if possible, or ensures compatibility.
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    ?b ex:storedOn $this .
+    # Count books on $this
+    # We can't easily count in a simple pattern without a subquery.
+    # Let's stick to the subquery but ensure it's valid.
+}
+```
+Actually, the error "All potentially pre-bound variables must be selected from a nested SELECT query" typically occurs when a pre-bound variable like `$this` is used in a `FILTER` or `BIND` *inside* a nested `SELECT` block that doesn't select it. In the provided shape:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+Here `$this` is in the outer scope. This should be fine.
+However, another common pySHACL issue is with `FILTER` on pre-bound variables if the engine is confused.
+Let's look at `Rule3Shape`:
+```sparql
+FILTER NOT EXISTS {
+    ?t1 ex:parentTopic* ?common .
+    ?t2 ex:parentTopic* ?common .
+}
+```
+This uses `*` which might be supported.
+
+Let's re-read the error carefully: `pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable $this in your SELECT arguments.`
+This error usually appears if you have a nested query like:
+`{ SELECT ?x WHERE { ... $this ... } }`
+In `Rule4Shape`, the nested query is:
+`{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }`
+It does NOT contain `$this`.
+The outer query has `FILTER (?shelf = $this)`.
+This is standard SPARQL.
+
+Is it possible the error comes from a *different* shape?
+The prompt says: `[SHACL runtime error] The SHACL could not be run on your answer graph`. It doesn't specify which shape.
+Let's check `Rule3Shape`.
+```sparql
+SELECT $this WHERE {
+    ?b1 ex:storedOn $this .
+    ?b1 ex:bookTopic ?t1 .
+    ?b2 ex:storedOn $this .
+    ?b2 ex:bookTopic ?t2 .
+    FILTER (?b1 != ?b2)
+    FILTER NOT EXISTS {
+        ?t1 ex:parentTopic* ?common .
+        ?t2 ex:parentTopic* ?common .
+    }
+}
+```
+No nested SELECT.
+
+`Rule5Shape`:
+```sparql
+SELECT $this WHERE {
+    OPTIONAL { $this ex:bookSize ?size }
+    ...
+    $this ex:storedOn ?shelf .
+    ...
+}
+```
+No nested SELECT.
+
+`Rule6Shape`:
+Similar to Rule 5.
+
+`Rule7Clause1Shape`:
+No nested SELECT.
+
+`Rule7Clause2Shape`:
+No nested SELECT.
+
+It must be `Rule4Shape`. Why would pySHACL complain?
+Maybe the version of pySHACL used has a bug or strictness regarding `GROUP BY` and pre-bound variables in the outer scope?
+Or perhaps the error is actually from a different part of the SHACL that I missed?
+Ah, looking at the generated SHACL, there are no other shapes.
+
+Let's assume the issue is the nested select in Rule 4. A safer way to write capacity check in SHACL without nested selects is difficult because SHACL SPARQL constraints don't have built-in aggregation. You *must* use a subquery.
+However, if I change the structure to:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    ?b ex:storedOn $this .
+    # This doesn't count.
+}
+```
+This won't work.
+
+Let's try to fix the SPARQL in `Rule4Shape` to be more explicit or standard.
+Maybe the issue is that `?shelf` is not `$this` in the subquery, so pySHACL gets confused?
+If I change the subquery to select `$this`?
+`{ SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }`
+Then `FILTER (?count > ?cap)`.
+This forces the variable `$this` to be in the nested SELECT. This often satisfies pySHACL's strict pre-bound variable checks.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S5 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S6 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S3 .
+:B14 :storedOn :S2 .
+```

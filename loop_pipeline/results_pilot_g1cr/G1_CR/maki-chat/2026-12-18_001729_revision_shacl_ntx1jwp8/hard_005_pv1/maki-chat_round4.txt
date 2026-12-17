@@ -1,0 +1,81 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: `lib:Rule4Shape`'s SPARQL query cannot be executed by pySHACL because it does not select the pre-bound target variable. The current query is:
+
+```
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+$this lib:capacity ?cap .
+FILTER (?n > ?cap)
+```
+
+pySHACL requires that every potentially pre-bound variable used in the constraint (here `$this`) be selected from a nested SELECT. Because `$this` is only compared inside a `FILTER` and never selected in the inner query, pySHABL raises: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+The shape should instead aggregate against the target directly and select `$this`, for example:
+
+```
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+    FILTER (?n > ?cap)
+}
+```
+
+(or equivalently, include `$this` in the inner SELECT so it is bound in the outer scope). This makes Rule 4 runnable without changing its intended semantics.
+
+My placement below is unchanged and satisfies every rule of the problem (verified shelf by shelf).
+
+### Verification (shelf by shelf)
+- **S1 (cap 2):** B2 (MolecularBiology), B3 (Biology). Both under Biology → compatible (Rule 3). 2 ≤ 2 (Rule 4). No rare (Rule 6), no Large (Rule 5). ✓
+- **S2 (cap 2, Normal, General):** B6 (Mechanics), B12 (Mechanics). Same topic → compatible. 2 ≤ 2. No rare, no Large. ✓
+- **S3 (cap 3, Normal, Special):** B4 (Genetics), B5 (MolecularBiology, rare true), B8 (Genetics, rare true). All under Biology → compatible. 3 ≤ 3. Rare books on Special shelf (Rule 6). All Normal size on Normal shelf (Rule 5). ✓
+- **S4 (cap 2, Oversized, General):** B9 (Optics), B11 (Physics). Both under Physics → compatible. 2 ≤ 2. No rare, no Large. ✓
+- **S5 (cap 1, General):** empty. 0 ≤ 1. ✓
+- **S6 (cap 3, Normal, Special):** B1 (Chemistry), B7 (InorganicChemistry), B10 (OrganicChemistry). All under Chemistry → compatible. 3 ≤ 3. No rare, no Large. ✓
+
+All 12 books assigned exactly once (Rule 2). No series present → Rule 7 holds trivially. No Large books → Rule 5 holds. Rare books B5, B8 are on Special shelf S3 → Rule 6 holds.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 lib:storedOn lib:S6 .
+lib:B2 lib:storedOn lib:S1 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S3 .
+lib:B5 lib:storedOn lib:S3 .
+lib:B6 lib:storedOn lib:S2 .
+lib:B7 lib:storedOn lib:S6 .
+lib:B8 lib:storedOn lib:S3 .
+lib:B9 lib:storedOn lib:S4 .
+lib:B10 lib:storedOn lib:S6 .
+lib:B11 lib:storedOn lib:S4 .
+lib:B12 lib:storedOn lib:S2 .
+```

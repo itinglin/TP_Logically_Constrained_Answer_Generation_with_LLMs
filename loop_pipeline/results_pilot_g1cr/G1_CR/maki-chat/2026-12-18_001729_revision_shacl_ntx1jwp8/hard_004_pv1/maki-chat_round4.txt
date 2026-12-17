@@ -1,0 +1,72 @@
+### SHACL REVISION REQUEST
+> The SHACL shapes `lib:Rule3Shape` and `lib:Rule4Shape` contain SPARQL queries that cause a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+What is wrong: In `lib:Rule4Shape`, the SPARQL query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+The inner `SELECT ?s (COUNT(?b) AS ?n)` does not select `$this`. When the outer query filters `?s = $this`, pySHACL complains because `$this` is a pre-bound variable that is not in the result set of the nested query, but it is used in the outer scope. The standard pattern to handle this in pySHACL is to either include `$this` in the inner select (which is not possible if it's not in the subquery's data) or restructure the query to avoid the nested select pattern that confuses the variable scoping. A common fix is to use `VALUES` or join the count differently, or simply ensure the inner select projects `$this` if possible, but since `$this` is fixed, the inner query should probably just be a simple subquery that returns the count for `$this` directly, or the whole logic should be moved to a single query level without nested selects that drop variables.
+
+Similarly for `lib:Rule3Shape`, the complex `UNION` with `FILTER NOT EXISTS` and `OPTIONAL` blocks might also have scoping issues, but the error specifically points to the nested select pattern often seen in Rule 4.
+
+The shapes should be revised to use valid SPARQL that pySHACL can execute. For example, `lib:Rule4Shape` could be:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    ?shelf lib:capacity ?cap .
+    FILTER (?shelf = $this)
+    BIND (COUNT(?b) AS ?count) # This won't work directly in a simple select without group by
+    # Actually, a better approach for capacity check in SHACL SPARQL is:
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b lib:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+But even this might have issues. The safest revision is to ensure any nested SELECT includes all variables used in the outer scope or avoids nested selects that hide variables.
+
+Since I cannot fix the SHACL myself, I am requesting a revision.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S3 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S1 .
+```

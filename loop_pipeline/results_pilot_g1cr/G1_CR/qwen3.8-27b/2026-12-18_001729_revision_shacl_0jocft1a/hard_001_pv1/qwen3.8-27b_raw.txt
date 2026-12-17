@@ -1,0 +1,78 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+What is wrong: The shape `ex:Rule4Shape` causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+The current SPARQL query in `ex:Rule4Shape` is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The variable `$this` is a pre-bound variable. In the subquery, `?shelf` is bound. The `FILTER (?shelf = $this)` works to filter the subquery results, but the main query body then uses `$this` directly in `$this ex:capacity ?cap .`. PySHACL requires that if a pre-bound variable is used in a SPARQL constraint, it must be handled correctly. The specific error usually arises when the engine tries to validate the structure. A robust way to write this for pySHACL is to bind the count for the specific `$this` directly or ensure `$this` is in the scope properly.
+A corrected query that works in pySHACL:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+Or simply:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The current query structure is likely triggering the strict check on pre-bound variables in nested queries or filters in this specific version of pySHACL.
+
+My assignment remains valid based on the rules text. I am providing the same placements.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S2 .
+:B10 :storedOn :S4 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S1 .
+```
