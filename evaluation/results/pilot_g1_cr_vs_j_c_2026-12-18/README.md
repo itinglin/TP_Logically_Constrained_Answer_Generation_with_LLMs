@@ -30,7 +30,7 @@ and G1 + C+R spends about 76k more on every case, so it costs more after the sec
 1. **Revision can repair a broken SHACL**, mostly for the stronger model: 10 of 26 requests accepted
    (maki-chat 1/10, qwen3.8-27b 3/9, thinking 6/7). A revision holds for its own problem only, so each case
    repairs the same error again.
-2. **H is the same (28/30 vs 28/30), but not because of the validator.** In 5 of the 13 solvable cases G1 + C+R got right,
+2. **H is the same (28 of 29 scored vs 28/30), but not because of the validator.** In 5 of the 13 solvable cases G1 + C+R got right,
    every revision was rejected, so the loop never had a working SHACL; the answering model solved them
    alone. These 10 dev problems are too easy to separate the arms on H.
 3. **On cost the answer is already no:** G1 + C+R uses about 5 times J + C's tokens and 4 times its time per case.
