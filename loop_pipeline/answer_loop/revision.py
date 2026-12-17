@@ -14,7 +14,8 @@ disagreement becomes a test; an answer that satisfies the quoted rule goes into 
 example, and a KEEP must name the sentence of the rules text the shape checks):
 
   KEEP            no change; its explanation is passed back to the answering model
-  revised files   checked with the Loop 1 self-test gate (self_gate.py) on the new files and tests;
+  revised files   checked with the bundle's own Loop 1 gate: the self-test gate (self_gate.py) on the new
+                  files and tests, or for a syntax-gate bundle (G1, G1.5) the syntax gate (and smoke run);
                   a failed gate is fed back to the Loop 1 model, up to max_gate_rounds replies.
                   Passed: the files replace the current ones for THIS problem only.
                   Never passed: the revision is rejected and the files stay as they were.
@@ -111,6 +112,22 @@ Decide yourself, based on the rules text, whether your files need a change.
   with the triples of the answer, why your SHACL is right. End your reply with a last line containing
   only KEEP."""
 
+# Syntax-gate bundles (G1, G1.5): the revision is checked with the same gate as the bundle, so no tests.
+LOOP1_REQUEST_SYNTAX = """The model that answers the problems with your files asks for a revision:
+
+{critique}
+
+{answer}
+
+{context}
+
+Decide yourself, based on the rules text, whether your files need a change.
+- If they need a change, reply with both sections (### ONTOLOGY, ### SHACL), complete and revised. Keep every
+  name that does not need to change.
+- If no change is needed, name the exact sentence of the rules text that your shape checks and say,
+  with the triples of the answer, why your SHACL is right. End your reply with a last line containing
+  only KEEP."""
+
 
 def loop1_tests_file(directory, status):
     """The own examples C+R checks a revision with, or None.
@@ -199,10 +216,13 @@ def described_rules(shacl_text):
 NO_TESTS = "(No examples were written for these files yet.)"
 
 
-def loop1_files_reply(ontology, shacl, tests_markdown):
-    """The Loop 1 files in the Loop 1 reply format (used as the assistant turn of call A')."""
-    return (f"### ONTOLOGY\n```turtle\n{ontology.strip()}\n```\n### SHACL\n```turtle\n{shacl.strip()}\n```\n"
-            f"### TESTS\n{tests_markdown.strip() or NO_TESTS}\n")
+def loop1_files_reply(ontology, shacl, tests_markdown, with_tests=True):
+    """The Loop 1 files in the Loop 1 reply format (used as the assistant turn of call A').
+
+    with_tests=False: a syntax-gate bundle (G1, G1.5) has no TESTS section.
+    """
+    files = f"### ONTOLOGY\n```turtle\n{ontology.strip()}\n```\n### SHACL\n```turtle\n{shacl.strip()}\n```\n"
+    return files + (f"### TESTS\n{tests_markdown.strip() or NO_TESTS}\n" if with_tests else "")
 
 
 def answer_turtle(answer, graded_block):
@@ -271,6 +291,10 @@ class RevisionChecker:
         self.defer_gold = defer_gold   # True: right choices are filled in after the run (rescore_loop2.py)
         self.checker = AnswerChecker(bundle, case, score_vocabulary=score_vocabulary, defer_gold=defer_gold)
         self.max_requests = max_requests
+        # The revision is checked with the bundle's own Loop 1 gate: the syntax gate (G1, with smoke_run G1.5)
+        # for a syntax-gate bundle, else the self-test gate with the author's own examples.
+        self.revision_gate = "syntax" if bundle.status.get("gate") == "syntax" else "self"
+        self.smoke_run = int(bundle.status.get("smoke_run") or 0)
         self.prompt_stale = False   # True after an accepted revision until the runner rebuilds the prompt
         self.last_answer = None
         self.reply_no = 0
@@ -345,11 +369,17 @@ class RevisionChecker:
                  "failed_stages": [], "verdicts": {}, "rules_dropped": [], "answer_before": answer_state,
                  "files": str(directory)}
 
-        system, user = self.prompts.build_prompt(
-            self.loop1_rules, self.concepts, self.naming, False, self.difficulty, with_mapping=False,
-            extra=self.self_gate.instructions(self.difficulty, rules=self.rules),
-            output=self.self_gate.output_format(self.difficulty, rules=self.rules),
-            rule9_shape=self.rules is None)
+        syntax_gate = self.revision_gate == "syntax"
+        if syntax_gate:   # as the syntax-gate Loop 1 prompt: only ### ONTOLOGY and ### SHACL, no tests
+            system, user = self.prompts.build_prompt(
+                self.loop1_rules, self.concepts, self.naming, False, self.difficulty, with_mapping=False,
+                rule9_shape=True, prompt_version=self.original.status.get("prompt_version", "v1"))
+        else:
+            system, user = self.prompts.build_prompt(
+                self.loop1_rules, self.concepts, self.naming, False, self.difficulty, with_mapping=False,
+                extra=self.self_gate.instructions(self.difficulty, rules=self.rules),
+                output=self.self_gate.output_format(self.difficulty, rules=self.rules),
+                rule9_shape=self.rules is None)
         if before is None:
             answer_text = "There is no answer graph to check yet."
             context = ""
@@ -365,8 +395,10 @@ class RevisionChecker:
                 context = "Your SHACL reports for this answer:\n" + "\n".join(lines[:50])
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user},
                     {"role": "assistant", "content": loop1_files_reply(current["ontology"], current["shacl"],
-                                                                       tests_markdown(self.tests))},
-                    {"role": "user", "content": LOOP1_REQUEST.format(critique=request["critique"], answer=answer_text, context=context)}]
+                                                                       tests_markdown(self.tests),
+                                                                       with_tests=not syntax_gate)},
+                    {"role": "user", "content": (LOOP1_REQUEST_SYNTAX if syntax_gate else LOOP1_REQUEST).format(
+                        critique=request["critique"], answer=answer_text, context=context)}]
 
         accepted = None
         for gate_round in range(1, self.max_gate_rounds + 1):
@@ -381,7 +413,7 @@ class RevisionChecker:
                 break
             sections, problems = self.prompts.parse_reply(reply, self.naming, self.concepts, need_mapping=False)
             tests = None
-            if not problems:
+            if not problems and not syntax_gate:
                 tests, problems = self.self_gate.parse_tests(reply, self.difficulty, rules=self.rules)
             if problems:
                 feedback = "Your reply could not be read:\n" + "\n".join(f"- {p}" for p in problems)
@@ -389,11 +421,14 @@ class RevisionChecker:
             else:
                 (directory / "Ontology.ttl").write_text(sections["ontology"] + "\n", encoding="utf-8")
                 (directory / "SHACL.ttl").write_text(sections["shacl"] + "\n", encoding="utf-8")
-                (directory / TESTS_FILE).write_text(tests_markdown(tests), encoding="utf-8")
+                if not syntax_gate:
+                    (directory / TESTS_FILE).write_text(tests_markdown(tests), encoding="utf-8")
                 report = self.self_gate.self_gate(directory / "Ontology.ttl", sections["shacl"], tests,
                                                   self.difficulty, meta_shacl=self.meta_shacl,
                                                   inference=self.inference, log=lambda *_: None,
-                                                  rules=self.rules)
+                                                  rules=self.rules, syntax_only=syntax_gate,
+                                                  smoke_run=self.smoke_run if syntax_gate else 0,
+                                                  smoke_seed=7000 + 100 * number)
                 (directory / f"gate_round{gate_round}.json").write_text(
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]
@@ -417,10 +452,10 @@ class RevisionChecker:
         status = {**{k: v for k, v in self.original.status.items() if k != "level3_score"},
                   "verified": entry["accepted"], "outcome": f"revision_{entry['decision']}",
                   "revision_of": self.original.name, "revision": number, "case": self.case.label,
-                  "revision_gate": "self"}   # a revision is always checked with the self-test gate
+                  "revision_gate": self.revision_gate}   # the bundle's own Loop 1 gate
         (directory / "status.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
         if entry["accepted"]:
-            self.tests = accepted[1]
+            self.tests = accepted[1] or []
             vocabulary = (Vocabulary(ontology_namespace(directory / "Ontology.ttl"), {})
                           if self.bundle.mapping_source in ("call_b", "own") else self.bundle.vocabulary)
             self.bundle = replace(self.bundle, ontology=directory / "Ontology.ttl", shacl=directory / "SHACL.ttl",
@@ -434,13 +469,15 @@ class RevisionChecker:
         self.revisions.append(entry)
 
         if entry["decision"] == "revised":
-            return (f"The SHACL author revised the files (revision {number}); they passed its tests. The "
+            return (f"The SHACL author revised the files (revision {number}); they passed its "
+                    f"{'check' if self.revision_gate == 'syntax' else 'tests'}. The "
                     "ontology and SHACL in your instructions are now the revised files: use the revised "
                     "ontology's names in your next answer. Your answer is checked with the revised files.")
         if entry["decision"] == "keep":
             explanation = " ".join(entry.get("explanation", "").split())[-400:]
             return f"The SHACL author kept the files unchanged: {explanation}"
-        return (f"The SHACL author's revised files did not pass its own tests in {self.max_gate_rounds} attempts, "
+        return (f"The SHACL author's revised files did not pass its own "
+                f"{'check' if self.revision_gate == 'syntax' else 'tests'} in {self.max_gate_rounds} attempts, "
                 "so the files stay as they were.")
 
     def _call_loop1(self, messages):
