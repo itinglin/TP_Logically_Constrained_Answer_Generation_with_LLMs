@@ -1,0 +1,730 @@
+### PLAN
+
+| rule / clause | focus class | constraint | default |
+|---|---|---|---|
+| Properties: bookTopic | Book | minCardinality 1, FunctionalProperty, range Topic | N/A |
+| Properties: storedOn | Book | minCardinality 1, FunctionalProperty, range Shelf | N/A |
+| Properties: capacity | Shelf | minCardinality 1, FunctionalProperty, range non-negative integer | N/A |
+| Properties: bookSize | Book | FunctionalProperty, range BookSize (oneOf Normal, Large) | Normal |
+| Properties: isRare | Book | FunctionalProperty, range xsd:boolean | false |
+| Properties: series | Book | FunctionalProperty, range Series | N/A |
+| Properties: shelfSize | Shelf | FunctionalProperty, range ShelfSize (oneOf Normal, Oversized) | Normal (not Oversized) |
+| Properties: collection | Shelf | FunctionalProperty, range Collection (oneOf General, Special) | General (not Special) |
+| Rule 3, clause 1 | Book | SPARQL: All books on same shelf must have compatible topics (same top-level) | N/A |
+| Rule 4, clause 1 | Shelf | SPARQL: Count of books on shelf <= capacity | N/A |
+| Rule 5, clause 1 | Book | SPARQL: If bookSize is Large, shelf must be Oversized | Normal |
+| Rule 6, clause 1 | Book | SPARQL: If isRare is true, shelf collection must be Special | false |
+| Rule 7, clause 1 | Book | SPARQL: All books of same series must be on same shelf | N/A |
+| Rule 7, clause 2 | Shelf | SPARQL: If shelf holds a series book, all books on it must have a series | N/A |
+
+### ONTOLOGY
+
+```turtle
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+lib: a owl:Ontology .
+
+# Classes
+lib:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+lib:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf where books are stored." .
+
+lib:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "The topic of a book." .
+
+lib:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series that a book may belong to." .
+
+lib:BookSize a owl:Class ;
+    rdfs:label "Book Size" ;
+    rdfs:comment "The size of a book." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:Normal lib:Large ) ] .
+
+lib:ShelfSize a owl:Class ;
+    rdfs:label "Shelf Size" .
+    rdfs:comment "The size of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:Normal lib:Oversized ) ] .
+
+lib:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:General lib:Special ) ] .
+
+# Individuals for BookSize
+lib:Normal a lib:BookSize , lib:ShelfSize ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+lib:Large a lib:BookSize ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+# Individuals for ShelfSize
+lib:Oversized a lib:ShelfSize ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized shelf." .
+
+# Individuals for Collection
+lib:General a lib:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+lib:Special a lib:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+
+# Object Properties
+lib:bookTopic a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Topic ;
+    rdfs:label "book topic" ;
+    rdfs:comment "Rule 1: the topic of a book" .
+
+lib:storedOn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Shelf ;
+    rdfs:label "stored on" ;
+    rdfs:comment "Rule 2: the shelf where a book is stored" .
+
+lib:ParentTopic a owl:ObjectProperty ;
+    rdfs:domain lib:Topic ;
+    rdfs:range lib:Topic ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Rule 9: the parent of a topic" .
+
+lib:series a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Series ;
+    rdfs:label "series" ;
+    rdfs:comment "Rule 7: the series a book belongs to" .
+
+lib:bookSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:BookSize ;
+    rdfs:label "book size" ;
+    rdfs:comment "Rule 5: the size of a book" .
+
+lib:shelfSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range lib:ShelfSize ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Rule 5: the size of a shelf" .
+
+lib:collection a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range lib:Collection ;
+    rdfs:label "collection" ;
+    rdfs:comment "Rule 6: the collection of a shelf" .
+
+# Datatype Properties
+lib:capacity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range xsd:integer ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Rule 4: the capacity of a shelf" .
+
+lib:isRare a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Rule 6: whether a book is rare" .
+
+# OWL Axioms for Properties
+
+# Rule 1: Every book has exactly one topic
+lib:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty lib:bookTopic ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+
+# Rule 2: Every book is stored exactly once
+lib:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty lib:storedOn ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+
+# Rule 4: Every shelf has exactly one capacity (non-negative integer)
+lib:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty lib:capacity ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+lib:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty lib:capacity ;
+    owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+                        owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+```
+
+### SHACL
+
+```turtle
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Rule 3: All books on the same shelf must have compatible topics
+lib:Rule3Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 3, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3, clause 1" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:storedOn ?shelf .
+                ?other lib:storedOn ?shelf .
+                FILTER (?other != $this)
+                $this lib:bookTopic ?thisTopic .
+                ?other lib:bookTopic ?otherTopic .
+                # Find the root (top-level) of thisTopic
+                ?root1 lib:ParentTopic* ?thisTopic .
+                FILTER NOT EXISTS { ?root1 lib:ParentTopic ?x1 }
+                # Find the root (top-level) of otherTopic
+                ?root2 lib:ParentTopic* ?otherTopic .
+                FILTER NOT EXISTS { ?root2 lib:ParentTopic ?x2 }
+                # If roots are different, violation
+                FILTER (?root1 != ?root2)
+            }
+        """ ;
+    ] .
+
+# Rule 4: Shelf capacity
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on a shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b lib:storedOn ?shelf } GROUP BY ?shelf }
+                FILTER (?shelf = $this)
+                $this lib:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+# Rule 5: Large books must be on oversized shelves
+lib:Rule5Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 5, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5, clause 1" ;
+        sh:message "A large book must be stored on an oversized shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:bookSize lib:Large .
+                $this lib:storedOn ?shelf .
+                # Shelf must be Oversized
+                FILTER NOT EXISTS { ?shelf lib:shelfSize lib:Oversized }
+            }
+        """ ;
+    ] .
+
+# Rule 6: Rare books must be in special collection
+lib:Rule6Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 6, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6, clause 1" ;
+        sh:message "A rare book must be stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:isRare true .
+                $this lib:storedOn ?shelf .
+                # Shelf must be Special
+                FILTER NOT EXISTS { ?shelf lib:collection lib:Special }
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 1: Books of the same series must be on the same shelf
+lib:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series must be stored on the same shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:series ?series .
+                ?other lib:series ?series .
+                FILTER (?other != $this)
+                $this lib:storedOn ?shelf1 .
+                ?other lib:storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+# Rule 7, clause 2: A shelf holding a series book may only hold series books
+lib:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf that holds a book of a series may only hold books that belong to a series." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                # Find a book on this shelf that has a series
+                ?seriesBook lib:storedOn $this .
+                ?seriesBook lib:series ?s .
+                # Find a book on this shelf that does NOT have a series
+                ?nonSeriesBook lib:storedOn $this .
+                FILTER NOT EXISTS { ?nonSeriesBook lib:series ?s2 }
+            }
+        """ ;
+    ] .
+```
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "ParentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+### EXAMPLES
+
+#### Rule 1 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 1 invalid (clause 1)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+```
+
+#### Rule 1 invalid (clause 2)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:bookTopic ex:topic2 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+ex:topic2 a lib:Topic .
+```
+
+#### Rule 2 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 2 invalid (clause 1)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 2 invalid (clause 2)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:storedOn ex:shelf2 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:shelf2 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 3 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic2 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 2 .
+
+ex:topic1 a lib:Topic .
+ex:topic2 a lib:Topic ;
+    lib:ParentTopic ex:topic1 .
+```
+
+#### Rule 3 invalid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic3 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 2 .
+
+ex:topic1 a lib:Topic .
+ex:topic3 a lib:Topic .
+```
+
+#### Rule 4 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 4 invalid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 5 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:bookSize lib:Large .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:shelfSize lib:Oversized .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 5 valid (value left out)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 5 invalid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:bookSize lib:Large .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 5 invalid (value left out)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:bookSize lib:Large .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:shelfSize lib:Normal .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 6 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:isRare true .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:collection lib:Special .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 6 valid (value left out)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 6 invalid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:isRare true .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 6 invalid (value left out)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:isRare true .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 ;
+    lib:collection lib:General .
+
+ex:topic1 a lib:Topic .
+```
+
+#### Rule 7 valid
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:series ex:series1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:series ex:series1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 2 .
+
+ex:topic1 a lib:Topic .
+ex:series1 a lib:Series .
+```
+
+#### Rule 7 invalid (clause 1)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:series ex:series1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf2 ;
+    lib:series ex:series1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:shelf2 a lib:Shelf ;
+    lib:capacity 1 .
+
+ex:topic1 a lib:Topic .
+ex:series1 a lib:Series .
+```
+
+#### Rule 7 invalid (clause 2)
+```turtle
+@prefix lib: <http://example.org/library#> .
+@prefix ex: <http://example.org/answer#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:book1 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 ;
+    lib:series ex:series1 .
+
+ex:book2 a lib:Book ;
+    lib:bookTopic ex:topic1 ;
+    lib:storedOn ex:shelf1 .
+
+ex:shelf1 a lib:Shelf ;
+    lib:capacity 2 .
+
+ex:topic1 a lib:Topic .
+ex:series1 a lib:Series .
+```

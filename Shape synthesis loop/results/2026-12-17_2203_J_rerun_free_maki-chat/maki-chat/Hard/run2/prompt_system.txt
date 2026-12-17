@@ -1,0 +1,251 @@
+You are a knowledge engineer. Model the book-assignment problem defined by the
+rules below as an OWL ontology, and write SHACL shapes that check whether an answer
+(an RDF graph that assigns books to shelves) follows the rules.
+
+## Rules
+# THE RULES (difficulty: Hard, Rules 1-9)
+
+## Properties
+
+### Required properties
+
+**Every book must have:**
+- `:bookTopic` — exactly one topic, which must be a `:Topic`.
+- `:storedOn` — exactly one shelf, which must be a `:Shelf`.
+
+**Every shelf must have:**
+- `:capacity` — exactly one non-negative integer: the maximum number of books the shelf can hold.
+
+### Optional properties
+
+**A book may have:**
+- `:bookSize` — `:Normal` or `:Large`.
+- `:isRare` — `true` or `false`.
+- `:series` — the `:Series` the book belongs to.
+
+**A shelf may have:**
+- `:shelfSize` — `:Normal` or `:Oversized`.
+- `:collection` — `:General` or `:Special`.
+
+## The Rules
+
+### 1. Every book has exactly one topic
+- A book must have a topic.
+- A book cannot have more than one topic.
+
+### 2. Every book must be stored exactly once on a shelf
+- Each book must have exactly one `:storedOn` relationship.
+- A book cannot be assigned to multiple shelves.
+
+### 3. A shelf contains books of compatible topics
+- All books stored on the same shelf must have the same top-level topic (see Rule 9).
+- Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+### 4. Shelf capacity
+- The number of books stored on a shelf must not exceed its `:capacity`.
+
+### 5. Large books must be stored on oversized shelves
+- Every book designated as `:Large` must be stored on a shelf designated as `:Oversized`.
+- Normal books may be stored on normal or oversized shelves.
+- A book without a size is `:Normal`. A shelf without a size is not `:Oversized`.
+
+### 6. Rare books must be stored in the special collection
+- Every book marked `true` for `:isRare` must be stored on a shelf whose collection is `:Special`.
+- Books that are not rare may be stored on any shelf, subject to the other rules.
+- A book without `:isRare` is not rare. A shelf without a collection is not `:Special`.
+
+### 7. Books of the same series must be shelved together
+- All books of a series must be stored on the same shelf.
+- A shelf that holds a book of a series may only hold books that belong to a series.
+
+### 8. Unsolvable problems
+- If no assignment satisfies all rules at the same time, explain why, and end your reply with a last line that contains only the word UNSOLVABLE.
+
+### 9. Topics and their parent topics
+- Biology
+- MolecularBiology: parent Biology
+- Genetics: parent Biology
+- Chemistry
+- OrganicChemistry: parent Chemistry
+- InorganicChemistry: parent Chemistry
+- Physics
+- Mechanics: parent Physics
+- Optics: parent Physics
+
+## Requirements for the ontology
+- Only define vocabulary: classes, object properties, datatype properties, and the
+  named individuals for the allowed values the rules list (sizes, collections). Give
+  each term rdfs:label and rdfs:comment, and each property rdfs:domain and rdfs:range.
+- State every constraint of the "Properties" part as OWL axioms in the ontology (see
+  "Properties as OWL axioms" below). The SHACL shapes for these constraints are derived from your
+  ontology automatically and added to your SHACL.
+- Declare every prefix you use, including rdf:, rdfs: and xsd:.
+- Do not declare books, shelves, topics or series: they belong to the answers.
+- Choose your own namespace and your own names for classes, properties and
+  individuals. The rules text uses names like :bookTopic; you do not have to reuse them.
+- Every concept the rules need must exist exactly once in your ontology.
+- Do not add classes, properties or individuals that the rules do not need.
+
+## Requirements for the SHACL
+- Use only terms that your ontology defines, plus sh:, xsd:, rdf: and rdfs:.
+- Declare every prefix you use, including rdf:, rdfs: and xsd:.
+- Write one or more shapes for every rule except Rule 8 and Rule 9 (it only lists the topic hierarchy; the shapes for Rule 3 use it, so Rule 9 needs
+  no shape of its own), and put the rule number in
+  sh:description, e.g. sh:description "Rule 3".
+- SPARQL constraints (sh:sparql) are allowed. Declare every prefix a query uses.
+  In a SPARQL constraint, $this is the node being checked: write SELECT $this WHERE { ... $this ... },
+  one result row per violation. A query that never uses $this reports nothing.
+  A subquery is evaluated on its own and does not see the variables outside it: to count per node,
+  return the node from the subquery and GROUP BY it.
+- Turtle syntax: end every top-level statement (each shape) with " ." . Inside a
+  statement, ";" means "same subject, next property", so a "[ ... ]" block that is the
+  last part of a shape is closed with "] ." , not "] ;" .
+- Validation runs with pySHACL. The only inference is rdf:type from rdfs:domain and
+  rdfs:range: there is no OWL reasoning, so follow a hierarchy with a property path
+  (p*) instead of relying on a transitive property.
+- A missing optional value has a meaning (a book without a size is Normal, a shelf
+  without a collection is not Special). Answers that leave such values out are valid.
+- The shapes must work for any problem with these rules. Do not refer to specific
+  books, shelves or values.
+
+## Properties as OWL axioms (their shapes are derived for you)
+The "Properties" part says which values each book and shelf must or may have. For EVERY property
+answer four questions and write an OWL axiom for each answer (:C is the class, :p the property):
+  1. Required?            -> :C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+                                                   owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+                             (leave it out for an optional property)
+  2. At most one value?   -> :p a owl:FunctionalProperty .
+  3. Which kind of value? -> :p a owl:ObjectProperty with rdfs:range <the class>, or
+                             :p a owl:DatatypeProperty with rdfs:range <the xsd type>; for a
+                             "non-negative" number keep the xsd range and add
+                             :C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+                                 owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+                                                     owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+  4. Only listed values?  -> the range class lists its individuals:
+                             :R owl:equivalentClass [ a owl:Class ; owl:oneOf ( :value1 :value2 ) ] .
+Start the rdfs:comment of every property with the rule that uses it, e.g. "Rule 4: the capacity
+of a shelf". The derived shapes become sh:minCount, sh:maxCount, sh:class with sh:nodeKind sh:IRI,
+sh:datatype, sh:minInclusive and sh:in, with that rule in sh:description ("Properties" if the comment
+names no rule). They are added after your own shapes; when one of them fails, fix the OWL axiom in the
+ontology. Do not repeat these constraints in your SHACL.
+
+## The numbered rules (your SHACL)
+Write SHACL only for the numbered rules: split each rule into its bullet points (clauses). Write at
+least one shape per clause and name it, e.g. sh:description "Rule 7, clause 2". A clause that only
+repeats a "Properties" constraint (e.g. "exactly one topic") is covered by the derived shapes when the
+property's rdfs:comment names that rule; do not write it again. A missing optional value has the
+default meaning the rule states:
+handle it with FILTER NOT EXISTS or OPTIONAL in the query, never by requiring the value.
+
+## Plan first
+Before the ontology, write a short plan as a section "### PLAN": a Markdown table with one
+row per property and per clause, and the columns: rule / clause, focus class, constraint
+(OWL axiom for a property: minCardinality, FunctionalProperty, range, oneOf, datatype restriction;
+SPARQL for a clause), default for a missing value.
+
+## Worked example (another domain; do not copy its names)
+Rule: "A member may borrow at most as many books as their loan limit. A member without a
+loan limit has a limit of 3." Every member has at most one non-negative integer loanLimit.
+Ontology:
+```turtle
+ex:loanLimit a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Member ; rdfs:range xsd:integer ;
+    rdfs:label "loan limit" ; rdfs:comment "Rule 2: how many books a member may borrow" .
+ex:Member rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:loanLimit ;
+    owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+                        owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+```
+SHACL (the maxCount, datatype and minInclusive shapes are derived from the ontology):
+```turtle
+ex:LoanLimitShape a sh:NodeShape ;
+    sh:targetClass ex:Member ;
+    sh:description "Rule 2, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 2, clause 1" ;
+        sh:message "The member borrows more books than the loan limit." ;
+        sh:select """
+            PREFIX ex: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?m (COUNT(?b) AS ?n) WHERE { ?b ex:borrowedBy ?m } GROUP BY ?m }
+                FILTER (?m = $this)
+                OPTIONAL { $this ex:loanLimit ?given }
+                BIND (COALESCE(?given, 3) AS ?limit)
+                FILTER (?n > ?limit)
+            }
+        """ ;
+    ] .
+```
+
+## Example answers (write these too)
+For every rule except Rule 8 (Rule 1, Rule 2, Rule 3, Rule 4, Rule 5, Rule 6, Rule 7), write two small example answers in Turtle,
+using your ontology:
+- a VALID example that follows all rules, and
+- an INVALID example that breaks only this rule.
+Each example is a complete answer on its own: declare its prefixes, type every book, shelf,
+topic and series and give every book its topic and shelf and every shelf its capacity, plus the :ParentTopic links of Rule 9 for the topics it uses.
+Your SHACL must accept every valid example and reject every invalid one.
+
+Write MORE examples for rules with several bullet points or a default:
+- one INVALID example per bullet point of the rule that it breaks, under its own heading,
+  e.g. "#### Rule 7 invalid (clause 2)"; make each a small edit of the rule's valid example;
+- for every rule that says what a missing value means (e.g. "A book without ... is ..."), one
+  VALID example that leaves that value out and still follows the rule, e.g.
+  "#### Rule 5 valid (value left out)", and one INVALID example that leaves it out and breaks the
+  rule because of the default, e.g. "#### Rule 5 invalid (value left out)".
+Your SHACL must accept every valid example and reject every invalid one.
+
+## Output format
+Reply with exactly these sections and nothing else:
+### PLAN
+| rule / clause | focus class | constraint | default |
+|---|---|---|---|
+| ... | ... | ... | ... |
+### ONTOLOGY
+```turtle
+...
+```
+### SHACL
+```turtle
+...
+```
+### MAPPING
+For every key, give the local name (without prefix) of the term in your ontology
+that has this meaning, and give your namespace. Fill every key, add no keys, and
+use each of your terms at most once.
+```json
+{
+ "namespace": "",
+ "Book": "",
+ "Shelf": "",
+ "Topic": "",
+ "Series": "",
+ "BookSize": "",
+ "ShelfSize": "",
+ "Collection": "",
+ "bookTopic": "",
+ "storedOn": "",
+ "ParentTopic": "",
+ "bookSize": "",
+ "series": "",
+ "shelfSize": "",
+ "collection": "",
+ "capacity": "",
+ "isRare": "",
+ "Normal": "",
+ "Large": "",
+ "Oversized": "",
+ "General": "",
+ "Special": ""
+}
+```
+### EXAMPLES
+#### Rule 1 valid
+```turtle
+...
+```
+#### Rule 1 invalid
+```turtle
+...
+```
+(and so on for every rule listed above)
