@@ -1,0 +1,74 @@
+### SHACL REVISION REQUEST
+> Rule 4: Shelf capacity
+What is wrong: The SHACL shape `lib:Rule4Shape` uses a SPARQL query that references `$this` in the `WHERE` clause but does not select it in the nested `SELECT` query. The error is: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+The current query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+The nested SELECT `SELECT ?s (COUNT(?b) AS ?n)` does not include `$this`. In pySHACL, pre-bound variables used in the outer query must be available. The standard way to handle this is to select `$this` in the nested query or restructure. However, since `$this` is a pre-bound variable, it is not a result of the subquery. The issue is that pySHACL requires all variables used in the outer query that are not part of the subquery result to be handled correctly. Actually, the error suggests that `$this` is being treated as a variable that needs to be selected.
+A common fix is to ensure the subquery selects the variable that matches `$this` or to use a different pattern.
+Let's look at the standard pySHACL behavior. If I have `SELECT $this WHERE { ?s ... FILTER(?s = $this) }`, `$this` is bound in the outer scope. The nested SELECT produces `?s` and `?n`. The outer query joins these. The error might be specific to how pySHACL parses the nested SELECT when `$this` is involved.
+However, looking at the error message "Don't forget to include variable `$this` in your SELECT arguments", it implies that the nested SELECT should select `$this`? No, `$this` is not a variable in the subquery context unless it's passed in.
+Actually, the error is likely because the subquery `SELECT ?s ...` is a standalone subquery. When the outer query references `$this`, it's fine. But if the subquery is expected to produce rows that match `$this`, maybe the syntax needs adjustment.
+Let's try a simpler SPARQL for Rule 4 that avoids nested SELECTs or handles `$this` correctly.
+Alternative:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    { 
+        SELECT (COUNT(?b2) AS ?n) WHERE { ?b2 lib:storedOn $this }
+    }
+    FILTER (?n > ?cap)
+}
+```
+Here, the subquery selects only `?n`. `$this` is in the outer scope. This is usually valid.
+If the error persists, it might be a pySHACL version-specific quirk with pre-bound variables in subqueries.
+Another possibility: The error message is generic.
+Let's request a revision to fix the SPARQL in `lib:Rule4Shape` to be compatible with pySHACL.
+
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S1 .
+```

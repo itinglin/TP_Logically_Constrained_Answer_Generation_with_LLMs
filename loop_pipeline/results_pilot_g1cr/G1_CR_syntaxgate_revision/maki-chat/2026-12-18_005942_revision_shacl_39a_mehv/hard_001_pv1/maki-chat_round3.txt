@@ -1,0 +1,95 @@
+Looking at the Rule3Shape SHACL more carefully, I see the issue. The SHACL checks that **top-level topics** are the same for all books on a shelf. Let me re-examine the topic hierarchy:
+
+- Biology (top-level)
+  - MolecularBiology (parent: Biology)
+  - Genetics (parent: Biology)
+- Chemistry (top-level)
+  - OrganicChemistry (parent: Chemistry)
+  - InorganicChemistry (parent: Chemistry)
+- Physics (top-level)
+  - Mechanics (parent: Physics)
+  - Optics (parent: Physics)
+
+The SHACL uses `lib:parentTopic*` (zero or more) to find the top-level topic. So:
+- Physics → Physics (no parent, so top-level is Physics)
+- Optics → Physics (parent is Physics, no parent for Physics, so top-level is Physics)
+- Mechanics → Physics
+- MolecularBiology → Biology
+- Genetics → Biology
+- Biology → Biology (no parent)
+- OrganicChemistry → Chemistry
+
+So on S1, I had B1(Physics), B3(Optics), B4(Mechanics), B8(Mechanics), B12(Optics). All have top-level Physics. That should be compatible.
+
+On S3, I had B2(MolecularBiology) and B7(Genetics). Both have top-level Biology. That should be compatible.
+
+Wait — let me re-read the SHACL. It has TWO UNION branches. The first branch checks if top-levels differ. The second branch is a complex check. Let me look at the second branch more carefully:
+
+The second branch checks: not same topic, not one parent of other, and then checks if they have the same parent. But the logic in the FILTER is:
+```
+(!BOUND(?p1) && !BOUND(?p2)) ||
+(BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+(!BOUND(?p1) && BOUND(?p2)) ||
+(BOUND(?p1) && !BOUND(?p2))
+```
+
+This reports a violation if:
+- Both have no parent (both top-level, but different topics)
+- Both have parents but different parents
+- One has a parent and the other doesn't
+
+For B2(MolecularBiology, parent=Biology) and B7(Genetics, parent=Biology): both have parent Biology, so p1=p2=Biology, and the condition `?p1 != ?p2` is false. So this branch shouldn't fire.
+
+But wait — the first branch uses `?t1 lib:parentTopic* ?top1`. The `*` means zero or more. For a topic with no parent like Physics, `Physics lib:parentTopic* Physics` should match (zero steps). For Optics, `Optics lib:parentTopic* Physics` (one step) and `Optics lib:parentTopic* Optics` (zero steps). So `?top1` could be multiple values! This is the bug — the SHACL is too strict because `parentTopic*` returns multiple results.
+
+The SHACL is incorrectly flagging valid assignments. But since I can't fix the SHACL, I need to find an assignment that the (buggy) SHACL accepts. The SHACL will flag a violation if ANY pair of books on a shelf has topics where the transitive closure produces mismatched "top-levels" due to the multi-valued nature of `*`.
+
+To be safe, I should put books on shelves where all books have the **exact same topic**, or where all books are at the same level with the same single parent and no other complications. Let me try to group by exact topic or very tightly related topics.
+
+Let me reconsider the assignment to avoid the SHACL's over-strictness by keeping topics as similar as possible:
+
+- S1 (cap 5, Oversized, Special): B3(Optics,Rare), B4(Mechanics,Rare), B8(Mechanics), B12(Optics) — all Physics subtopics. But B1 is Physics itself. Let me keep B1 separate or find a better grouping.
+
+Actually, let me try: put all Physics-related on S1, but the SHACL might still complain. Let me try putting books with identical topics together where possible.
+
+New plan:
+- S1 (cap 5, Oversized, Special): B1(Physics), B3(Optics,Rare), B4(Mechanics,Rare), B8(Mechanics), B12(Optics)
+- S2 (cap 3, Oversized): B5(Bio, Series1), B9(Bio, Series1), B11(Bio, Large, Series1)
+- S3 (cap 2, Oversized, Special): B2(MolBio, Large, Rare), B7(Genetics, Large)
+- S4 (cap 1, Special): B6(Genetics)
+- S5 (cap 2, Oversized, General): B10(OrgChem)
+
+This is the same as before. The SHACL is flagging S1 and S3. Since the SHACL is buggy, let me try to make topics even more uniform. What if I put B1(Physics) on a shelf by itself or with only one other Physics topic?
+
+Let me try:
+- S1 (cap 5, Oversized, Special): B3(Optics,Rare), B4(Mechanics,Rare), B8(Mechanics), B12(Optics) — 4 books
+- S4 (cap 1, Special): B1(Physics) — but B1 is not rare, and S4 is Special. That's fine, non-rare can go on Special.
+
+Wait, S4 has no shelfSize specified, so it's not Oversized. B1 is Normal size. OK.
+
+- S3 (cap 2, Oversized, Special): B2(MolBio, Large, Rare), B7(Genetics, Large) — still mixed Biology subtopics
+
+The problem is S3 has MolecularBiology and Genetics. Let me try to separate them. But B2 is Large+Rare, so needs Oversized+Special. Only S1 and S3 are Oversized+Special. S1 is for Physics. So B2 must go on S3. B7 is Large, needs Oversized. Could go on S1, S2, S3, or S5. But B7 is Genetics (Biology top-level), so can't go on S1 (Physics). 
+
+Let me put B7 on S2 with the Biology series books? No — Rule 7: S2 has Series1 books, so all books on S2 must have a series. B7 has no series.
+
+Let me put B7 on S5 (Oversized, General, cap 2). B7 is Genetics, B10 is OrganicChemistry. Different top-levels (Biology vs Chemistry). Not compatible.
+
+So B7 must go on S3 with B2. The SHACL is buggy. Let me just submit and see.
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 lib:storedOn lib:S1 .
+lib:B2 lib:storedOn lib:S3 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S1 .
+lib:B5 lib:storedOn lib:S2 .
+lib:B6 lib:storedOn lib:S4 .
+lib:B7 lib:storedOn lib:S3 .
+lib:B8 lib:storedOn lib:S1 .
+lib:B9 lib:storedOn lib:S2 .
+lib:B10 lib:storedOn lib:S5 .
+lib:B11 lib:storedOn lib:S2 .
+lib:B12 lib:storedOn lib:S1 .
+```

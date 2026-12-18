@@ -1,0 +1,74 @@
+
+
+### SHACL REVISION REQUEST
+
+> The Rule 4 shape (`bs:Rule4Shape`) uses a nested SELECT that does not include `$this` in its SELECT clause, causing pySHACL to throw: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+What is wrong: In `bs:Rule4Shape`, the SPARQL query is:
+```
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+The nested `{ SELECT ?shelf (COUNT(?b) AS ?n) ... }` does not select `$this`, so pySHACL cannot resolve the pre-bound variable. The fix is to restructure so that `$this` is selected from the nested query, e.g.:
+
+```
+SELECT $this WHERE {
+    { SELECT $this ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf . FILTER(?shelf = $this) } GROUP BY ?shelf $this }
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+My answer graph is correct; this is purely a SHACL implementation bug.
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S5 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S6 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S1 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S3 .
+:B14 :storedOn :S2 .
+```

@@ -1,0 +1,103 @@
+Looking at the issue: the SHACL has a runtime error in `lib:Rule4Shape` — the SPARQL uses `$this` in a FILTER outside of a nested SELECT that selects it. This is a SHACL bug, not a problem with my assignment.
+
+Let me re-verify my assignment is correct against the rules text:
+
+**Shelf S1** (cap 5, Oversized, Special): B1(Physics), B3(Optics,Rare), B4(Mechanics,Rare), B8(Mechanics), B12(Optics)
+- Topics: all Physics top-level ✓
+- Count: 5 ≤ 5 ✓
+- Sizes: all Normal ✓ (Oversized shelf OK)
+- Rarity: B3, B4 rare → Special ✓
+- No series books ✓
+
+**Shelf S2** (cap 3, Oversized, no collection): B5(Bio, Series1), B9(Bio, Series1), B11(Bio,Large, Series1)
+- Topics: all Biology top-level ✓
+- Count: 3 ≤ 3 ✓
+- Sizes: B11 Large → Oversized ✓
+- Rarity: none rare ✓
+- All Series1, all have series ✓
+
+**Shelf S3** (cap 2, Oversized, Special): B2(MolBio,Large,Rare), B7(Genetics,Large)
+- Topics: MolBio, Genetics → both Biology top-level ✓
+- Count: 2 ≤ 2 ✓
+- Sizes: both Large → Oversized ✓
+- Rarity: B2 rare → Special ✓
+- No series books ✓
+
+**Shelf S4** (cap 1, no size=Normal, Special): B6(Genetics, Normal)
+- Topics: Genetics → Biology ✓
+- Count: 1 ≤ 1 ✓
+- Sizes: Normal, shelf Normal ✓
+- Rarity: not rare ✓
+- No series books ✓
+
+**Shelf S5** (cap 2, Oversized, General): B10(OrgChem, Normal)
+- Topics: OrganicChemistry → Chemistry ✓
+- Count: 1 ≤ 2 ✓
+- Sizes: Normal ✓
+- Rarity: not rare ✓
+- No series books ✓
+
+All rules satisfied. The only problem is the SHACL runtime error in Rule4Shape.
+
+### SHACL REVISION REQUEST
+> The number of books stored on a shelf must not exceed its `:capacity`.
+What is wrong: In `lib:Rule4Shape`, the SPARQL query uses `$this` in a FILTER clause outside of a nested SELECT that includes `$this` in its SELECT list. pySHACL requires that all pre-bound variables be selected from a nested SELECT. The current query:
+```
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+$this lib:capacity ?cap .
+FILTER (?n > ?cap)
+```
+The variable `$this` is used in a FILTER but not selected in the nested SELECT. The shape should instead use:
+```
+?b lib:storedOn $this .
+$this lib:capacity ?cap .
+{ SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+FILTER (?n > ?cap)
+```
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 lib:storedOn lib:S1 .
+lib:B2 lib:storedOn lib:S3 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S1 .
+lib:B5 lib:storedOn lib:S2 .
+lib:B6 lib:storedOn lib:S4 .
+lib:B7 lib:storedOn lib:S3 .
+lib:B8 lib:storedOn lib:S1 .
+lib:B9 lib:storedOn lib:S2 .
+lib:B10 lib:storedOn lib:S5 .
+lib:B11 lib:storedOn lib:S2 .
+lib:B12 lib:storedOn lib:S1 .
+```

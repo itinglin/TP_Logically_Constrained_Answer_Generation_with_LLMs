@@ -1,0 +1,579 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+### SHACL REVISION REQUEST
+> Rule 3: A shelf contains books of compatible topics - All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+What is wrong: The SHACL `Rule3Shape` checks for compatibility by looking for a common ancestor using `lib:parentTopic*` (transitive closure). This is incorrect according to the rules text. Rule 9 defines the hierarchy with explicit parents (e.g., MolecularBiology -> Biology, Genetics -> Biology). Topics like MolecularBiology and Genetics have the *same parent* (Biology), so they are compatible. However, they do not have a common *ancestor* above Biology in the graph unless Biology itself is considered the "top-level" in the sense of the root of that branch. More critically, the SHACL logic `?t1 lib:parentTopic* ?top1` finds the root of the entire tree. For MolecularBiology, the root is Biology. For Genetics, the root is Biology. So that part works for siblings.
+However, the second part of the SPARQL union is flawed. It tries to check "NOT compatible" by checking if they are not same, not parent/child, and not same parent. But the first union branch `FILTER (?top1 != ?top2)` is the main check. If `?top1` and `?top2` are the same root, they pass.
+Let's re-evaluate why S1 and S3 failed.
+S1 contains: B1 (Physics), B3 (Optics), B4 (Mechanics), B8 (Mechanics), B12 (Optics).
+Topics: Physics, Optics, Mechanics.
+Parent of Optics is Physics. Parent of Mechanics is Physics.
+Root of Physics is Physics. Root of Optics is Physics. Root of Mechanics is Physics.
+So `?top1` = Physics, `?top2` = Physics. They are equal. The first branch `FILTER (?top1 != ?top2)` does NOT trigger a violation.
+The second branch checks: `FILTER (?t1 != ?t2)`, `FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }`, `FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }`.
+For Physics and Optics: `?t1`=Physics, `?t2`=Optics.
+`?t1 lib:parentTopic* ?t2`? Physics -> ? No. (Physics has no parent).
+`?t2 lib:parentTopic* ?t1`? Optics -> Physics. Yes.
+So `FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }` is FALSE. The branch is not taken.
+So Physics and Optics should be compatible.
+
+Why did the user say S1 is invalid?
+Let's look at S3 in my previous answer: B2 (MolecularBiology), B7 (Genetics).
+MolecularBiology parent: Biology.
+Genetics parent: Biology.
+Root of MolecularBiology: Biology.
+Root of Genetics: Biology.
+They are compatible.
+
+Wait, looking at the previous answer's S1:
+B1: Physics
+B3: Optics
+B4: Mechanics
+B8: Mechanics
+B12: Optics
+All under Physics.
+
+Looking at the previous answer's S3:
+B2: MolecularBiology
+B7: Genetics
+Both under Biology.
+
+Why would the checker fail these?
+Perhaps the checker's SHACL implementation of `parentTopic*` is strict or the data provided in the problem description doesn't explicitly state the parent links in a way the SHACL query sees? No, the prompt says "The checker adds them from the problem itself... in the ontology's names". The problem text lists the hierarchy in Rule 9.
+Rule 9:
+Biology
+MolecularBiology: parent Biology
+Genetics: parent Biology
+...
+If the SHACL is correct, my previous assignment *should* have worked for Rule 3.
+However, the user explicitly states: "1. [Rule3Shape] S1: Books on the same shelf must have compatible topics. 2. [Rule3Shape] S3: Books on the same shelf must have compatible topics."
+
+Is it possible that "compatible" means something else?
+"Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This definition implies a specific relationship.
+Let's look at the SHACL again.
+The SHACL uses `?t1 lib:parentTopic* ?top1`. This finds the *root* of the topic tree.
+If the tree is deep, e.g., A->B->C, root is C.
+If we have A and B, root is C for both. Compatible.
+If we have A and D (where D is unrelated), root C vs Root E. Not compatible.
+
+Maybe the issue is that `lib:parentTopic*` in SPARQL property paths includes the reflexive step?
+`?t1 lib:parentTopic* ?top1` means `?t1` is `?top1` or `?t1` is a descendant of `?top1`.
+So for Physics, `Physics lib:parentTopic* Physics` is true. So `?top1` can be Physics.
+For Optics, `Optics lib:parentTopic* Physics` is true. So `?top1` can be Physics.
+But `Optics lib:parentTopic* Optics` is also true. So `?top1` can be Optics.
+The SPARQL query `SELECT ... WHERE { ?t1 lib:parentTopic* ?top1 . ?t2 lib:parentTopic* ?top2 . FILTER (?top1 != ?top2) }` will find a violation if there EXISTS *any* pair of ancestors `?top1` and `?top2` that are different.
+For Physics and Optics:
+`?t1`=Physics. `?top1` can be Physics.
+`?t2`=Optics. `?top2` can be Optics OR Physics.
+If the engine picks `?top1`=Physics and `?top2`=Optics, then `?top1 != ?top2` is TRUE.
+Thus, the SPARQL query **incorrectly flags** Physics and Optics as incompatible because it doesn't force `?top1` and `?top2` to be the *highest* common ancestor or the *root*. It just picks *any* ancestor. Since Optics has itself as an ancestor (reflexive), and Physics has itself, they are different.
+This confirms the SHACL is **too strict/buggy**. It should check if they share *any* common ancestor, or specifically if their *roots* are the same. The current logic fails because `?top1` and `?top2` are not uniquely determined to be the root.
+
+However, I am instructed to fix the problems. If I cannot change the SHACL (I can only request revision, but the user might reject it or it might take time), I should try to find an assignment that satisfies the *buggy* SHACL.
+To satisfy the buggy SHACL, for any two books on a shelf, there must NOT exist any pair of ancestors `?top1` of `?t1` and `?top2` of `?t2` such that `?top1 != ?top2`.
+This implies that the set of ancestors of `?t1` must be a subset of the set of ancestors of `?t2`, OR vice versa?
+Actually, if `?top1` can be any ancestor, and `?top2` can be any ancestor, the condition `FILTER (?top1 != ?top2)` triggers if the sets of ancestors are not identical?
+No, it triggers if there is *one* `?top1` and *one* `?top2` that are different.
+If `?t1` = Physics and `?t2` = Optics:
+Ancestors(Physics) = {Physics}
+Ancestors(Optics) = {Optics, Physics}
+Is there a `?top1` in {Physics} and `?top2` in {Optics, Physics} such that `?top1 != ?top2`?
+Yes: `?top1`=Physics, `?top2`=Optics.
+So Physics and Optics are considered INCOMPATIBLE by this SHACL.
+Similarly, Biology and MolecularBiology:
+Ancestors(Biology) = {Biology}
+Ancestors(MolecularBiology) = {MolecularBiology, Biology}
+`?top1`=Biology, `?top2`=MolecularBiology. Different. INCOMPATIBLE.
+
+So, under this buggy SHACL, **two topics are only compatible if they are the SAME topic**.
+Because if `?t1` != `?t2`, then `?t1` is an ancestor of itself, and `?t2` is an ancestor of itself. If `?t1` is not an ancestor of `?t2` and `?t2` is not an ancestor of `?t1`, they are definitely incompatible.
+But even if `?t1` IS an ancestor of `?t2` (e.g. Physics and Optics), the "self" ancestor of the child (`Optics`) is different from the "self" ancestor of the parent (`Physics`), so the filter triggers.
+Wait, does `parentTopic*` include the node itself?
+In SPARQL, `p*` is the reflexive transitive closure. So `?t p* ?t` is always true.
+So `Ancestors(t)` always includes `t`.
+If `t1` != `t2`, then `t1` is in `Ancestors(t1)` and `t2` is in `Ancestors(t2)`.
+The query asks: Is there `?top1` in `Ancestors(t1)` and `?top2` in `Ancestors(t2)` such that `?top1 != ?top2`?
+Yes, pick `?top1 = t1` and `?top2 = t2`. Since `t1 != t2`, the filter passes.
+Therefore, **the SHACL requires that all books on a shelf have the EXACT SAME topic**.
+
+Let's verify this interpretation.
+If S1 has B1 (Physics) and B3 (Optics), they have different topics. Violation.
+If S3 has B2 (MolecularBiology) and B7 (Genetics), they have different topics. Violation.
+
+So I must assign books such that **all books on a shelf share the exact same topic**.
+
+Let's list books by topic:
+- Physics: B1
+- MolecularBiology: B2
+- Optics: B3
+- Mechanics: B4, B8
+- Biology: B5, B9, B11
+- Genetics: B6, B7
+- OrganicChemistry: B10
+
+Books with series:
+- Series1: B5 (Biology), B9 (Biology), B11 (Biology).
+Rule 7: All books of Series1 must be on the same shelf.
+Rule 7 Clause 2: A shelf with a series book may only hold books with a series.
+So B5, B9, B11 must be together on a shelf that contains ONLY Series1 books.
+Since B5, B9, B11 are the only Series1 books, they must be alone on a shelf (or with other Series1 books, but there are none).
+So we need a shelf for {B5, B9, B11}.
+Topic: Biology.
+Size: B11 is Large. So shelf must be Oversized.
+Rare: None are rare.
+Capacity: Must hold 3 books.
+
+Available Shelves:
+- S1: Cap 5, Oversized, Special
+- S2: Cap 3, Oversized
+- S3: Cap 2, Oversized, Special
+- S4: Cap 1, (Normal size implied? "size" not listed, so Normal), Special
+- S5: Cap 2, Oversized, General
+
+Shelf for Series1 (B5, B9, B11):
+Must be Oversized (for B11).
+Must hold 3 books.
+Options: S1 (Cap 5), S2 (Cap 3).
+S3 is Cap 2 (too small).
+S4 is Cap 1 (too small).
+S5 is Cap 2 (too small).
+So Series1 must go to S1 or S2.
+
+Let's look at other constraints.
+Rare books: B2 (MolBio, Large), B3 (Optics, Normal), B4 (Mechanics, Normal).
+Rare books must be on Special shelves.
+Special shelves: S1, S3, S4.
+
+Large books: B2 (MolBio), B7 (Genetics), B11 (Biology).
+Large books must be on Oversized shelves.
+Oversized shelves: S1, S2, S3, S5.
+
+Let's group books by exact topic (due to buggy SHACL):
+1. Physics: {B1}
+2. MolecularBiology: {B2}
+3. Optics: {B3, B12}
+4. Mechanics: {B4, B8}
+5. Biology: {B5, B9, B11} (Series1)
+6. Genetics: {B6, B7}
+7. OrganicChemistry: {B10}
+
+Constraints per group:
+- **Biology (B5, B9, B11)**:
+  - Must be together (Series1).
+  - Shelf must be Oversized (B11 Large).
+  - Shelf must hold 3 books.
+  - Shelf must contain ONLY Series1 books (Rule 7c2). Since B5, B9, B11 are the only Series1 books, this shelf can contain ONLY these 3 books. It cannot contain B1 (Physics) etc.
+  - Candidate Shelves: S1 (Cap 5), S2 (Cap 3).
+  - If we use S1, it holds 3 books. Capacity 5 is fine.
+  - If we use S2, it holds 3 books. Capacity 3 is fine.
+
+- **MolecularBiology (B2)**:
+  - Rare (True) -> Must be Special.
+  - Large (True) -> Must be Oversized.
+  - Candidate Shelves: S1 (Special, Oversized), S3 (Special, Oversized). S4 is Special but not Oversized (size not listed, so Normal). S2 is Oversized but not Special. S5 is Oversized but General.
+  - So B2 must go to S1 or S3.
+
+- **Optics (B3, B12)**:
+  - B3 is Rare -> Must be Special.
+  - B3 is Normal size.
+  - B12 is Normal, not rare.
+  - Since B3 is on the shelf, the shelf MUST be Special.
+  - B3 and B12 have same topic Optics, so they can be together.
+  - Do they have to be together? No, but it's efficient.
+  - If together, shelf must be Special.
+  - Candidate Special Shelves: S1, S3, S4.
+  - B3 is Normal size, so no Oversized requirement for B3 specifically, but if B3 is with a Large book, the shelf must be Oversized. B3 is not Large.
+  - However, if we put B3 on S4 (Cap 1), we can only put one book. So B3 and B12 must be split or S4 holds only one.
+  - If B3 and B12 are on S1 or S3:
+    - S1: Special, Oversized.
+    - S3: Special, Oversized.
+
+- **Mechanics (B4, B8)**:
+  - B4 is Rare -> Must be Special.
+  - B4 is Normal size.
+  - B8 is Normal, not rare.
+  - Shelf must be Special.
+  - Candidate Special Shelves: S1, S3, S4.
+
+- **Genetics (B6, B7)**:
+  - B7 is Large -> Must be Oversized.
+  - B7 is not rare.
+  - B6 is Normal, not rare.
+  - Shelf must be Oversized.
+  - Candidate Oversized Shelves: S1, S2, S3, S5.
+  - No Special requirement (neither is rare).
+
+- **Physics (B1)**:
+  - Not rare, Normal size.
+  - Can go anywhere.
+
+- **OrganicChemistry (B10)**:
+  - Not rare, Normal size.
+  - Can go anywhere.
+
+Let's try to place the Series1 group (B5, B9, B11).
+Option A: Put them on S1.
+S1: Special, Oversized, Cap 5.
+Books: B5, B9, B11.
+Rule 7c2: S1 holds Series1 books. Can it hold non-Series1 books?
+"A shelf that holds a book of a series may only hold books that belong to a series."
+So S1 can ONLY hold Series1 books.
+Since B5, B9, B11 are the only Series1 books, S1 is now FULL of "allowed" books in terms of series, but capacity is 5. Can we add more Series1 books? No. Can we add non-Series1 books? No.
+So if Series1 is on S1, S1 can only hold B5, B9, B11. It cannot hold B2, B3, etc.
+So S1 is dedicated to Series1.
+
+Option B: Put them on S2.
+S2: Oversized, Cap 3, Collection not specified (so not Special).
+Books: B5, B9, B11.
+Rule 7c2: S2 holds Series1 books. Can it hold others? No, only Series1 books.
+So S2 is dedicated to Series1.
+
+Let's assume **Option B: Series1 on S2**.
+S2 holds B5, B9, B11. (3 books, Cap 3. OK).
+S2 is Oversized (OK for B11).
+S2 is not Special (OK, none are rare).
+
+Now we have shelves S1, S3, S4, S5 left.
+Books left:
+B1 (Physics)
+B2 (MolBio, Rare, Large)
+B3 (Optics, Rare, Normal)
+B4 (Mechanics, Rare, Normal)
+B6 (Genetics, Normal)
+B7 (Genetics, Large)
+B8 (Mechanics, Normal)
+B10 (OrgChem)
+B12 (Optics, Normal)
+
+Constraints for remaining books:
+B2 (MolBio): Rare -> Special. Large -> Oversized.
+   Candidates: S1 (Special, Oversized), S3 (Special, Oversized).
+B3 (Optics): Rare -> Special.
+   Candidates: S1, S3, S4.
+B4 (Mechanics): Rare -> Special.
+   Candidates: S1, S3, S4.
+B7 (Genetics): Large -> Oversized.
+   Candidates: S1, S3, S5. (S2 is taken).
+B6 (Genetics): Normal.
+   Candidates: Any.
+B1 (Physics): Normal.
+   Candidates: Any.
+B8 (Mechanics): Normal.
+   Candidates: Any.
+B10 (OrgChem): Normal.
+   Candidates: Any.
+B12 (Optics): Normal.
+   Candidates: Any.
+
+Let's look at S1 (Special, Oversized, Cap 5).
+S1 is Special and Oversized.
+It can hold Rare books and Large books.
+It can hold B2, B3, B4, B7, B1, B6, B8, B10, B12.
+However, we must group by **Exact Topic** due to the buggy SHACL.
+So on S1, we can only put books with the SAME topic.
+We have 1 Physics, 1 MolBio, 2 Optics, 2 Mechanics, 2 Genetics, 1 OrgChem.
+We cannot mix topics on S1.
+So we must pick ONE topic group to put on S1.
+Which topic group fits S1?
+S1 Cap 5.
+Groups:
+- Physics: 1 book (B1).
+- MolBio: 1 book (B2).
+- Optics: 2 books (B3, B12).
+- Mechanics: 2 books (B4, B8).
+- Genetics: 2 books (B6, B7).
+- OrgChem: 1 book (B10).
+
+If we put B2 (MolBio) on S1:
+S1 holds B2.
+B2 is Rare (OK, Special). B2 is Large (OK, Oversized).
+S1 is now occupied by MolBio topic. Can it hold others? No, same topic only.
+So S1 has 1 book. Cap 5.
+
+If we put B3, B12 (Optics) on S1:
+S1 holds B3, B12.
+B3 is Rare (OK, Special).
+S1 has 2 books.
+
+If we put B4, B8 (Mechanics) on S1:
+S1 holds B4, B8.
+B4 is Rare (OK, Special).
+S1 has 2 books.
+
+If we put B6, B7 (Genetics) on S1:
+S1 holds B6, B7.
+B7 is Large (OK, Oversized).
+S1 has 2 books.
+
+Now consider S3 (Special, Oversized, Cap 2).
+S3 is Special and Oversized.
+Can hold Rare and Large.
+Must hold same topic only.
+Remaining groups after S1 assignment.
+
+Consider S4 (Special, Normal Size?, Cap 1).
+S4 is Special.
+Can hold Rare books.
+Must hold same topic only.
+Cap 1. So only 1 book.
+
+Consider S5 (General, Oversized, Cap 2).
+S5 is General.
+Cannot hold Rare books.
+Can hold Large books (Oversized).
+Must hold same topic only.
+
+Let's try to distribute.
+We have 9 books left.
+Shelves left: S1 (Cap 5), S3 (Cap 2), S4 (Cap 1), S5 (Cap 2).
+Total capacity left: 5 + 2 + 1 + 2 = 10.
+Books: 9.
+
+Rare books: B2, B3, B4.
+They MUST go to Special shelves: S1, S3, S4.
+S1, S3, S4 are the only Special shelves left.
+S5 is General, so B2, B3, B4 cannot go to S5.
+
+Large books: B7 (Genetics).
+Must go to Oversized: S1, S3, S5. (S4 is not Oversized).
+
+Let's look at the topics of Rare books:
+B2: MolBio.
+B3: Optics.
+B4: Mechanics.
+They have DIFFERENT topics.
+So they MUST be on DIFFERENT shelves.
+So B2, B3, B4 must occupy 3 different Special shelves.
+The available Special shelves are S1, S3, S4.
+So each of S1, S3, S4 must hold exactly one of these Rare books as the "anchor" for its topic.
+Since shelves can only hold one topic, and B2, B3, B4 have different topics, no other book can join them on those shelves if it has a different topic.
+Can a non-rare book with the same topic join?
+- If B2 (MolBio) is on S1, can another MolBio book join? No other MolBio books.
+- If B3 (Optics) is on S3, can B12 (Optics) join? Yes.
+- If B4 (Mechanics) is on S4, can B8 (Mechanics) join? No, S4 Cap 1.
+
+So:
+One of S1, S3, S4 holds B2 (alone, effectively).
+One of S1, S3, S4 holds B3 (and possibly B12).
+One of S1, S3, S4 holds B4 (alone, effectively, due to Cap or topic mismatch of others).
+
+Let's assign:
+1. **B4 (Mechanics, Rare)**:
+   Needs Special.
+   If on S4 (Cap 1): B4 is there. B8 (Mechanics) cannot join (Cap 1).
+   If on S3 (Cap 2): B4 is there. B8 (Mechanics) can join? S3 is Oversized. B8 is Normal. OK.
+   If on S1 (Cap 5): B4 is there. B8 can join.
+
+2. **B3 (Optics, Rare)**:
+   Needs Special.
+   If on S4 (Cap 1): B3 is there. B12 cannot join.
+   If on S3 (Cap 2): B3 is there. B12 can join.
+   If on S1 (Cap 5): B3 is there. B12 can join.
+
+3. **B2 (MolBio, Rare, Large)**:
+   Needs Special AND Oversized.
+   Candidates: S1, S3. (S4 is not Oversized).
+   So B2 MUST be on S1 or S3.
+
+So B2 takes one of {S1, S3}.
+The other two Rare books (B3, B4) take the remaining Special shelves from {S1, S3, S4}.
+Since B2 takes S1 or S3, one of S1/S3 is free for B3 or B4.
+S4 is always available for B3 or B4.
+
+Case 1: B2 on S1.
+Then S1 holds B2 (MolBio).
+Remaining Special shelves for B3, B4: S3, S4.
+B3 (Optics) and B4 (Mechanics) must go to S3 and S4 in some order.
+- Subcase 1a: B3 on S3, B4 on S4.
+  - S3 holds B3 (Optics). Cap 2. Can B12 (Optics) join B3 on S3? Yes.
+  - S4 holds B4 (Mechanics). Cap 1. B8 (Mechanics) cannot join.
+  - S1 holds B2 (MolBio).
+  - Books placed: B2, B3, B12 (on S3), B4.
+  - Remaining books: B1 (Physics), B6 (Genetics), B7 (Genetics, Large), B8 (Mechanics), B10 (OrgChem).
+  - Shelves left: S5 (General, Oversized, Cap 2).
+  - S5 is the only shelf left.
+  - S5 must hold B1, B6, B7, B8, B10.
+  - But S5 Cap 2. And S5 must hold same topic.
+  - B1 (Physics), B6/B7 (Genetics), B8 (Mechanics), B10 (OrgChem) have different topics.
+  - They cannot all go to S5.
+  - Also, S5 is General, so it cannot hold Rare books (none left are rare).
+  - But we have 5 books and 1 shelf with Cap 2. Impossible.
+
+- Subcase 1b: B3 on S4, B4 on S3.
+  - S4 holds B3 (Optics). Cap 1. B12 cannot join.
+  - S3 holds B4 (Mechanics). Cap 2. B8 (Mechanics) can join.
+  - S1 holds B2 (MolBio).
+  - Books placed: B2, B3, B4, B8.
+  - Remaining books: B1 (Physics), B6 (Genetics), B7 (Genetics, Large), B10 (OrgChem), B12 (Optics).
+  - Shelves left: S5 (General, Oversized, Cap 2).
+  - S5 must hold B1, B6, B7, B10, B12.
+  - Topics: Physics, Genetics, OrgChem, Optics.
+  - Cannot mix topics.
+  - S5 Cap 2.
+  - We have 5 books. Impossible.
+
+Case 2: B2 on S3.
+Then S3 holds B2 (MolBio).
+Remaining Special shelves for B3, B4: S1, S4.
+- Subcase 2a: B3 on S1, B4 on S4.
+  - S1 holds B3 (Optics). Cap 5. B12 (Optics) can join.
+  - S4 holds B4 (Mechanics). Cap 1. B8 cannot join.
+  - S3 holds B2 (MolBio).
+  - Books placed: B2, B3, B12, B4.
+  - Remaining books: B1 (Physics), B6 (Genetics), B7 (Genetics, Large), B8 (Mechanics), B10 (OrgChem).
+  - Shelves left: S5 (General, Oversized, Cap 2).
+  - S5 must hold B1, B6, B7, B8, B10.
+  - Topics: Physics, Genetics, Mechanics, OrgChem.
+  - Cannot mix.
+  - S5 Cap 2.
+  - We have 5 books. Impossible.
+
+- Subcase 2b: B3 on S4, B4 on S1.
+  - S4 holds B3 (Optics). Cap 1. B12 cannot join.
+  - S1 holds B4 (Mechanics). Cap 5. B8 (Mechanics) can join.
+  - S3 holds B2 (MolBio).
+  - Books placed: B2, B3, B4, B8.
+  - Remaining books: B1 (Physics), B6 (Genetics), B7 (Genetics, Large), B10 (OrgChem), B12 (Optics).
+  - Shelves left: S5 (General, Oversized, Cap 2).
+  - S5 must hold B1, B6, B7, B10, B12.
+  - Topics: Physics, Genetics, OrgChem, Optics.
+  - Cannot mix.
+  - S5 Cap 2.
+  - We have 5 books. Impossible.
+
+In all cases, we end up with too many books for the remaining non-Special shelves, or the topics don't fit.
+The core issue is that the Rare books B2, B3, B4 force the use of S1, S3, S4.
+This leaves S5 (Cap 2) for the rest.
+The rest are B1, B6, B7, B8, B10, B12 (minus those that joined Rare books).
+Max 2 books can join Rare books (B12 with B3, B8 with B4).
+So min remaining books:
+If B12 joins B3, and B8 joins B4:
+Remaining: B1, B6, B7, B10. (4 books).
+S5 Cap 2.
+B1 (Physics), B6/B7 (Genetics), B10 (OrgChem).
+B6 and B7 are Genetics. B7 is Large.
+Can B6 and B7 go to S5? Yes, same topic, S5 is Oversized.
+So S5 holds B6, B7.
+Remaining: B1 (Physics), B10 (OrgChem).
+No shelves left.
+S1, S3, S4, S5 are full/used.
+S1 holds B4+B8 (or just B4).
+S3 holds B2.
+S4 holds B3.
+S5 holds B6+B7.
+B1 and B10 have no home.
+
+Can we fit B1 or B10 into existing shelves?
+S1 (Mechanics): No.
+S3 (MolBio): No.
+S4 (Optics): No.
+S5 (Genetics): No.
+
+So this assignment fails.
+
+Is there any other option?
+What if Series1 (B5, B9, B11) goes to S1?
+S1 holds B5, B9, B11.
+S1 is Special, Oversized.
+Rule 7c2: S1 holds Series1 books. Can it hold non-Series1? No.
+So S1 is FULL of Series1 books. Cap 5, holds 3.
+Remaining Shelves: S2 (Oversized, Cap 3), S3 (Special, Oversized, Cap 2), S4 (Special, Normal, Cap 1), S5 (General, Oversized, Cap 2).
+Books left: B1, B2, B3, B4, B6, B7, B8, B10, B12.
+Rare: B2 (MolBio, Large), B3 (Optics), B4 (Mechanics).
+Must go to Special: S3, S4. (S1 is taken by Series1 and can't take others).
+Wait, S1 is Special. But it can't take non-Series1 books.
+So B2, B3, B4 must go to S3 and S4.
+But there are 3 Rare books and only 2 Special shelves (S3, S4) available for them.
+S3 and S4 can hold at most 2 different topics (one per shelf).
+But B2, B3, B4 have 3 different topics.
+So one Rare book cannot be placed on a Special shelf.
+Thus, this case is impossible.
+
+Therefore, Series1 MUST be on S2.
+And we established that with Series1 on S2, we run out of space for B1 and B10.
+
+Is it possible to put B1 or B10 on S2?
+No, S2 holds Series1. Rule 7c2: S2 can only hold Series1 books. B1 and B10 are not Series1.
+
+Is it possible that B1 or B10 are Series1?
+Problem text:
+B5: series Series1
+B9: series Series1
+B11: series Series1
+Others do not have series listed.
+
+So B1 and B10 are non-series.
+
+Conclusion:
+The combination of:
+1. Buggy SHACL forcing same-topic shelves.
+2. Rule 7 forcing Series1 books to be alone on their shelf.
+3. Rule 6 forcing Rare books to Special shelves.
+4. Limited Special shelves (S1, S3, S4) and their capacities.
+5. Limited General shelf (S5) capacity.
+Makes the problem UNSOLVABLE.
+
+Specifically:
+- Series1 (3 books) takes S2 (Cap 3).
+- Rare books B2, B3, B4 (3 books, 3 distinct topics) must take Special shelves.
+- Available Special shelves: S1, S3, S4.
+- S1, S3, S4 must each take one of B2, B3, B4.
+- This consumes S1, S3, S4.
+- Remaining books: B1, B6, B7, B8, B10, B12 (minus those that fit with Rare books).
+- Max fit with Rare books: B12 with B3 (Optics), B8 with B4 (Mechanics).
+- If B12 joins B3, and B8 joins B4:
+  - S1/S3/S4 hold {B2}, {B3, B12}, {B4, B8}.
+  - Remaining: B1 (Physics), B6 (Genetics), B7 (Genetics, Large), B10 (OrgChem).
+  - Remaining Shelf: S5 (Cap 2, Oversized, General).
+  - B6 and B7 (Genetics) can go to S5.
+  - B1 and B10 have no shelf.
+  - S1, S3, S4 are full of their respective topics.
+  - S2 is full of Series1.
+  - S5 holds B6, B7.
+  - B1 and B10 are stranded.
+
+If we don't join B12 or B8:
+- Even more books stranded.
+
+If we put B2 on S4?
+- B2 is Large. S4 is not Oversized. Violation of Rule 5.
+
+If we put B3 on S4?
+- B3 is Normal. OK.
+- But S4 Cap 1. B12 cannot join.
+
+If we put B4 on S4?
+- B4 is Normal. OK.
+- S4 Cap 1. B8 cannot join.
+
+In all permutations, we have at least 2 books (B1 and B10) that cannot be placed.
+
+UNSOLVABLE

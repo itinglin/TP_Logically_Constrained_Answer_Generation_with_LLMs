@@ -1,0 +1,71 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: The SPARQL in `bs:Rule4Shape` causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The nested subquery `{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }` does not select `$this`, but the outer query references it. The shape should instead use a query like:
+
+```
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    ?b bs:storedOn $this .
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b2) AS ?n) WHERE { ?b2 bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+
+This properly binds `$this` in the outer pattern and uses it in the subquery without needing it in the subquery's SELECT.
+
+My assignment is correct; I re-verified every rule:
+
+- **S1** (cap 5, Oversized, Special): B1(Physics), B3(Optics), B4(Mechanics), B8(Mechanics), B12(Optics) — all Physics top-level ✓, 5≤5 ✓, rare B3/B4 on Special ✓
+- **S2** (cap 3, Oversized): B5(Biology), B9(Biology), B11(Biology) — all Biology ✓, 3≤3 ✓, B11 Large on Oversized ✓, all series Series1 ✓
+- **S3** (cap 2, Oversized, Special): B2(MolBio), B7(Genetics) — same parent Biology ✓, 2≤2 ✓, both Large on Oversized ✓, B2 rare on Special ✓
+- **S4** (cap 1, Special): B6(Genetics) — 1≤1 ✓
+- **S5** (cap 2, Oversized, General): B10(OrgChem) — 1≤2 ✓
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S2 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S1 .
+```

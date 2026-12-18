@@ -1,0 +1,62 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: The SPARQL query in `ex:Rule4Shape` fails with a runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The current query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The variable `$this` is used in the outer scope but is not selected in the inner `SELECT`. The inner query selects `?shelf` and `?count`, but `?shelf` is bound in the inner scope. When the outer scope tries to filter `?shelf = $this`, `?shelf` is not available as a variable in the outer scope in the way required by some SPARQL engines when combined with pre-bound variables. The standard pattern for this is to include `$this` in the inner SELECT or structure the query so that the pre-bound variable is handled correctly. A robust fix is to select `$this` in the inner query or use a different approach. However, the simplest fix that works in pySHACL is to ensure `$this` is selected in the inner query if it's part of the pattern, or to restructure. Actually, the issue is that `?shelf` is the variable from the inner query, and we compare it to `$this`. The error message suggests that `$this` itself needs to be in the SELECT of the subquery if it's used there. Let's try:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+This groups by the pre-bound variable `$this`. This is the correct way to count items for a specific pre-bound node.
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S2 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S1 .
+```

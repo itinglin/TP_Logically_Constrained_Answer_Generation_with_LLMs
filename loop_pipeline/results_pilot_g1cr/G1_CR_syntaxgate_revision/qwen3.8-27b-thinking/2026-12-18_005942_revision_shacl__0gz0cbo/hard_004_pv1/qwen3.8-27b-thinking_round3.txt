@@ -1,0 +1,87 @@
+
+
+Looking at the errors, I need to analyze why S1 (Physics + Optics) and S4 (all Chemistry) are flagged as having incompatible topics.
+
+**S4 analysis:** B1, B4, B6 all have topic `Chemistry`. They are the *same* topic, so `?t1 = ?t2` should be true. The SHACL uses `{ FILTER(?t1 = ?t2) }` as a standalone group inside `FILTER NOT EXISTS`. In SPARQL, a group with only a FILTER and no triple patterns may produce no solutions in some engines (including pySHACL), causing the `NOT EXISTS` to always succeed — i.e., even identical topics are reported as incompatible.
+
+**S1 analysis:** B3/B10/B11 are `Physics`, B5 is `Optics` (parent `Physics`). This relies on the `hasParent` triple being present. The parent/sibling branches in the UNION *do* have triple patterns, so they should work — but only if the checker includes the hierarchy data.
+
+Since S4 (all same topic) cannot be fixed by any reassignment (no two Chemistry books can coexist if the SHACL always flags them), this is a SHACL bug.
+
+### SHACL REVISION REQUEST
+> Rule 3: "All books stored on the same shelf must have the same top-level topic. Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: In `bs:Rule3Shape`, the SPARQL constraint uses:
+```
+FILTER NOT EXISTS {
+    { FILTER(?t1 = ?t2) }
+    UNION
+    { ?t2 bs:hasParent ?t1 }
+    ...
+}
+```
+The first branch `{ FILTER(?t1 = ?t2) }` is a group graph pattern containing only a FILTER and no triple patterns. In pySHACL's SPARQL engine, such a group produces no solutions, so the `NOT EXISTS` always succeeds, and every pair of books on a shelf is reported as having incompatible topics — even when they share the exact same topic (e.g., B1, B4, B6 all `Chemistry` on S4).
+
+The fix is to restructure the query so the same-topic check is done with a plain `FILTER` outside the `NOT EXISTS`, and the `NOT EXISTS` only checks the parent/sibling relationships (which have proper triple patterns):
+
+```
+SELECT $this WHERE {
+    ?b1 bs:storedOn $this .
+    ?b1 bs:bookTopic ?t1 .
+    ?b2 bs:storedOn $this .
+    ?b2 bs:bookTopic ?t2 .
+    FILTER(?b1 != ?b2)
+    FILTER(?t1 != ?t2)
+    FILTER NOT EXISTS {
+        { ?t2 bs:hasParent ?t1 }
+        UNION
+        { ?t1 bs:hasParent ?t2 }
+        UNION
+        { ?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p }
+    }
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S1 .
+```
