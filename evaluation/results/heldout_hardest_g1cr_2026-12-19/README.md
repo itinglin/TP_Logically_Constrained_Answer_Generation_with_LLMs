@@ -109,3 +109,47 @@ Comparison:
     python evaluation/results/heldout_hardest_g1cr_2026-12-19/compare_g1cr_vs_jc.py \
         --g1 evaluation/results/heldout_hardest_g1cr_2026-12-19/scored \
         --jc evaluation/results/heldout_hardest_step1_2026-12-16 --root .
+
+## Breakdown: did the revisions fix the SHACL, and why do 27b and thinking still score well?
+
+Scripts: `evaluate_revisions.py` (Gold rule tests of every SHACL the run used, the Loop 1 gold gate with 10 new seeds;
+output `revision_gold_tests.json`) and `trace_loop_verdicts.py` (loop verdict vs Gold verdict for every reply;
+output `LOOP_VERDICTS.md`). All three G1 run1 SHACL files crash at runtime on the test data (thinking's also has two
+ontology inventory problems), so every case that got a working SHACL got it from a revision.
+
+### 1. Did revision fix the SHACL? (Gold rule tests, 8 rules)
+
+| Model | Accepted revisions | Pass all 8 rule tests | Wrong rules | Still crash / invalid SPARQL |
+|---|---|---|---|---|
+| maki-chat | 38 | 9 | 23 (R3 topic compatibility and R9 topic hierarchy wrong) | 6 |
+| qwen3.8-27b | 32 | **26** | 0 | 6 |
+| qwen3.8-27b-thinking | 42 | **0** | 39 (R3, R9 and mostly R5 size wrong) | 3 |
+
+Per case, the SHACL the loop ended with: 27b 26 cases with a fully correct SHACL; maki-chat 9; thinking 0. The
+remaining cases never revised (mostly answered UNSOLVABLE early) and kept the crashing G1 SHACL.
+
+### 2. What the loop told the answering model (replies with an assignment, loop verdict vs Gold)
+
+| Model | Loop accepted, Gold pass | Loop rejected a correct answer | Loop rejected a wrong answer | Loop accepted a wrong answer | SHACL crashed |
+|---|---|---|---|---|---|
+| maki-chat | 6 | 26 | 20 | 0 | 60 |
+| qwen3.8-27b | 21 | 0 | 13 | 0 | 54 |
+| qwen3.8-27b-thinking | 4 | **130** | 0 | 0 | 39 |
+
+The false rejections are almost all the revised Rule 3 shape ("books on the same shelf have incompatible topics"),
+and for thinking also a broken Rule 5 shape (`NormalBook not in list [NormalShelf, OversizedShelf]`).
+
+### 3. Why the scores differ
+
+- **qwen3.8-27b: the revision really fixed the SHACL.** Its revised SHACL passes every Gold rule test, and in the
+  loop it never rejected a correct answer and never accepted a wrong one; 21 of its 25 correct solvable answers were
+  accepted by the loop. Here C+R works as intended: the first round crashes, the model asks for a revision, and the
+  repaired validator then guides it. That is why it matches J + C.
+- **qwen3.8-27b-thinking: the revision did not fix the SHACL; the model is right without it.** No revised SHACL passes
+  the rule tests, and the loop rejected 130 correct replies. thinking never gave a wrong assignment (29 of 39 solvable
+  cases were already correct in round 1) and kept its answer through the false alarms; the loop just ran out of rounds
+  and the last answer was scored. 34 of its 39 correct answers ended with the loop still reporting violations. The
+  score comes from the model, not the validator, and costs 2.7 times J + C's tokens.
+- **maki-chat: the broken validator hurts.** 10 of its 23 wrong solvable answers had a correct assignment in an earlier
+  round, which it dropped after the loop reported a crash or a false violation (7 times it then answered UNSOLVABLE).
+  Under J + C this never happened (0 cases). That explains most of the drop from 81.8% to 58.2%.
