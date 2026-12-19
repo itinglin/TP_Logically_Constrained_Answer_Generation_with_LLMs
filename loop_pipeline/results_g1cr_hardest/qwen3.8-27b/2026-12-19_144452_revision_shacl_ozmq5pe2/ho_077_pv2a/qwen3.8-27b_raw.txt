@@ -1,0 +1,89 @@
+The error is a SHACL runtime error in `Rule4Shape` — it uses `$this` inside a nested `SELECT` without selecting it. This is a bug in the SHACL, not a violation of the rules by my answer. I will request a revision.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+
+What is wrong: `Rule4Shape` (Rule 4, clause 1) has a nested `SELECT` that does not select `$this`, causing pySHACL to fail with: "All potentially pre-bound variables must be selected from a nested SELECT query." The relevant SPARQL is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+$this ex:capacity ?cap .
+```
+The shape should check instead, e.g.:
+```
+SELECT $this WHERE {
+  $this ex:capacity ?cap .
+  { SELECT ?count WHERE { ?b ex:storedOn $this } }
+  FILTER (?count > ?cap)
+}
+```
+(or equivalently select `$this` from the nested query and filter on it). My answer graph satisfies the rule text: for every shelf, the number of assigned books is ≤ its capacity (S1:2/2, S2:2/2, S3:3/3, S4:2/2, S5:2/3, S6:1/1, S7:3/3, S8:4/4, S9:5/5, S10:3/3, S11:1/1).
+
+I re-verified every rule shelf-by-shelf with the problem's values (topics, sizes, rarity, series, capacities, collections, topic hierarchy):
+- Rule 1 & 2: every book has exactly one topic and exactly one `:storedOn` (28 books, each placed once).
+- Rule 3: each shelf's books share a top-level topic (Biology for S1/S3/S10; Physics for S2/S7/S8/S9; Chemistry for S4/S5/S6).
+- Rule 4: no shelf exceeds capacity (listed above).
+- Rule 5: every Large book (B4, B9, B10, B11, B14, B17, B21, B22, B25) is on an Oversized shelf (S8, S3, S7, S4, S4, S5, S7, S3, S8). S9/S10/S11 hold only Normal books.
+- Rule 6: every rare book (B2, B7, B17, B27, B28) is on a Special shelf (S3, S2, S5, S2, S1).
+- Rule 7: Series1 (B4, B25) both on S8; Series2 (B8, B26) both on S8; Series3 (B12, B17) both on S5. S8 and S5 contain only series books.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S10 .
+:B4 :storedOn :S8 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S9 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S10 .
+:B16 :storedOn :S10 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S11 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S3 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S9 .
+:B25 :storedOn :S8 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S2 .
+:B28 :storedOn :S1 .
+```

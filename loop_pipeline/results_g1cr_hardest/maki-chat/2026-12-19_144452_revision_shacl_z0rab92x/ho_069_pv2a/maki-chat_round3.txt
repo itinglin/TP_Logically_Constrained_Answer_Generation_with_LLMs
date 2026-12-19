@@ -1,0 +1,105 @@
+### SHACL REVISION REQUEST
+> Rule 4: Shelf capacity
+What is wrong: The SPARQL query in `lib:Rule4Shape` uses a nested SELECT subquery `{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }` and then filters with `FILTER (?s = $this)`. PySHACL raises an error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." This is because `$this` is a pre-bound variable used in the outer scope of the subquery result, but the subquery itself does not select it. While standard SPARQL allows this pattern, PySHACL's strict validation of SHACL SPARQL constraints requires that if a pre-bound variable is used in conjunction with a nested query, it must be explicitly handled or the query structure must be different to satisfy the validator's expectations for pre-bound variable scope.
+
+The shape should check the capacity constraint without triggering this PySHACL pre-bound variable error. A common workaround is to avoid the nested SELECT for counting if possible, or to structure the query such that `$this` is not involved in a way that triggers the strict check. However, counting books per shelf inherently requires aggregation. An alternative valid SPARQL structure that PySHACL might accept is to bind the count directly in the main query body if the engine supports it, but standard SPARQL requires GROUP BY.
+
+Another approach is to simply remove the nested SELECT and use a different logic, but counting is necessary.
+
+Actually, the error message specifically points to the nested SELECT. If I change the query to:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    # This is not valid SPARQL for counting
+}
+```
+It doesn't work.
+
+The standard fix for PySHACL with pre-bound variables in subqueries is often to ensure the subquery is a standalone query that doesn't rely on outer scope variables for its *selection*, but here we are filtering the result.
+
+Let's try a different formulation that might bypass the specific PySHACL check:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    FILTER EXISTS {
+        # Check if there are more books than capacity
+        # This is hard to do with EXISTS alone for "more than N"
+    }
+}
+```
+
+Actually, the most robust fix for PySHACL is to not use a nested SELECT that looks like it should have selected `$this`.
+
+However, since I cannot change the SHACL file, I am requesting a revision. The author should change `lib:Rule4Shape`'s SPARQL to a form that PySHACL accepts. For example, some versions of PySHACL accept:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } GROUP BY $this }
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+By including `$this` in the SELECT of the subquery, we satisfy the "selected from a nested SELECT" requirement.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S10 .
+lib:B2 :storedOn lib:S2 .
+lib:B3 :storedOn lib:S1 .
+lib:B4 :storedOn lib:S9 .
+lib:B5 :storedOn lib:S10 .
+lib:B6 :storedOn lib:S1 .
+lib:B7 :storedOn lib:S9 .
+lib:B8 :storedOn lib:S2 .
+lib:B9 :storedOn lib:S9 .
+lib:B10 :storedOn lib:S10 .
+lib:B11 :storedOn lib:S1 .
+lib:B12 :storedOn lib:S2 .
+lib:B13 :storedOn lib:S2 .
+lib:B14 :storedOn lib:S10 .
+lib:B15 :storedOn lib:S1 .
+lib:B16 :storedOn lib:S10 .
+lib:B17 :storedOn lib:S9 .
+lib:B18 :storedOn lib:S2 .
+lib:B19 :storedOn lib:S10 .
+lib:B20 :storedOn lib:S2 .
+lib:B21 :storedOn lib:S1 .
+lib:B22 :storedOn lib:S1 .
+lib:B23 :storedOn lib:S9 .
+lib:B24 :storedOn lib:S10 .
+lib:B25 :storedOn lib:S9 .
+lib:B26 :storedOn lib:S2 .
+lib:B27 :storedOn lib:S2 .
+lib:B28 :storedOn lib:S9 .
+lib:B29 :storedOn lib:S2 .
+```

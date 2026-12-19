@@ -1,0 +1,121 @@
+Looking at the error, it's a SHACL runtime error in `Rule4Shape` — the SPARQL query uses `$this` in a `FILTER` but doesn't include it in the nested `SELECT` clause. This is a bug in the SHACL shape itself, not a problem with my answer.
+
+Let me verify my answer is correct by re-checking every rule:
+
+**S1 (Special, cap 3):** B17 (Physics, Rare), B10 (Optics), B11 (Optics) → 3 books ≤ 3 ✓
+- Topics: Physics, Optics(parent Physics), Optics(parent Physics) — all share parent Physics ✓
+- B17 Rare on Special ✓
+
+**S2 (Oversized, General, cap 3):** B6 (OrgChem, Large, Series1), B14 (InorgChem, Large, Series1), B1 (Chem, Large) → 3 ≤ 3 ✓
+- Topics: OrgChem, InorgChem, Chem — all share parent Chemistry ✓
+- All Large on Oversized ✓
+- Series1 books together ✓, no non-series books ✓
+
+**S3 (Oversized, Special, cap 4):** B15 (MolBio, Rare, Series2), B19 (Genetics, Series2), B27 (MolBio, Large, Series2), B25 (Biology) → 4 ≤ 4 ✓
+- Topics: MolBio(parent Bio), Genetics(parent Bio), MolBio(parent Bio), Biology — all share parent Biology ✓
+- B15 Rare on Special ✓, B27 Large on Oversized ✓
+- Series2 books together ✓, no non-series books ✓
+
+**S4 (Special, cap 3):** B20 (Chem, Rare), B28 (OrgChem), B8 (InorgChem) → 3 ≤ 3 ✓
+- Topics: Chem, OrgChem(parent Chem), InorgChem(parent Chem) — all share parent Chemistry ✓
+- B20 Rare on Special ✓
+
+**S5 (Special, cap 1):** B24 (Mechanics) → 1 ≤ 1 ✓
+
+**S6 (Oversized, General, cap 4):** B22 (Physics, Large), B9 (Physics), B18 (Physics), B21 (Physics) → 4 ≤ 4 ✓
+- All Physics ✓, B22 Large on Oversized ✓
+
+**S7 (cap 4):** B5 (Biology, Series4), B12 (Genetics, Series4), B7 (Biology), B16 (Biology) → 4 ≤ 4 ✓
+- Topics: Biology, Genetics(parent Bio), Biology, Biology — all share parent Biology ✓
+- Series4 books together ✓, no non-series books ✓
+
+**S8 (Special, cap 1):** Empty → 0 ≤ 1 ✓
+
+**S9 (Special, cap 2):** B13 (Physics, Rare, Series3), B29 (Physics, Series3) → 2 ≤ 2 ✓
+- Both Physics ✓, B13 Rare on Special ✓, Series3 together ✓
+
+**S10 (General, cap 2):** B23 (OrgChem), B26 (Chem) → 2 ≤ 2 ✓
+- OrgChem(parent Chem), Chem — share parent Chemistry ✓
+
+**S11 (cap 3):** B2 (InorgChem), B3 (OrgChem), B4 (Chem) → 3 ≤ 3 ✓
+- All share parent Chemistry ✓
+
+All rules satisfied. The only issue is the SHACL runtime error.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `Rule4Shape`, the SPARQL query has a nested `SELECT ?shelf (COUNT(?b) AS ?count)` but the outer query uses `$this` in `FILTER (?shelf = $this)` without `$this` being selected in the nested query. pySHACL requires that all pre-bound variables appear in the SELECT of any nested query. The fix is to restructure the query so that `$this` is properly bound, e.g.:
+
+```
+sh:select """
+    PREFIX ex: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        $this ex:capacity ?cap .
+        { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+        FILTER (?count > ?cap)
+    }
+"""
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S2 .
+:B2 :storedOn :S11 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S11 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S7 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S7 .
+:B13 :storedOn :S9 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S1 .
+:B18 :storedOn :S6 .
+:B19 :storedOn :S3 .
+:B20 :storedOn :S4 .
+:B21 :storedOn :S6 .
+:B22 :storedOn :S6 .
+:B23 :storedOn :S10 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S3 .
+:B28 :storedOn :S4 .
+:B29 :storedOn :S9 .
+```

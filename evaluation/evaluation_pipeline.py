@@ -277,7 +277,10 @@ class MappingRegistry:
                 except (ValueError, KeyError, TypeError, OSError) as exc:
                     record.update(status="mapping_invalid", error=str(exc))
                     record["scoring_scopes"][scope] = {"scoring_usable": False, "error": str(exc)}
-        if result is None and record["status"] == "mapping_missing" and self.reuse_equivalent_ontology:
+        # A second bundle with the same Ontology and SHACL text shares the record of the first one, which may already
+        # say "mapping_reused_for_equivalent_ontology"; it needs the same reuse, not a pending status.
+        if (result is None and record["status"] in ("mapping_missing", "mapping_reused_for_equivalent_ontology")
+                and self.reuse_equivalent_ontology):
             # Only ontology correspondences transfer. Shape-to-rule claims never do.
             current_graph = Graph().parse(source, format="turtle")
             for (donor_bundle, donor_scope), (donor, donor_record) in self.resolved.items():

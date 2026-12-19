@@ -1,0 +1,94 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.).
+
+What is wrong: The SHACL shapes `lib:Rule4Shape` and `lib:Rule7Clause1Shape` (and likely others using nested SELECTs) contain SPARQL queries where the outer `SELECT` does not include `$this` in its projection, or the nested query structure prevents `$this` from being correctly bound in the context required by pySHACL. Specifically, `lib:Rule4Shape` uses a nested `SELECT ?s (COUNT(?b) AS ?n)` and then filters `$this`, but the outer select is `SELECT $this`. In some pySHACL versions/implementations, if `$this` is not explicitly in the result set of the inner query or properly projected, it fails. However, the error message "All potentially pre-bound variables must be selected from a nested SELECT query" usually implies that if you use a nested SELECT, you must select the pre-bound variable (`$this`) in that nested query if it's used for filtering in a way that requires it to be in the solution, OR the outer query is malformed.
+
+Actually, looking at `lib:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+Here `$this` is used in `FILTER (?s = $this)`. `$this` is a pre-bound variable. It is not selected in the inner query. This is standard SPARQL. The error might be due to `lib:Rule7Clause1Shape`:
+```sparql
+SELECT $this WHERE {
+    $this lib:series ?s .
+    $this lib:storedOn ?shelf1 .
+    ?other lib:series ?s .
+    ?other lib:storedOn ?shelf2 .
+    FILTER (?this != ?other)
+    FILTER (?shelf1 != ?shelf2)
+}
+```
+This looks fine.
+
+Let's look at `lib:Rule3Shape`. It has a complex UNION.
+The error is a runtime error in pySHACL. This is a known issue with certain SPARQL patterns in pySHACL when `$this` is not explicitly handled in nested subqueries or if the query structure is ambiguous.
+
+However, the prompt says: "The problems listed above are not such a reason [for UNSOLVABLE]... If you may request a SHACL revision, request one now and give this error."
+
+I will request a revision for the SHACL shapes that fail to run.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S10 .
+lib:B2 :storedOn lib:S6 .
+lib:B3 :storedOn lib:S12 .
+lib:B4 :storedOn lib:S6 .
+lib:B5 :storedOn lib:S12 .
+lib:B6 :storedOn lib:S11 .
+lib:B7 :storedOn lib:S6 .
+lib:B8 :storedOn lib:S8 .
+lib:B9 :storedOn lib:S10 .
+lib:B10 :storedOn lib:S1 .
+lib:B11 :storedOn lib:S12 .
+lib:B12 :storedOn lib:S4 .
+lib:B13 :storedOn lib:S11 .
+lib:B14 :storedOn lib:S11 .
+lib:B15 :storedOn lib:S7 .
+lib:B16 :storedOn lib:S4 .
+lib:B17 :storedOn lib:S8 .
+lib:B18 :storedOn lib:S1 .
+lib:B19 :storedOn lib:S7 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S9 .
+lib:B22 :storedOn lib:S5 .
+lib:B23 :storedOn lib:S8 .
+lib:B24 :storedOn lib:S11 .
+lib:B25 :storedOn lib:S9 .
+lib:B26 :storedOn lib:S2 .
+lib:B27 :storedOn lib:S11 .
+lib:B28 :storedOn lib:S10 .
+```

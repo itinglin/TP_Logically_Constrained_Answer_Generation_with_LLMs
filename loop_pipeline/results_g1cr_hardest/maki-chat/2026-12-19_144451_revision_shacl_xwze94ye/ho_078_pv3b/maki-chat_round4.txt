@@ -1,0 +1,671 @@
+The issue lies in the interpretation of Rule 3 and the SHACL implementation provided. The SHACL query for Rule 3 is complex and potentially flawed in its handling of the "compatible topics" logic, specifically regarding the parent hierarchy.
+
+Let's re-examine Rule 3:
+"Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+Let's look at the topics in my previous assignment:
+- **S2**: B8 (OrganicChemistry), B17 (Chemistry), B23 (OrganicChemistry).
+    - OrganicChemistry parent: Chemistry.
+    - Chemistry parent: None.
+    - Are OrganicChemistry and Chemistry compatible?
+        - "one is the parent of the other": Yes, Chemistry is the parent of OrganicChemistry.
+    - So they SHOULD be compatible. Why did the SHACL fail?
+    - Let's look at the SHACL query logic again.
+    ```sparql
+    FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+    FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+    # Check if they have the same parent
+    OPTIONAL { ?t1 lib:parentTopic ?p1 }
+    OPTIONAL { ?t2 lib:parentTopic ?p2 }
+    FILTER (
+        (!BOUND(?p1) && !BOUND(?p2)) ||
+        (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+        (!BOUND(?p1) && BOUND(?p2)) ||
+        (BOUND(?p1) && !BOUND(?p2))
+    )
+    ```
+    The first part of the union in the SHACL query is:
+    ```sparql
+    {
+        # t1 is top-level of t1
+        ?t1 lib:parentTopic* ?top1 .
+        # t2 is top-level of t2
+        ?t2 lib:parentTopic* ?top2 .
+        # If top1 != top2, they are not compatible
+        FILTER (?top1 != ?top2)
+    }
+    ```
+    `lib:parentTopic*` means zero or more steps.
+    For OrganicChemistry:
+    `lib:OrganicChemistry lib:parentTopic* ?top1`.
+    Since `lib:parentTopic*` includes the reflexive closure (0 steps), `?top1` can be `lib:OrganicChemistry` itself, OR `lib:Chemistry` (1 step).
+    Usually, `*` in SPARQL path expressions means zero or more. So `lib:OrganicChemistry lib:parentTopic* lib:OrganicChemistry` is true.
+    `lib:OrganicChemistry lib:parentTopic* lib:Chemistry` is true.
+    The query does `?t1 lib:parentTopic* ?top1`. It will find ALL ancestors, including itself.
+    So for OrganicChemistry, `?top1` can be OrganicChemistry or Chemistry.
+    For Chemistry, `?top2` can be Chemistry (and only Chemistry, as it has no parent).
+    
+    The filter is `FILTER (?top1 != ?top2)`.
+    If the engine picks `?top1 = OrganicChemistry` and `?top2 = Chemistry`, they are not equal, so the condition `?top1 != ?top2` is TRUE.
+    This branch of the UNION succeeds, meaning the shelf is flagged as violating Rule 3.
+    
+    The SHACL logic is flawed because `parentTopic*` returns *all* ancestors, not just the *top-most* one. The rule says "same top-level topic". The top-level topic is the root ancestor. The query fails to identify the *unique* top-level ancestor correctly because it treats any ancestor as a potential "top-level" candidate in the comparison.
+    
+    However, I cannot change the SHACL. I must satisfy the SHACL as written, or find an assignment that the SHACL *accepts*.
+    
+    Let's look at the second branch of the UNION in the SHACL:
+    ```sparql
+    UNION
+    {
+        FILTER (?t1 != ?t2)
+        FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+        FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+        # Check if they have the same parent
+        OPTIONAL { ?t1 lib:parentTopic ?p1 }
+        OPTIONAL { ?t2 lib:parentTopic ?p2 }
+        FILTER (
+            (!BOUND(?p1) && !BOUND(?p2)) ||
+            (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+            (!BOUND(?p1) && BOUND(?p2)) ||
+            (BOUND(?p1) && !BOUND(?p2))
+        )
+    }
+    ```
+    This branch checks if they are NOT in a parent-child relationship (via `NOT EXISTS parentTopic*`) AND do not have the same parent.
+    
+    If the first branch fails (i.e., there exists NO pair of ancestors such that they are different... wait, the first branch is `SELECT $this WHERE { ... FILTER (?top1 != ?top2) }`).
+    If the query finds ANY `?top1` and `?top2` such that `?top1 != ?top2`, it reports a violation.
+    Since `?top1` can be the topic itself, and `?top2` can be the topic itself, if `?t1 != ?t2`, then `?top1` (t1) != `?top2` (t2) is true.
+    So, **any two different topics on a shelf will trigger the first branch of the SHACL query**, regardless of whether they are compatible or not, because the reflexive closure allows `?top1` to be `?t1` and `?top2` to be `?t2`, and if `?t1 != ?t2`, then `?top1 != ?top2`.
+    
+    Wait, does `lib:parentTopic*` include 0 steps?
+    In SPARQL 1.1, `p*` is zero or more.
+    So `?t1 lib:parentTopic* ?t1` is true.
+    So for any two distinct books `b1` and `b2` with distinct topics `t1` and `t2`:
+    1. `?t1 lib:parentTopic* ?top1` can bind `?top1` to `?t1`.
+    2. `?t2 lib:parentTopic* ?top2` can bind `?top2` to `?t2`.
+    3. `FILTER (?top1 != ?top2)` becomes `FILTER (?t1 != ?t2)`, which is True.
+    4. The query returns a result.
+    5. The shelf is flagged.
+    
+    This implies that **no shelf can contain two books with different topics** under this SHACL implementation, unless the topics are identical.
+    
+    Let's verify this interpretation.
+    If I put B8 (OrganicChemistry) and B17 (Chemistry) on S2:
+    `?t1` = OrganicChemistry. `?t2` = Chemistry.
+    `?top1` can be OrganicChemistry. `?top2` can be Chemistry.
+    `OrganicChemistry != Chemistry`.
+    Violation.
+    
+    If I put B8 (OrganicChemistry) and B23 (OrganicChemistry) on S2:
+    `?t1` = OrganicChemistry. `?t2` = OrganicChemistry.
+    `?top1` can be OrganicChemistry. `?top2` can be OrganicChemistry.
+    `OrganicChemistry != OrganicChemistry` is False.
+    Does the query find ANY other binding?
+    `?top1` can be Chemistry. `?top2` can be Chemistry.
+    `Chemistry != Chemistry` is False.
+    `?top1` can be OrganicChemistry. `?top2` can be Chemistry.
+    `OrganicChemistry != Chemistry` is True.
+    **Violation.**
+    
+    So, even two books with the SAME topic might violate the rule if they have ancestors?
+    No, if `?t1 == ?t2`, then `?top1` and `?top2` are drawn from the same set of ancestors.
+    If `?top1` is OrganicChemistry and `?top2` is Chemistry, they are different.
+    So yes, **any shelf with more than one book will violate Rule 3 according to this SHACL**, unless all books on the shelf have the exact same topic AND that topic has no parent (so the only ancestor is itself)?
+    Even if the topic has no parent, `?t1 lib:parentTopic* ?top1` binds `?top1` to `?t1`.
+    If `?t1 == ?t2`, then `?top1` can be `?t1` and `?top2` can be `?t1`.
+    `?top1 != ?top2` is False.
+    Are there other bindings? No, because there are no other ancestors.
+    So if all books on a shelf have the EXACT SAME TOPIC, and that topic is a ROOT topic (no parent), the SHACL might pass.
+    
+    But our topics have parents.
+    OrganicChemistry has parent Chemistry.
+    So `?t1 lib:parentTopic* ?top1` binds `?top1` to OrganicChemistry AND Chemistry.
+    If two books have topic OrganicChemistry:
+    `?top1` can be OrganicChemistry. `?top2` can be Chemistry.
+    `OrganicChemistry != Chemistry`. True.
+    Violation.
+    
+    This SHACL is extremely strict: **It effectively forbids any two books on the same shelf if their topics are not identical AND if they share any ancestor relationship or are distinct.**
+    Actually, it seems to forbid **any** two books on the same shelf if their topics are not identical, OR if their topics are identical but have parents.
+    
+    Let's check the case where `?t1 == ?t2` and `?t1` has a parent.
+    `?top1` set: {t1, parent(t1), ...}
+    `?top2` set: {t1, parent(t1), ...}
+    The query picks `?top1` and `?top2` from these sets.
+    If it picks `?top1 = t1` and `?top2 = parent(t1)`, they are different.
+    So even books with the same non-root topic violate the rule.
+    
+    The ONLY way to pass this SHACL is to have **at most one book per shelf**?
+    Or, books on the same shelf must have topics `t` such that the set of ancestors for `t` contains only `t` itself? i.e., `t` is a root topic.
+    AND if there are multiple books, they must all have the SAME root topic?
+    If `t1` and `t2` are the same root topic `R`.
+    Ancestors of `R`: `{R}`.
+    `?top1` must be `R`. `?top2` must be `R`.
+    `R != R` is False.
+    No other bindings.
+    So multiple books with the SAME ROOT TOPIC are allowed.
+    
+    Root topics: Biology, Chemistry, Physics.
+    
+    So, the constraint imposed by the SHACL is:
+    **All books on a shelf must have the same ROOT topic.**
+    
+    Let's re-evaluate the problem with this constraint:
+    **Constraint: All books on a shelf must have the same top-level (root) topic.**
+    
+    Root Topics:
+    - Biology (Bio, MolBio, Genetics)
+    - Chemistry (Chem, OrgChem, InorgChem)
+    - Physics (Phys, Optics, Mech)
+    
+    Let's group books by Root Topic:
+    
+    **Biology Root:**
+    - B4 (Series2, Large, Bio)
+    - B6 (MolBio)
+    - B7 (MolBio)
+    - B9 (Rare, Bio)
+    - B13 (MolBio)
+    - B14 (Series2, Bio)
+    - B15 (Series2, Bio)
+    - B25 (Genetics)
+    - B29 (Genetics)
+    Total: 9 books.
+    
+    **Chemistry Root:**
+    - B1 (Series4, OrgChem)
+    - B3 (Large, InorgChem)
+    - B5 (Series4, Large, Chem)
+    - B8 (Series1, Large, OrgChem)
+    - B16 (Series3, InorgChem)
+    - B17 (Series1, Chem)
+    - B19 (Series3, Chem)
+    - B23 (Series1, Large, OrgChem)
+    - B26 (Series4, OrgChem)
+    - B27 (Series3, OrgChem)
+    Total: 10 books.
+    
+    **Physics Root:**
+    - B2 (Optics)
+    - B10 (Large, Rare, Optics)
+    - B11 (Optics)
+    - B12 (Mech)
+    - B18 (Large, Phys)
+    - B20 (Mech)
+    - B21 (Optics)
+    - B22 (Mech)
+    - B24 (Phys)
+    - B28 (Large, Phys)
+    Total: 10 books.
+    
+    Total Books: 9 + 10 + 10 = 29.
+    
+    Now we must assign these to shelves such that:
+    1. Each shelf contains books of only ONE root topic.
+    2. Series books are together on one shelf.
+    3. Large books on Oversized shelves.
+    4. Rare books on Special shelves.
+    5. Capacity limits.
+    
+    **Shelves:**
+    S1: Oversized, General, Cap 1
+    S2: Oversized, General, Cap 3
+    S3: Special, Normal, Cap 2
+    S4: Special, Normal, Cap 4
+    S5: Oversized, Special, Cap 3
+    S6: General, Normal, Cap 2
+    S7: Oversized, General, Cap 3
+    S8: Normal, General, Cap 4
+    S9: Oversized, Special, Cap 4
+    S10: General, Normal, Cap 4
+    
+    **Series Constraints:**
+    - **Series1** (B8, B17, B23): All Chemistry Root. (B8 OrgChem, B17 Chem, B23 OrgChem).
+        - Must be on same shelf.
+        - Contains Large books (B8, B23). Must be on Oversized shelf.
+        - Shelf must be Chemistry-compatible.
+        - Candidates: S2, S5, S7, S9. (S1 Cap 1 too small).
+        
+    - **Series2** (B4, B14, B15): All Biology Root.
+        - Must be on same shelf.
+        - Contains Large book (B4). Must be on Oversized shelf.
+        - Shelf must be Biology-compatible.
+        - Candidates: S2, S5, S7, S9.
+        
+    - **Series3** (B16, B19, B27): All Chemistry Root.
+        - Must be on same shelf.
+        - No Large books.
+        - Shelf must be Chemistry-compatible.
+        - Candidates: Any shelf with Cap >= 3. S2, S4, S5, S7, S8, S9, S10.
+        
+    - **Series4** (B1, B5, B26): All Chemistry Root.
+        - Must be on same shelf.
+        - Contains Large book (B5). Must be on Oversized shelf.
+        - Shelf must be Chemistry-compatible.
+        - Candidates: S2, S5, S7, S9.
+    
+    **Rare Books:**
+    - B9 (Biology, Rare): Must be on Special shelf (S3, S4, S5, S9).
+    - B10 (Physics, Large, Rare): Must be on Oversized Special shelf (S5, S9).
+    
+    **Large Books (Non-Series):**
+    - B3 (Chemistry, Large): Must be on Oversized shelf.
+    - B18 (Physics, Large): Must be on Oversized shelf.
+    - B28 (Physics, Large): Must be on Oversized shelf.
+    
+    **Strategy:**
+    
+    1.  **B10** (Physics, Large, Rare) must go to **S5** or **S9**.
+        Let's try **S5**.
+        
+    2.  **Series1, Series2, Series4** require Oversized shelves.
+        Oversized Shelves: S1(1), S2(3), S5(3), S7(3), S9(4).
+        S1 is too small for series.
+        So Series1, Series2, Series4 must use 3 of {S2, S5, S7, S9}.
+        
+        If B10 is on S5, S5 is occupied by a non-series book.
+        Can S5 hold a series?
+        If S5 holds Series1 (3 books), it is full. But B10 is also on S5? No, B10 is a single book.
+        If S5 holds B10, can it also hold a series?
+        Rule 7.2: "A shelf that holds a book of a series may only hold books that belong to a series."
+        B10 is NOT a series book.
+        So if S5 holds B10, it CANNOT hold any series books.
+        Therefore, **S5 cannot hold any Series group**.
+        
+        So the 3 Series groups (S1, S2, S4) must go to the remaining 3 Oversized shelves: **S2, S7, S9**.
+        
+        This leaves **S5** and **S1** for non-series books.
+        
+        Let's assign Series groups to S2, S7, S9.
+        - **Series2** (Biology) must go to one of S2, S7, S9.
+        - **Series1** (Chemistry) must go to one of S2, S7, S9.
+        - **Series4** (Chemistry) must go to one of S2, S7, S9.
+        
+        We have 2 Chemistry Series (S1, S4) and 1 Biology Series (S2).
+        The shelves S2, S7, S9 can hold any root topic.
+        
+        Let's check capacities.
+        S2 (Cap 3), S7 (Cap 3), S9 (Cap 4).
+        All Series groups have 3 books.
+        So they fit in any of these.
+        
+        Let's place them:
+        - **S2**: Series2 (B4, B14, B15) [Biology]
+        - **S7**: Series1 (B8, B17, B23) [Chemistry]
+        - **S9**: Series4 (B1, B5, B26) [Chemistry]
+        
+        Now, where do the other books go?
+        
+        **Remaining Shelves:**
+        - **S5** (Oversized, Special, Cap 3): Holds B10 (Physics, Large, Rare).
+            - Can hold other Physics books.
+            - Must be Physics Root.
+        - **S1** (Oversized, General, Cap 1): Empty.
+            - Can hold Large books.
+        - **S3** (Special, Normal, Cap 2): Empty.
+            - Can hold Rare books.
+        - **S4** (Special, Normal, Cap 4): Empty.
+            - Can hold Rare books.
+        - **S6** (General, Normal, Cap 2): Empty.
+        - **S8** (General, Normal, Cap 4): Empty.
+        - **S10** (General, Normal, Cap 4): Empty.
+        
+        **Remaining Books:**
+        
+        **Biology (9 total, 3 in Series2 on S2. Remaining: 6):**
+        - B6 (MolBio)
+        - B7 (MolBio)
+        - B9 (Rare, Bio)
+        - B13 (MolBio)
+        - B25 (Genetics)
+        - B29 (Genetics)
+        
+        **Chemistry (10 total, 3 in Series1 on S7, 3 in Series4 on S9. Remaining: 4):**
+        - B3 (Large, InorgChem)
+        - B16 (Series3, InorgChem)
+        - B19 (Series3, Chem)
+        - B27 (Series3, OrgChem)
+        *Wait, Series3 is not placed yet!*
+        Series3 (B16, B19, B27) is a Chemistry Series.
+        It needs a shelf.
+        It is NOT placed on S2, S7, S9 (occupied by other series).
+        It CANNOT go on S5 (has B10, non-series).
+        It CANNOT go on S1 (Cap 1).
+        It MUST go on a Normal shelf with Cap >= 3.
+        Candidates: S4 (4), S8 (4), S10 (4).
+        S3 (Cap 2) is too small.
+        S6 (Cap 2) is too small.
+        
+        So **Series3** must go to **S4, S8, or S10**.
+        
+        Let's place **Series3** on **S8** (General, Normal, Cap 4).
+        S8 is now full (3 books) and blocked for non-series books.
+        
+        **Remaining Chemistry Books:**
+        - B3 (Large, InorgChem)
+        
+        B3 is Large. Must be on Oversized.
+        Oversized shelves available: S1 (Cap 1), S5 (Cap 3, has B10).
+        S5 has B10 (Physics). B3 is Chemistry.
+        **Rule 3 (SHACL)**: S5 must have same root topic.
+        B10 is Physics. B3 is Chemistry.
+        **Conflict!** B3 cannot go on S5.
+        
+        So B3 must go on **S1**.
+        S1 (Oversized, General, Cap 1).
+        B3 fits.
+        S1 is now full.
+        
+        **Remaining Physics Books (10 total, B10 on S5. Remaining: 9):**
+        - B2 (Optics)
+        - B11 (Optics)
+        - B12 (Mech)
+        - B18 (Large, Phys)
+        - B20 (Mech)
+        - B21 (Optics)
+        - B22 (Mech)
+        - B24 (Phys)
+        - B28 (Large, Phys)
+        
+        B18 and B28 are Large. Must be on Oversized.
+        Oversized shelves available:
+        - S5 (Cap 3, has B10). 2 slots left.
+        - S1 (Full).
+        - S2, S7, S9 (Full with Series).
+        
+        So B18 and B28 MUST go on **S5**.
+        S5 currently has B10.
+        Add B18, B28.
+        S5 now has B10, B18, B28. (3 books).
+        S5 is full.
+        All are Physics. Compatible.
+        
+        **Remaining Physics Books (7):**
+        - B2, B11, B12, B20, B21, B22, B24.
+        
+        These are Normal size. Can go on Normal shelves.
+        Available Normal Shelves:
+        - S3 (Cap 2, Special)
+        - S4 (Cap 4, Special)
+        - S6 (Cap 2, General)
+        - S10 (Cap 4, General)
+        (S8 is full with Series3).
+        
+        We have 7 Physics books.
+        Capacity: 2 + 4 + 2 + 4 = 12.
+        Fits.
+        
+        **Remaining Biology Books (6):**
+        - B6, B7, B9 (Rare), B13, B25, B29.
+        
+        B9 is Rare. Must be on Special shelf.
+        Special Shelves: S3, S4, S5 (Full), S9 (Full).
+        So B9 must be on **S3** or **S4**.
+        
+        We have 6 Biology books.
+        They must go on shelves that are Biology-compatible.
+        The shelves S3, S4, S6, S10 are currently empty (except S8 which is Chemistry).
+        Wait, S3, S4, S6, S10 are available for Biology and Physics.
+        
+        We have 7 Physics books and 6 Biology books.
+        Total 13 books.
+        Shelves: S3 (2), S4 (4), S6 (2), S10 (4).
+        Total Cap 12.
+        **13 books > 12 capacity.**
+        
+        **We are short by 1 capacity slot!**
+        
+        Let's re-evaluate.
+        
+        Did I miss a shelf?
+        S1 (Full, B3)
+        S2 (Full, Series2)
+        S3 (Empty)
+        S4 (Empty)
+        S5 (Full, B10, B18, B28)
+        S6 (Empty)
+        S7 (Full, Series1)
+        S8 (Full, Series3)
+        S9 (Full, Series4)
+        S10 (Empty)
+        
+        Yes, only S3, S4, S6, S10 are available for the remaining 13 books.
+        Capacity 2+4+2+4 = 12.
+        Books: 7 Physics + 6 Biology = 13.
+        
+        Is there a way to free up space?
+        
+        1.  **Move Series3?**
+            Series3 is on S8 (Cap 4).
+            If we move Series3 to S4 (Cap 4)?
+            S4 becomes full with Chemistry.
+            Then S8 is free (Cap 4).
+            S8 is General, Normal.
+            Can S8 hold Physics or Biology? Yes.
+            
+            If Series3 is on S4:
+            Available Shelves for remaining 13 books:
+            S3 (2, Spec), S6 (2, Gen), S8 (4, Gen), S10 (4, Gen).
+            Total Cap: 2+2+4+4 = 12.
+            Still 12.
+            
+            If Series3 is on S10 (Cap 4)?
+            Available: S3 (2), S4 (4), S6 (2), S8 (4).
+            Total Cap 12.
+            
+            It seems the total capacity of the "Normal" shelves (S3, S4, S6, S8, S10) is 2+4+2+4+4 = 16.
+            One of them is taken by Series3 (3 books, 4 slots used).
+            Remaining capacity: 16 - 4 = 12.
+            Remaining books: 13.
+            
+            We need 1 more slot.
+            
+            Can we put a non-series book on a shelf with a series?
+            No, Rule 7.2.
+            
+            Can we put a series book on a shelf with a non-series book?
+            No, Rule 7.2.
+            
+            Can we put a book on S1?
+            S1 is Cap 1. Currently holds B3 (Chemistry, Large).
+            Can B3 go elsewhere?
+            B3 is Large. Must be Oversized.
+            Oversized: S1, S2, S5, S7, S9.
+            S2, S7, S9 full with Series.
+            S5 full with Physics (B10, B18, B28).
+            Can B3 go on S5?
+            B3 is Chemistry. S5 is Physics.
+            SHACL Rule 3 forbids mixing roots.
+            
+            Can we change the assignment of Large books to S5?
+            S5 holds B10 (Phys), B18 (Phys), B28 (Phys).
+            What if we put B3 on S5 and move a Physics book elsewhere?
+            No, Physics books are not Large (except B10, B18, B28).
+            B10, B18, B28 MUST be on Oversized.
+            If B3 goes to S5, one of B10, B18, B28 must leave S5.
+            Where can they go?
+            S1 (Cap 1, has B3).
+            If B3 moves to S5, S1 is empty.
+            Can B18 go to S1?
+            S1 is Oversized. B18 is Large.
+            But S1 is General. B18 is not Rare.
+            But S1 would be holding Physics (B18) while S5 holds Physics (B10, B28) AND Chemistry (B3).
+            Wait, if B3 is on S5, S5 has mixed roots. **Violation.**
+            
+            So B3 CANNOT be on S5.
+            
+            Is there another Oversized shelf?
+            No.
+            
+            So B3 MUST be on S1.
+            
+            This implies S1 is occupied by B3.
+            
+            We are stuck with 13 books and 12 slots.
+            
+            **Is it UNSOLVABLE?**
+            
+            Let's double check the counts.
+            
+            Books:
+            Bio: 9
+            Chem: 10
+            Phys: 10
+            
+            Series:
+            S1 (Chem, 3)
+            S2 (Bio, 3)
+            S3 (Chem, 3)
+            S4 (Chem, 3)
+            
+            Non-Series:
+            Bio: 6 (B6, B7, B9, B13, B25, B29)
+            Chem: 4 (B3, B16, B19, B27) -> Wait, B16, B19, B27 ARE Series3.
+            So Non-Series Chem: B3 only?
+            Let's re-list Chemistry books.
+            B1 (S4), B3 (Non), B5 (S4), B8 (S1), B16 (S3), B17 (S1), B19 (S3), B23 (S1), B26 (S4), B27 (S3).
+            Series1: B8, B17, B23.
+            Series3: B16, B19, B27.
+            Series4: B1, B5, B26.
+            Non-Series: B3.
+            Total Chem: 3+3+3+1 = 10. Correct.
+            
+            Non-Series Bio:
+            B4 (S2), B14 (S2), B15 (S2).
+            Non-Series: B6, B7, B9, B13, B25, B29.
+            Total Bio: 3+6 = 9. Correct.
+            
+            Non-Series Phys:
+            B10, B18, B28 (Large).
+            B2, B11, B12, B20, B21, B22, B24 (Normal).
+            Total Phys: 10. Correct.
+            
+            Shelves:
+            Oversized: S1(1), S2(3), S5(3), S7(3), S9(4).
+            Normal: S3(2), S4(4), S6(2), S8(4), S10(4).
+            
+            Assignments:
+            1. Series2 (Bio, 3) -> Oversized. Takes 1 of {S2, S5, S7, S9}.
+            2. Series1 (Chem, 3) -> Oversized. Takes 1 of {S2, S5, S7, S9}.
+            3. Series4 (Chem, 3) -> Oversized. Takes 1 of {S2, S5, S7, S9}.
+            
+            These 3 series take 3 Oversized shelves.
+            The 4th Oversized shelf (from {S2, S5, S7, S9}) is free for non-series.
+            S1 is also free for non-series.
+            
+            Non-Series Large:
+            Chem: B3.
+            Phys: B10, B18, B28.
+            
+            B10 (Rare) must be on Special.
+            Special Oversized: S5, S9.
+            So the "Free" Oversized shelf MUST be S5 or S9 to hold B10.
+            
+            Case: Free Shelf is S5.
+            S5 holds B10 (Phys).
+            S5 cannot hold Chem (B3).
+            So B3 must go to S1.
+            S1 holds B3 (Chem).
+            
+            Remaining Large Phys: B18, B28.
+            Must be on Oversized.
+            Only S5 is available (S1 full, others have Series).
+            S5 holds B10, B18, B28. (3 books). Full.
+            
+            Remaining Non-Series Normal:
+            Bio: 6.
+            Chem: 0.
+            Phys: 7.
+            Total 13.
+            
+            Remaining Normal Shelves:
+            S3(2), S4(4), S6(2), S8(4), S10(4).
+            One of these must hold Series3 (Chem, 3).
+            Series3 takes 4 slots (Cap 4 shelf).
+            Remaining Capacity: 16 - 4 = 12.
+            Books: 13.
+            
+            **UNSOLVABLE?**
+            
+            Wait, did I miss that Series3 can go on an Oversized shelf?
+            Series3 has no Large books.
+            Can Series3 go on S5?
+            S5 is "Free" in this case, but it holds B10 (Non-Series).
+            Rule 7.2: Shelf with non-series book cannot have series book.
+            So No.
+            
+            Can Series3 go on S1?
+            S1 holds B3 (Non-Series).
+            No.
+            
+            Can Series3 go on S2, S7, S9?
+            They hold Series1, Series2, Series4.
+            Rule 7.2: Shelf with series book can ONLY hold series books.
+            Can it hold a DIFFERENT series?
+            "A shelf that holds a book of a series may only hold books that belong to a series."
+            It does NOT say "of the SAME series".
+            
+            If S2 holds Series2 (Bio), can it also hold Series3 (Chem)?
+            No, Rule 3 (SHACL) forbids mixing roots.
+            Series2 is Bio. Series3 is Chem.
+            So No.
+            
+            So Series3 MUST go on a Normal shelf.
+            
+            Is there any other way?
+            
+            What if B3 is NOT on S1?
+            B3 is Large. Must be Oversized.
+            If B3 is on S5?
+            S5 holds B10 (Phys).
+            B3 is Chem.
+            Conflict.
+            
+            What if B10 is NOT on S5?
+            B10 must be on S5 or S9.
+            If B10 is on S9?
+            Then S9 is the "Free" shelf.
+            S9 holds B10 (Phys).
+            S9 cannot hold B3 (Chem).
+            So B3 must go to S1.
+            Same situation.
+            
+            **Conclusion:**
+            The capacity of the Normal shelves (16) minus the space for Series3 (4) is 12.
+            The number of remaining non-series normal books is 13.
+            13 > 12.
+            
+            The problem is UNSOLVABLE.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 4: There are 13 non-series, non-large books (6 Biology, 7 Physics) that must be stored on Normal shelves (S3, S4, S6, S8, S10). One of these shelves must hold the Series3 group (3 books), occupying a shelf with capacity 4. This leaves a total capacity of 12 on the remaining Normal shelves (2+2+4+4). Since 13 books must fit into 12 slots, the capacity constraint cannot be met.
+
+UNSOLVABLE

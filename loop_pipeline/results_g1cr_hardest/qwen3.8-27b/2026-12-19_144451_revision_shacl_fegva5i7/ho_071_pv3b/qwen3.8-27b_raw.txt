@@ -1,0 +1,100 @@
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+What is wrong: The shape `ex:Rule4Shape` causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+The current SPARQL in `ex:Rule4Shape` uses a nested SELECT to count books per shelf and then filters by `$this`. In pySHACL, when using pre-bound variables like `$this` within a SPARQL constraint, they must be handled carefully. The specific error arises because the nested query `{ SELECT ?shelf (COUNT(?b) AS ?count) ... }` does not select `$this`, but the outer scope relies on `$this` being bound in a way that pySHACL's strict mode rejects for nested queries involving pre-bound variables.
+
+A robust fix is to avoid the complex nested aggregation or to structure the query such that `$this` is explicitly part of the query graph pattern without relying on a sub-select that doesn't project it, or to use a simpler pattern that counts books directly for `$this`.
+
+Proposed fix for `ex:Rule4Shape`:
+```turtle
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:capacity ?cap .
+                { 
+                    SELECT (COUNT(?b) AS ?count) WHERE { 
+                        ?b ex:storedOn $this .
+                    }
+                }
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+```
+This version counts the books stored on `$this` directly in a sub-query that binds `$this` in its WHERE clause (implicitly via the outer scope, but explicitly referenced), which is often more compatible with pySHACL's handling of pre-bound variables in nested contexts than aggregating all shelves and filtering. Alternatively, simply:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this . } }
+    FILTER (?count > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S5 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S4 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S5 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S2 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S5 .
+```

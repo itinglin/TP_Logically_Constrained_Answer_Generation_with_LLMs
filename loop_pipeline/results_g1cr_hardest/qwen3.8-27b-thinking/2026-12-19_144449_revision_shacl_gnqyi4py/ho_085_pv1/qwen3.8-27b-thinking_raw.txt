@@ -1,0 +1,90 @@
+
+
+Looking at the Rule 3 violations, I need to carefully verify topic compatibility. The SHACL checks that two topics are compatible if they are the same, one is parent of the other, or they share a parent. The checker adds the topic hierarchy (`:hasParent` triples) from the problem.
+
+Let me re-verify my assignment shelf by shelf:
+
+- **S1**: B16(Biology), B29(MolecularBiology) → MolecularBiology hasParent Biology ✓
+- **S2**: B6(Chemistry), B7(Chemistry), B8(InorganicChemistry) → InorganicChemistry hasParent Chemistry ✓
+- **S3**: B15(Physics), B17(Physics) → same topic ✓
+- **S4**: B1(Chemistry), B2(InorganicChemistry), B5(Chemistry), B13(Chemistry) → InorganicChemistry hasParent Chemistry ✓
+- **S5**: B9(Biology), B23(Biology), B26(Biology) → same topic ✓
+- **S7**: B3(Physics), B4(Mechanics), B10(Physics), B19(Optics) → Mechanics hasParent Physics, Optics hasParent Physics ✓
+- **S8**: B20(Chemistry), B22(OrganicChemistry), B27(OrganicChemistry) → OrganicChemistry hasParent Chemistry ✓
+- **S9**: B11(OrganicChemistry), B12(InorganicChemistry), B25(Chemistry) → all share parent Chemistry or are Chemistry ✓
+- **S10**: B14(Mechanics), B18(Physics), B21(Physics) → Mechanics hasParent Physics ✓
+
+All pairs are compatible per Rule 3. The SHACL's SPARQL uses `FILTER(?t1 = ?t2)` inside a `UNION` branch, which some SPARQL implementations may not evaluate correctly (a bare `FILTER` with no triple pattern in a UNION branch). I'll request a SHACL revision for this.
+
+### SHACL REVISION REQUEST
+> Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: In the Rule3Shape SPARQL, the first UNION branch is `{ FILTER(?t1 = ?t2) }` — a FILTER with no triple pattern inside a UNION group. Some SPARQL engines do not evaluate a bare FILTER (with no preceding triple pattern in the same group) as producing a solution, causing same-topic pairs (e.g., two books both with topic :Physics on S3, or three books all with topic :Biology on S5) to be reported as incompatible. The shape should use a form that reliably tests equality, such as replacing the entire FILTER NOT EXISTS with:
+```
+FILTER(?t1 = ?t2 || EXISTS{?t2 bs:hasParent ?t1} || EXISTS{?t1 bs:hasParent ?t2} || EXISTS{?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p})
+```
+or equivalently adding a triple pattern to the first branch: `{ ?t1 a bs:Topic . FILTER(?t1 = ?t2) }`.
+
+The triples in my answer affected: `:B15 :storedOn :S3 . :B17 :storedOn :S3 .` (both topic Physics) and `:B9 :storedOn :S5 . :B23 :storedOn :S5 . :B26 :storedOn :S5 .` (all topic Biology), among others.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S7 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S10 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S3 .
+:B18 :storedOn :S10 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S8 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S6 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S11 .
+:B29 :storedOn :S1 .
+```

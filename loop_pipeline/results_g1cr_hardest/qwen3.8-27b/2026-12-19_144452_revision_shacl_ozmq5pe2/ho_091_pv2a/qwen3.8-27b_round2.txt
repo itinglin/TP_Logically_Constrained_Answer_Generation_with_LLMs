@@ -1,0 +1,92 @@
+The SHACL error is in `ex:Rule4Shape`. The SPARQL query uses a nested `SELECT` to calculate the count, but fails to include `$this` in the outer `SELECT` clause properly for the variable binding context, or rather, the structure `SELECT ?shelf ... FILTER (?shelf = $this)` inside a `SELECT $this` block is problematic in pySHACL's implementation of SPARQL constraints because `$this` is a special variable that must be handled carefully. Specifically, the error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that the nested query structure is confusing the validator regarding which variables are pre-bound.
+
+Let's look at the SHACL for Rule 4:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The issue is likely that `$this` is not selected in the inner query, but the outer query tries to use it in a filter against the inner query's results. In standard SPARQL, this pattern is valid, but pySHACL might have a strict interpretation where if you use a subquery, the pre-bound variable `$this` needs to be handled differently or the subquery needs to be structured so that `$this` is available. However, the error message "All potentially pre-bound variables must be selected from a nested SELECT query" is a specific pySHACL constraint check. It implies that if you have a nested SELECT, any variable that is pre-bound (like `$this`) and used *outside* the nested select but *inside* the main query, or referenced in a way that implies it comes from the nested query, might trigger this. Actually, the error usually happens when a variable is used in a `FILTER` or `BIND` that is *outside* a subquery, but the variable is *only* defined *inside* the subquery. Here, `?shelf` is defined inside. `$this` is pre-bound. The filter `?shelf = $this` is outside. This should be fine.
+
+Wait, looking closer at the error: "All potentially pre-bound variables must be selected from a nested SELECT query." This often happens if the SPARQL query is malformed in a way that pySHACL thinks `$this` is expected from the subquery.
+
+Let's request a revision for Rule 4 to use a simpler, more standard SPARQL pattern that avoids nested SELECTs if possible, or fixes the variable scope. A common robust pattern for counting is:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { 
+        SELECT $this (COUNT(?b) AS ?count) WHERE { 
+            ?b ex:storedOn $this . 
+        } GROUP BY $this 
+    }
+    FILTER (?count > ?cap)
+}
+```
+In this version, `$this` is selected in the inner query, so it's explicitly available.
+
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+What is wrong: The shape `ex:Rule4Shape` causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query." The current SPARQL query uses a nested SELECT to count books per shelf (`SELECT ?shelf ...`) and then filters `?shelf = $this`. This structure confuses pySHACL's handling of pre-bound variables. The shape should be revised to use a pattern where `$this` is explicitly selected in the nested query, e.g., `SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this`, and then filtered in the outer query.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S3 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S10 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S9 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S12 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S3 .
+:B19 :storedOn :S2 .
+:B20 :storedOn :S2 .
+:B21 :storedOn :S5 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S11 .
+:B27 :storedOn :S12 .
+:B28 :storedOn :S1 .
+:B29 :storedOn :S9 .
+```

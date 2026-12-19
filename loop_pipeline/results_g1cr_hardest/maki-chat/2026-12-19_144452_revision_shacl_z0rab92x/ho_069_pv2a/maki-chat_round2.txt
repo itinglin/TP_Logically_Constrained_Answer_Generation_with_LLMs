@@ -1,0 +1,144 @@
+### SHACL REVISION REQUEST
+> Rule 3, clause 1: "All books stored on the same shelf must have the same top-level topic (see Rule 9)."
+What is wrong: The SPARQL query in `lib:Rule3Shape` uses `$this` in `FILTER` clauses but does not select it in the nested `SELECT` subqueries where it is used. Specifically, in the first branch of the UNION:
+```sparql
+{
+    # t1 is top-level of t1
+    ?t1 lib:parentTopic* ?top1 .
+    # t2 is top-level of t2
+    ?t2 lib:parentTopic* ?top2 .
+    # If top1 != top2, they are not compatible
+    FILTER (?top1 != ?top2)
+}
+```
+This branch references `$this` implicitly through the outer pattern but the error message suggests pySHACL requires `$this` to be explicitly selected in any nested SELECT. More critically, the second branch has a nested structure that may cause issues. The error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that if there were any nested SELECTs, `$this` must be in their SELECT. However, looking closely, there are no nested SELECTs in Rule3Shape. The error might be coming from a different shape or a parser issue with the complex FILTER logic.
+
+Actually, looking at the error message again: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." This is a standard pySHACL error when a SPARQL query contains a subquery (SELECT ... WHERE) and `$this` is used inside that subquery but not selected by it.
+
+Looking at `lib:Rule4Shape`:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+Here, `$this` is used in a FILTER after a subquery. The subquery selects `?s` and `?n`. `$this` is a pre-bound variable. In SPARQL, if you use a pre-bound variable in a FILTER that applies to the result of a subquery, it should be fine as long as the subquery's results are joined with the pre-bound value. However, pySHACL might be strict about this.
+
+But the error specifically says "Don't forget to include variable `$this` in your SELECT arguments." This strongly implies there is a SELECT statement somewhere that should include `$this`.
+
+Let's look at `lib:Rule3Shape` again. It doesn't have nested SELECTs.
+Let's look at `lib:Rule7Clause1Shape`. It doesn't have nested SELECTs.
+
+Wait, the error might be from `lib:Rule4Shape` if pySHACL interprets the `{ SELECT ... }` as a nested query that needs to bind `$this`. But `$this` is not in the SELECT of that subquery.
+
+However, the prompt says "The SHACL could not be run on your answer graph". This is a runtime error in the SHACL validation tool. Since I cannot fix the SHACL file itself in my answer, I must request a revision.
+
+The most likely culprit is `lib:Rule4Shape` or `lib:Rule3Shape` having a syntax that pySHACL dislikes regarding pre-bound variables.
+
+Let's re-examine `lib:Rule3Shape`. It uses `lib:parentTopic*`. This is a property path. Some SHACL implementations might have issues with property paths in SPARQL constraints if not handled correctly, but usually, they work.
+
+Let's look at the exact error: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+In `lib:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+Here, `$this` is used in `FILTER (?s = $this)`. The subquery `{ SELECT ?s ... }` produces `?s`. The outer query binds `$this`. This is standard SPARQL. However, some strict parsers require that if you use a pre-bound variable in a filter that constrains a subquery, the subquery should perhaps reference it differently, or the error is a pySHACL bug/strictness issue.
+
+Given I can request a revision, I will request one for `lib:Rule4Shape` to change the subquery to include `$this` in the WHERE clause directly or change the structure to avoid the nested SELECT issue.
+
+Actually, a simpler fix for Rule 4 is to avoid the subquery:
+```sparql
+SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this }
+```
+But SHACL SPARQL constraints must SELECT `$this`. So:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    BIND( (COUNT(?b)) AS ?n ) -- This won't work in standard SPARQL without GROUP BY.
+}
+```
+Standard way:
+```sparql
+SELECT $this WHERE {
+    { ?b lib:storedOn $this }
+    $this lib:capacity ?cap .
+    FILTER ( (COUNT(?b) > ?cap) ) -- Invalid, aggregate in FILTER.
+}
+```
+The subquery approach is correct. The issue is likely pySHACL's handling of pre-bound variables in subqueries.
+
+I will request a revision for `lib:Rule4Shape` to use a different formulation that avoids the nested SELECT with pre-bound variables, or to explicitly handle the pre-binding.
+
+However, since I am limited to 2 requests and this is a runtime error, I will request a revision for the SHACL to fix the SPARQL syntax in `lib:Rule4Shape` (and potentially `lib:Rule3Shape` if it has similar issues, though it doesn't seem to have nested SELECTs).
+
+Wait, looking at `lib:Rule3Shape` again, it does NOT have nested SELECTs.
+`lib:Rule4Shape` DOES have a nested SELECT.
+
+I will request a revision for `lib:Rule4Shape`.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S10 .
+lib:B2 :storedOn lib:S2 .
+lib:B3 :storedOn lib:S1 .
+lib:B4 :storedOn lib:S9 .
+lib:B5 :storedOn lib:S10 .
+lib:B6 :storedOn lib:S1 .
+lib:B7 :storedOn lib:S9 .
+lib:B8 :storedOn lib:S2 .
+lib:B9 :storedOn lib:S9 .
+lib:B10 :storedOn lib:S10 .
+lib:B11 :storedOn lib:S1 .
+lib:B12 :storedOn lib:S2 .
+lib:B13 :storedOn lib:S2 .
+lib:B14 :storedOn lib:S10 .
+lib:B15 :storedOn lib:S1 .
+lib:B16 :storedOn lib:S10 .
+lib:B17 :storedOn lib:S9 .
+lib:B18 :storedOn lib:S2 .
+lib:B19 :storedOn lib:S10 .
+lib:B20 :storedOn lib:S2 .
+lib:B21 :storedOn lib:S1 .
+lib:B22 :storedOn lib:S1 .
+lib:B23 :storedOn lib:S9 .
+lib:B24 :storedOn lib:S10 .
+lib:B25 :storedOn lib:S9 .
+lib:B26 :storedOn lib:S2 .
+lib:B27 :storedOn lib:S2 .
+lib:B28 :storedOn lib:S9 .
+lib:B29 :storedOn lib:S2 .
+```

@@ -1,0 +1,49 @@
+The SHACL error is in Rule4Shape: its nested SELECT does not include `$this` in its SELECT arguments, so pySHACL refuses to run it. This is a shape bug, not a problem with my placements. I request a revision.
+
+### SHACL REVISION REQUEST
+> "Rule 4: The number of books stored on a shelf must not exceed its :capacity."
+What is wrong: In `ex:Rule4Shape` the nested query is
+`{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }`
+followed by `FILTER (?shelf = $this)`. pySHACL requires every pre-bound variable (`$this`) to be selected from a nested SELECT, and `$this` is not selected, so the whole shape aborts with: "All potentially pre-bound variables must be selected from a nested SELECT query." The shape should instead select `$this` directly, e.g.
+`{ SELECT $this (COUNT(?b) AS ?count) WHERE { $this ex:capacity ?cap . ?b ex:storedOn $this } GROUP BY $this }`
+and then `FILTER (?count > ?cap)`.
+
+Now re-checking my placements against the problem values, shelf by shelf:
+
+- **S1** (cap 3, Oversized, Special): B6 (InorgChem, Series3), B10 (InorgChem, Large, Series3), B27 (OrgChem, Large, Rare, Series3). Count 3 ≤ 3 ✓. Topics InorgChem/OrgChem share parent Chemistry ✓. Large B10, B27 on Oversized ✓. Rare B27 on Special ✓. Series3 all on S1, and all three books have a series ✓.
+- **S2** (cap 3, Special): B8 (Biology, Rare), B11 (Biology, Rare), B1 (MolBio). Count 3 ≤ 3 ✓. Topics Biology/MolBio compatible ✓. Rare on Special ✓. No series books, no series conflict ✓.
+- **S3** (cap 4): B2 (OrgChem), B7 (OrgChem), B13 (OrgChem), B16 (InorgChem). Count 4 ≤ 4 ✓. All Chemistry family ✓. No Large, no Rare, no series ✓.
+- **S4** (cap 2, Oversized, General): B12 (Optics, Large, Series1), B25 (Optics, Series1). Count 2 ≤ 2 ✓. Same topic ✓. Large on Oversized ✓. Series1 together, both have series ✓.
+- **S5** (cap 1, Oversized, Special): B17 (Physics, Rare). Count 1 ≤ 1 ✓. Rare on Special ✓.
+- **S6** (cap 1, Oversized, Special): B24 (Genetics, Large). Count 1 ≤ 1 ✓. Large on Oversized ✓.
+- **S7** (cap 3, Oversized): B4 (Physics, Large, Series4), B9 (Mechanics, Series4), B15 (Mechanics, Series4). Count 3 ≤ 3 ✓. Physics/Mechanics compatible ✓. Large on Oversized ✓. Series4 together, all have series ✓.
+- **S8** (cap 5, General): B3 (Genetics), B5 (Genetics), B14 (Genetics), B21 (Biology), B28 (Chemistry). Count 5 ≤ 5 ✓. BUT B28 is Chemistry while the rest are Biology — incompatible (Rule 3) ✗.
+
+I must fix S8. B28 (Chemistry) cannot sit with Biology books. Move B28 to S3 (Chemistry shelf). Then S3 = B2, B7, B13, B16, B28 = 5 > cap 4 ✗. So I must move one Chemistry book out of S3. Move B16 (InorgChem) to S8? No, S8 is Biology. 
+
+Rebalance Chemistry across S3 (cap 4) and S8 (cap 5): Chemistry books total 7 (B2, B7, B13, B16, B18, B19, B28). Put 4 on S3 and 3 on S8 — but S8 must then be Chemistry, leaving Biology books (B3, B5, B14, B21) without a shelf (S2 full, S6 has B24). 
+
+Biology books total 8 (B1, B3, B5, B8, B11, B14, B21, B24). S2 holds 3 (B8, B11 + 1), S6 holds 1 (B24). That leaves 4 Biology for one shelf: B3, B5, B14, B21 → S8 (cap 5) ✓. So S8 = Biology (4 books), S3 = Chemistry (cap 4). But 7 Chemistry books need to fit in S3(4) + S1(3, full) + S9(2, full) = only 4 free. 7 > 4.
+
+This is the real conflict: Chemistry books = 7, but free Chemistry-compatible capacity after the locked Series3 shelf (S1) and the two rare Chemistry books (S9) is only S3 = 4. Total free Chemistry capacity = 4, need 7.
+
+Let me recount Chemistry books: B2, B6, B7, B10, B13, B16, B18, B19, B22, B23, B27, B28 = 12. S1 takes B6, B10, B27 (3). S9 takes B22, B23 (2). Remaining = 7 (B2, B7, B13, B16, B18, B19, B28). Only S3 (cap 4) is a free Chemistry-compatible shelf. S8 is needed for the 4 leftover Biology books. 7 > 4.
+
+Could a Chemistry book go on S8 while Biology books go elsewhere? Biology has 8 books, free Bio capacity = S2(1 left after B8,B11) + S6(1, B24) + S3 + S8. If S8 = Chemistry (holds up to 5 Chem), S3 must be Biology (cap 4). Bio books: B1, B3, B5, B8, B11, B14, B21, B24 = 8. S2 holds B8, B11 (2, cap 3 → 1 spare), S6 holds B24 (1, cap 1, full), S3 holds 4. That's 2+1+4 = 7, one short of 8. So one Bio book has nowhere to go.
+
+Either way one group overflows. Let me verify the totals are forced:
+- Bio books = 8, Chem books = 12, Physics books = 8. Total 28 ✓.
+- Chemistry shelves: S1(3, locked to Series3), S9(2, rare), S3(4), S8(5). S1/S9 are Special and the only Special shelves besides S2/S5/S6 (all taken by Bio/Physics). Chemistry can only use S1, S9, S3, S8.
+- S1 fixed at 3 (Series3). S9 must hold the 2 rare Chem books (B22, B23) — they can't go to S1 (Series-only, full) or other Special shelves (wrong topic). So S9 = 2.
+- Remaining Chem = 7, must fit in S3(4)+S8(5)=9. Possible! 7 ≤ 9. So put 4 Chem on S3, 3 Chem on S8.
+- Then S8 (3 Chem) and S3 (4 Chem) are both Chemistry. Biology books (8) must fit in S2(3)+S6(1) = 4 only. 8 > 4. ✗
+
+So Biology is the bottleneck: 8 Bio books, but only S2(3)+S6(1) = 4 dedicated Bio slots, and S3/S8 are consumed by Chemistry (7 books needing 7 of their 9 slots). If we give S3 or S8 to Biology, Chemistry overflows (7 Chem > 4 in the remaining single shelf).
+
+No arrangement fits: Chemistry needs 7 of the 9 S3+S8 slots, leaving ≤2 for Biology, but Biology needs 8−4=4 in S3/S8. Contradiction.
+
+Rule 3 (topic compatibility per shelf) + Rule 4 (capacity) + Rule 7 (Series3 locks S1 to 3 books) together cannot be satisfied: 12 Chemistry books fit only 7 free slots in Chemistry-compatible shelves (S3+S8 minus what Biology needs), while 8 Biology books need 4 slots there too, and 7+4 = 11 > 9.
+
+Rule 3 and Rule 4: 12 Chemistry books and 8 Biology books must share only the two General shelves S3 (cap 4) and S8 (cap 5) = 9 slots, because the other shelves are locked to Physics (S4, S5, S7, S10) or to fixed Chemistry sets (S1 = Series3, S9 = the two rare Chemistry books). 7 remaining Chemistry books plus 4 remaining Biology books = 11 books for 9 slots.
+
+UNSOLVABLE

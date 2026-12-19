@@ -1,0 +1,91 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.)
+
+What is wrong: The SPARQL query in `lib:Rule4Shape` (and potentially others using nested SELECTs like `lib:Rule3Shape`) uses a nested `SELECT` sub-query that does not project the pre-bound variable `$this`. In SHACL SPARQL constraints, if a nested query is used, the pre-bound variables must be selected in the nested query if they are to be accessible or if the query structure requires it to be valid in the context of the outer query's binding. Specifically, `lib:Rule4Shape` has:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+```
+This nested query does not select `$this`. While the outer query filters `?s = $this`, the pySHACL implementation complains that `$this` is not selected in the nested query. The fix is to ensure the nested query is valid or restructure the query to avoid the issue, e.g., by using a `VALUES` or ensuring `$this` is in the scope if necessary, but typically this error arises when the nested query is treated as a separate dataset access. A safer revision for Rule 4 is:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    { 
+        SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } 
+    }
+    FILTER (?n > ?cap)
+}
+```
+Or simply:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    ?b lib:storedOn $this .
+    {
+        SELECT (COUNT(?b2) AS ?n) WHERE { ?b2 lib:storedOn $this }
+    }
+    FILTER (?n > ?cap)
+}
+```
+Actually, the standard way to count in SHACL SPARQL without nested SELECT issues is often just to list the books and count, but SPARQL doesn't have a direct count in the main select without grouping. The error is specific to pySHACL's handling of pre-bound vars in nested queries. The revision should ensure `$this` is not required in the nested select or the structure is changed.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S5 .
+:B3 :storedOn :S2 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S9 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S6 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S10 .
+:B19 :storedOn :S10 .
+:B20 :storedOn :S5 .
+:B21 :storedOn :S11 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S11 .
+:B27 :storedOn :S4 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S5 .
+```

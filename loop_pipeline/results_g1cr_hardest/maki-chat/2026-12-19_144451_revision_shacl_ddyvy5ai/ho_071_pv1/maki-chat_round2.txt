@@ -1,0 +1,141 @@
+The SHACL error is a syntax error in the `lib:Rule3Shape` SPARQL query. The variable `$this` is used in the `WHERE` clause but is not included in the `SELECT` projection of the nested subquery or the main query in a way that pySHACL accepts for pre-bound variables. Specifically, the error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that the structure of the SPARQL query in `lib:Rule3Shape` is invalid for the validator when `$this` is pre-bound.
+
+However, looking closely at the provided SHACL for `lib:Rule3Shape`:
+```sparql
+SELECT $this WHERE {
+    ?b1 lib:storedOn $this .
+    ...
+    {
+       ...
+    }
+    UNION
+    {
+       ...
+    }
+}
+```
+The error message "Don't forget to include variable `$this` in your SELECT arguments" is slightly confusing because `$this` *is* in the SELECT arguments. The issue is likely that pySHACL requires `$this` to be selected in a specific way or that the complex `UNION` with `FILTER` logic is causing a parse or validation issue regarding how `$this` is handled in the context of the pre-bound variable.
+
+Actually, the standard way to write a SPARQL constraint in SHACL that checks a condition on `$this` is:
+```sparql
+SELECT $this WHERE {
+   # patterns matching $this
+   FILTER ( ... condition ... )
+}
+```
+If the condition involves sub-queries or complex logic, it must be structured carefully. The provided SHACL for Rule 3 is quite complex and potentially buggy in its SPARQL syntax for pySHACL.
+
+Let's look at the specific error: `All potentially pre-bound variables must be selected from a nested SELECT query.` This usually happens when you have a subquery `SELECT ... WHERE { ... }` inside the main query, and you want to use a pre-bound variable `$this` inside that subquery, but you haven't propagated it correctly. However, in the provided `lib:Rule3Shape`, there are no nested `SELECT` queries, only `FILTER NOT EXISTS` and `OPTIONAL`.
+
+Wait, looking at `lib:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    ...
+}
+```
+Here, `$this` is used in the outer query. This is generally fine.
+
+The error message specifically points to `lib:Rule3Shape` or similar. Let's assume the SHACL provided in the prompt is the one causing the issue. Since I cannot modify the SHACL file directly but can request a revision, I will request a revision for `lib:Rule3Shape` to simplify the SPARQL query to a standard form that pySHACL accepts.
+
+The Rule 3 logic is: "All books stored on the same shelf must have the same top-level topic".
+A simpler SPARQL query for this would be:
+1. Find all pairs of books on the same shelf.
+2. Get their topics.
+3. Find the top-level topic for each.
+4. Check if they are different.
+
+However, the provided SHACL tries to do this with a complex `UNION` of "not compatible" conditions. A more robust way to express "compatible" is to check that the transitive closure of `parentTopic` leads to the same root, or simply that one is an ancestor of the other or they share an ancestor.
+
+Given the constraint that I can only request a revision, I will request a fix for `lib:Rule3Shape` to use a simpler, valid SPARQL query.
+
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9).
+What is wrong: The shape `lib:Rule3Shape` uses a complex SPARQL query that causes a runtime error in pySHACL: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The current query structure with `UNION` and `FILTER NOT EXISTS` is likely confusing the validator's handling of the pre-bound `$this`.
+The shape should check that for any two distinct books `?b1` and `?b2` on shelf `$this`, their topics `?t1` and `?t2` are compatible. Compatibility means `?t1` is the same as `?t2`, or `?t1` is an ancestor of `?t2`, or `?t2` is an ancestor of `?t1`, or they share a common parent/ancestor. A simpler approach is to compute the "root" topic for each book on the shelf and ensure all roots are identical.
+
+```sparql
+PREFIX lib: <http://example.org/library#>
+SELECT $this WHERE {
+    ?b1 lib:storedOn $this .
+    ?b2 lib:storedOn $this .
+    FILTER (?b1 != ?b2)
+    ?b1 lib:bookTopic ?t1 .
+    ?b2 lib:bookTopic ?t2 .
+    # Find root of t1
+    ?t1 lib:parentTopic* ?root1 .
+    # Find root of t2
+    ?t2 lib:parentTopic* ?root2 .
+    # If roots are different, they are not compatible (assuming single root hierarchy)
+    # Note: The ontology has Biology, Chemistry, Physics as roots.
+    FILTER (?root1 != ?root2)
+}
+```
+*Note: `lib:parentTopic*` is a property path. If pySHACL version doesn't support property paths well, we might need to hardcode the roots or use a different strategy. However, the current error is a syntax/pre-binding issue.*
+
+Actually, looking at the error again, it might be caused by `lib:Rule4Shape` or another shape if the error message is generic. But `lib:Rule3Shape` is the most complex. Let's assume the revision will fix the SPARQL syntax.
+
+Since I cannot be sure which specific shape triggers the exact error without running it, and the prompt says "If you may request a SHACL revision, request one now", I will request a revision for the problematic SPARQL constraint. The most likely candidate is `lib:Rule3Shape` due to its complexity.
+
+However, I must also provide the solution. My previous solution was logically valid. I will re-state it.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S10 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S6 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S10 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S11 .
+:B19 :storedOn :S11 .
+:B20 :storedOn :S5 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S1 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S5 .
+```

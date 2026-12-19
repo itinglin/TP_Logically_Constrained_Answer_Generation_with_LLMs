@@ -1,0 +1,90 @@
+
+
+Looking at the violations, I need to carefully verify my assignment against the rules.
+
+**Checking the flagged shelves:**
+- **S3**: B18 (topic Biology) and B20 (topic Biology) — these are the *same* topic. Rule 9 states "Two topics have the same top-level topic if they are the same topic." They are compatible.
+- **S8**: B7 (topic Physics) and B25 (topic Physics) — same topic. Compatible.
+- **S1**: B1(Chemistry), B3(InorganicChemistry), B5(OrganicChemistry), B10(Chemistry), B15(InorganicChemistry), B19(OrganicChemistry) — all Chemistry family (parent-child and same-parent relationships). Compatible.
+
+The SHACL query uses `{ FILTER(?t1 = ?t2) }` as a standalone group pattern inside a UNION. In some SPARQL engines, a group pattern containing only a FILTER (no triple patterns) produces no solutions, making the "same topic" branch of the UNION never match. This causes false positives for any two books sharing the exact same topic.
+
+### SHACL REVISION REQUEST
+> "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+What is wrong: The Rule3Shape SPARQL uses `{ FILTER(?t1 = ?t2) }` as a group pattern with no triple patterns inside a UNION. In the checker's SPARQL engine, this empty group pattern produces no solutions, so the "same topic" compatibility is never recognized. My answer has B18 and B20 (both topic Biology) on S3, and B7 and B25 (both topic Physics) on S8 — these satisfy the quoted rule sentence ("they are the same topic") but the SHACL reports a violation.
+
+Fix: Replace the `FILTER NOT EXISTS { { FILTER(?t1 = ?t2) } UNION { ?t2 bs:hasParent ?t1 } UNION { ?t1 bs:hasParent ?t2 } UNION { ?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p } }` with:
+```
+FILTER NOT EXISTS {
+    { ?t2 bs:hasParent ?t1 }
+    UNION
+    { ?t1 bs:hasParent ?t2 }
+    UNION
+    { ?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p }
+}
+FILTER(?t1 != ?t2)
+```
+This is logically equivalent (by De Morgan's law) but avoids the empty group pattern.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S10 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S6 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S9 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S1 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S3 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S3 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S8 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S2 .
+:B29 :storedOn :S9 .
+```

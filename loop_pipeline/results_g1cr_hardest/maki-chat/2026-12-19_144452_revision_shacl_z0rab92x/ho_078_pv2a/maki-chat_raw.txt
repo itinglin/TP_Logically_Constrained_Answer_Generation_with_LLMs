@@ -1,0 +1,73 @@
+### SHACL REVISION REQUEST
+> All books stored on the same shelf must have the same top-level topic (see Rule 9).
+> Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+What is wrong: The `lib:Rule3Shape` SPARQL query uses `lib:parentTopic*` to find the "top-level" topic. In SPARQL, `?t lib:parentTopic* ?top` matches `?t` itself (zero hops) as well as its ancestors. Therefore, for any two topics with different parents (e.g., `Mechanics` and `Optics`), the query finds `?top1 = Mechanics` and `?top2 = Optics` (via the zero-hop match) and reports a violation, even though they share the same parent `Physics` and are thus compatible according to the rule text. The shape is too strict because it does not correctly implement the "same parent" compatibility condition; it incorrectly requires that the topics have a common ancestor which is one of the topics themselves (or that they are in a direct parent-child chain), effectively ignoring siblings.
+
+The correct logic for "compatible" is:
+1. `?t1 = ?t2`
+2. `?t1 lib:parentTopic* ?t2` (ancestor/descendant)
+3. `?t2 lib:parentTopic* ?t1` (descendant/ancestor)
+4. `?t1 lib:parentTopic ?p` AND `?t2 lib:parentTopic ?p` (siblings)
+
+The current shape fails to check condition 4 correctly in the context of the `UNION` logic provided, or rather, the first part of the UNION `FILTER (?top1 != ?top2)` triggers falsely for siblings because `?top1` resolves to `?t1` and `?top2` resolves to `?t2` in the zero-hop case.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S5 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S2 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S9 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S6 .
+```

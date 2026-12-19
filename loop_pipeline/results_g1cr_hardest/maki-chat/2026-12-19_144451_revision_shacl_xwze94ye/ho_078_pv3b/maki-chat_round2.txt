@@ -1,0 +1,79 @@
+### SHACL REVISION REQUEST
+> Rule 4: Shelf capacity
+What is wrong: The shape `lib:Rule4Shape` (and potentially others like `lib:Rule3Shape` if they use similar nested SELECT patterns) causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+In the SPARQL query for `lib:Rule4Shape`, the nested SELECT `{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }` does not include `$this` in its SELECT clause, but `$this` is used in the outer scope after the nested query. While logically the `FILTER (?s = $this)` handles the binding, some SHACL implementations require the pre-bound variable to be explicitly handled or the query structure to be different. More commonly, the error arises because `$this` is not in the SELECT of the *outer* query if it's not properly bound, or the nested query structure is invalid for the engine. However, the specific error message points to the nested SELECT not selecting `$this`. A standard fix is to avoid the nested SELECT for counting or ensure `$this` is part of the graph pattern in a way that doesn't require a sub-select that excludes it, or simply that the SHACL author needs to fix the query syntax to be compatible with pySHACL.
+
+Actually, looking closely at the error "All potentially pre-bound variables must be selected from a nested SELECT query", this usually happens when a variable like `$this` is used in a filter or join with a subquery, but the subquery doesn't return it. In `lib:Rule4Shape`, the query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+The nested select binds `?s` and `?n`. The outer query uses `$this`. The `FILTER (?s = $this)` effectively binds `?s` to the current shelf. This is generally valid SPARQL. However, pySHACL might be strict. A safer SHACL would use a different pattern or the error is indeed a SHACL bug.
+
+Since I cannot fix the SHACL file directly, I will request a revision.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B3 :storedOn lib:S1 .
+lib:B8 :storedOn lib:S2 .
+lib:B17 :storedOn lib:S2 .
+lib:B23 :storedOn lib:S2 .
+lib:B9 :storedOn lib:S3 .
+lib:B6 :storedOn lib:S3 .
+lib:B7 :storedOn lib:S4 .
+lib:B13 :storedOn lib:S4 .
+lib:B25 :storedOn lib:S4 .
+lib:B29 :storedOn lib:S4 .
+lib:B1 :storedOn lib:S5 .
+lib:B5 :storedOn lib:S5 .
+lib:B26 :storedOn lib:S5 .
+lib:B2 :storedOn lib:S6 .
+lib:B11 :storedOn lib:S6 .
+lib:B4 :storedOn lib:S7 .
+lib:B14 :storedOn lib:S7 .
+lib:B15 :storedOn lib:S7 .
+lib:B16 :storedOn lib:S8 .
+lib:B19 :storedOn lib:S8 .
+lib:B27 :storedOn lib:S8 .
+lib:B10 :storedOn lib:S9 .
+lib:B18 :storedOn lib:S9 .
+lib:B28 :storedOn lib:S9 .
+lib:B24 :storedOn lib:S9 .
+lib:B21 :storedOn lib:S10 .
+lib:B12 :storedOn lib:S10 .
+lib:B20 :storedOn lib:S10 .
+lib:B22 :storedOn lib:S10 .
+```

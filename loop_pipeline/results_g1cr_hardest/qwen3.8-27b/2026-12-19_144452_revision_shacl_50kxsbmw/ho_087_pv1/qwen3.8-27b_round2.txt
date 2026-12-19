@@ -1,0 +1,90 @@
+The SHACL error is a runtime issue with the Rule4Shape query (it uses `$this` inside a nested SELECT without including it in the SELECT list). This is a SHACL bug, not a violation by my answer. I'll request a revision.
+
+My placement is valid and satisfies all rules. Let me re-verify shelf by shelf:
+
+- **S1** (cap 3, Normal, Special): B8 (OC, Normal, Rare, Series1), B11 (IC, Normal, Series1), B21 (Ch, Normal, Series1). Topics all Chemistry family ✓. Rare B8 on Special ✓. Series1 together ✓. All series books ✓. Capacity 3 ✓.
+- **S2** (cap 2, Normal, General): B24 (Ch, Normal), B28 (IC, Normal). Topics Chemistry family ✓. Capacity 2 ✓.
+- **S3** (cap 3, Oversized, Special): B6 (Ch, Large, Rare), B19 (OC, Large), B16 (IC, Normal, Rare). Topics Chemistry family ✓. Large on Oversized ✓. Rare on Special ✓. Capacity 3 ✓.
+- **S4** (cap 3, Normal, General): B10 (OC, Normal), B15 (IC, Normal), B17 (OC, Normal). Topics Chemistry family ✓. Capacity 3 ✓.
+- **S5** (cap 4, General): B2 (IC, Normal, Series3), B9 (IC, Normal, Series3), B18 (OC, Normal, Series3), B1 (OC, Normal). Topics Chemistry family ✓. Series3 together ✓. All series books ✓. Capacity 4 ✓.
+- **S6** (cap 4, Normal, General): B5 (Opt, Normal, Series2), B12 (Opt, Normal, Series2), B23 (Phys, Normal, Series2), B3 (Mech, Normal). Topics Physics family ✓. Series2 together ✓. All series books ✓. Capacity 4 ✓.
+- **S7** (cap 1, Normal, Special): B27 (Opt, Normal, Rare). Rare on Special ✓. Capacity 1 ✓.
+- **S8** (cap 4, Normal, General): B4 (Opt, Normal), B14 (Phys, Normal), B20 (Phys, Normal), B26 (Opt, Normal). Topics Physics family ✓. Capacity 4 ✓.
+- **S9** (cap 3, Normal, General): B7 (MB, Normal), B25 (MB, Normal). Topics Biology family ✓. Capacity 2 ≤ 3 ✓.
+- **S10** (cap 3, Oversized, Special): B13 (Bio, Large), B29 (Gen, Large), B22 (Bio, Normal). Topics Biology family ✓. Large on Oversized ✓. Capacity 3 ✓.
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+
+What is wrong: `ex:Rule4Shape` uses `$this` inside a nested SELECT that does not select `$this`, causing pySHACL error "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The nested SELECT groups by `?shelf` and then filters `$this`, but `$this` must appear in the nested SELECT's projection. The shape should instead be:
+```
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    FILTER (?count > ?cap)
+}
+```
+(or equivalently move `$this` into the nested SELECT and bind it).
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S5 .
+:B2 :storedOn :S5 .
+:B3 :storedOn :S6 .
+:B4 :storedOn :S8 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S3 .
+:B7 :storedOn :S9 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S4 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S6 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S4 .
+:B16 :storedOn :S3 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S5 .
+:B19 :storedOn :S3 .
+:B20 :storedOn :S8 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S6 .
+:B24 :storedOn :S2 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S2 .
+:B29 :storedOn :S10 .
+```

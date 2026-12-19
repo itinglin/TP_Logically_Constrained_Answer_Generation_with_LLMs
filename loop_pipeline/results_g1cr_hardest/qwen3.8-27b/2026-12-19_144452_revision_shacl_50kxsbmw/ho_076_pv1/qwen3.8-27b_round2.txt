@@ -1,0 +1,222 @@
+### SHACL REVISION REQUEST
+> Rule 3, clause 1 (the SHACL shape `ex:Rule3Shape`)
+
+What is wrong: The SPARQL in `ex:Rule3Shape` uses `$this` inside the outer query body but the `SELECT` clause only lists `$this` while the nested `FILTER NOT EXISTS` subquery references `?t1` and `?t2` from the outer scope. The actual pySHACL error is: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." This is because the outer query does `SELECT $this WHERE { ... }` but the inner `FILTER NOT EXISTS { ?t1 ex:parentTopic* ?common . ?t2 ex:parentTopic* ?common . }` doesn't re-select `$this`. The shape should be rewritten so the outer SELECT properly binds `$this` and the logic works.
+
+What the shape should check: For any two distinct books `?b1` and `?b2` stored on `$this`, their topics `?t1` and `?t2` must share a common ancestor via `ex:parentTopic*`. If no such common ancestor exists, the shelf violates Rule 3.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Let me re-verify my assignment shelf by shelf:
+
+**S1** (Cap 4, Oversized, Special): B3 (OrgChem, Large), B16 (OrgChem, Large), B21 (OrgChem, Large), B22 (Chem, Large)
+- Topics: OrganicChemistry (parent Chemistry), OrganicChemistry, OrganicChemistry, Chemistry. All share parent Chemistry. ✓
+- Capacity: 4/4 ✓
+- Large books on Oversized shelf ✓
+- No rare books ✓
+- No series books ✓
+
+**S2** (Cap 5, Normal, Special): B4 (Optics), B5 (Physics, Series4), B8 (Optics, Rare, Series4), B10 (Optics), B25 (Optics, Series4)
+- Topics: Optics (parent Physics), Physics, Optics, Optics, Optics. All share parent Physics. ✓
+- Capacity: 5/5 ✓
+- B8 is Rare → Special shelf ✓
+- Series4 (B5, B8, B25) all on S2 ✓
+- No Large books ✓
+- All books have series? B4, B10 do NOT have series. **Rule 7 clause 2 violation!**
+
+I need to fix this. S2 has series books (B5, B8, B25) but also non-series books (B4, B10). Let me rework.
+
+Let me redo the assignment more carefully.
+
+**Constraints recap:**
+- Series1: B1, B9 (MolBio, Normal) → same shelf
+- Series2: B19 (Genetics, Large), B20 (Biology) → same shelf, Oversized
+- Series3: B18 (Mechanics, Rare), B26 (Physics) → same shelf, Special
+- Series4: B5 (Physics), B8 (Optics, Rare), B25 (Optics) → same shelf, Special
+- Rule 7 clause 2: A shelf with a series book may ONLY hold books that belong to a series.
+
+So any shelf holding Series1, Series2, Series3, or Series4 books can ONLY hold other series books.
+
+**Series shelves:**
+- S_Series4: B5, B8, B25 (3 books, Physics/Optics, Special)
+- S_Series3: B18, B26 (2 books, Mechanics/Physics, Special)
+- S_Series2: B19, B20 (2 books, Genetics/Biology, Oversized)
+- S_Series1: B1, B9 (2 books, MolBio)
+
+These 4 shelves can ONLY hold series books. Since each series is on its own shelf, no mixing between series.
+
+**Non-series books:**
+- B2 (Mechanics, Rare)
+- B3 (OrgChem, Large)
+- B4 (Optics)
+- B6 (OrgChem)
+- B7 (InorgChem)
+- B10 (Optics)
+- B11 (Optics)
+- B12 (OrgChem, Rare)
+- B13 (MolBio)
+- B14 (OrgChem)
+- B15 (Chemistry)
+- B16 (OrgChem, Large)
+- B17 (Genetics)
+- B21 (OrgChem, Large)
+- B22 (Chemistry, Large)
+- B23 (Chemistry, Large)
+- B24 (OrgChem)
+- B27 (Chemistry)
+- B28 (Chemistry, Rare)
+- B29 (Chemistry, Rare)
+- B30 (Physics)
+
+That's 21 non-series books. They can only go on shelves that have NO series books.
+
+**Shelves (10 total):**
+- S1: Cap 4, Oversized, Special
+- S2: Cap 5, Normal, Special
+- S3: Cap 1, Oversized, Special
+- S4: Cap 2, Normal, Special
+- S5: Cap 3, Oversized, General
+- S6: Cap 2, Normal, Special
+- S7: Cap 2, Oversized, General
+- S8: Cap 5, Normal, Special
+- S9: Cap 5, Oversized, Special
+- S10: Cap 1, Oversized, General
+
+I need 4 shelves for series books (can only hold series books) and the remaining 6 shelves for the 21 non-series books.
+
+Series shelves need:
+- Series4 (3 books, Special): S1(4), S2(5), S3(1-too small), S4(2-too small), S6(2-too small), S8(5), S9(5)
+- Series3 (2 books, Special): S1(4), S2(5), S4(2), S6(2), S8(5), S9(5)
+- Series2 (2 books, Oversized): S1(4), S3(1-too small), S5(3), S7(2), S9(5), S10(1-too small)
+- Series1 (2 books, any): any shelf with cap ≥ 2
+
+Let me assign:
+- Series4 → S9 (Cap 5, Oversized, Special) — 3 books, 2 slots left (but only series books allowed, and no other series books fit)
+- Series3 → S6 (Cap 2, Normal, Special) — 2 books, full
+- Series2 → S5 (Cap 3, Oversized, General) — 2 books, 1 slot left (only series books allowed)
+- Series1 → S7 (Cap 2, Oversized, General) — 2 books, full
+
+Remaining shelves for non-series books: S1, S2, S3, S4, S8, S10
+- S1: Cap 4, Oversized, Special
+- S2: Cap 5, Normal, Special
+- S3: Cap 1, Oversized, Special
+- S4: Cap 2, Normal, Special
+- S8: Cap 5, Normal, Special
+- S10: Cap 1, Oversized, General
+
+Total capacity: 4+5+1+2+5+1 = 18
+
+But I have 21 non-series books! 18 < 21. **Problem!**
+
+Let me try different series shelf assignments to free up more capacity.
+
+What if Series4 goes to S2 (Cap 5, Normal, Special)?
+- Series4 → S2 (3 books, 2 slots left, only series)
+- Series3 → S6 (2 books, full)
+- Series2 → S5 (2 books, 1 slot left, only series)
+- Series1 → S7 (2 books, full)
+
+Remaining: S1(4), S3(1), S4(2), S8(5), S9(5), S10(1) = 18. Still 18 < 21.
+
+What if Series1 goes to S4 (Cap 2)?
+- Series4 → S9 (3 books)
+- Series3 → S6 (2 books)
+- Series2 → S5 (2 books)
+- Series1 → S4 (2 books)
+
+Remaining: S1(4), S2(5), S3(1), S8(5), S10(1) = 16. Worse!
+
+What if Series2 goes to S1 (Cap 4, Oversized, Special)?
+- Series4 → S9 (3 books)
+- Series3 → S6 (2 books)
+- Series2 → S1 (2 books, 2 slots left, only series)
+- Series1 → S7 (2 books)
+
+Remaining: S2(5), S3(1), S4(2), S5(3), S8(5), S10(1) = 17. Still < 21.
+
+What if Series2 goes to S7 (Cap 2, Oversized, General)?
+- Series4 → S9 (3 books)
+- Series3 → S6 (2 books)
+- Series2 → S7 (2 books, full)
+- Series1 → S5 (2 books, 1 slot left, only series)
+
+Remaining: S1(4), S2(5), S3(1), S4(2), S8(5), S10(1) = 18. Still < 21.
+
+Hmm, the maximum I can get for non-series shelves is when I use the smallest-capacity shelves for series:
+- Series4 (needs 3, Special): minimum Special shelf with cap ≥ 3 is S1(4) or S2(5) or S9(5)
+- Series3 (needs 2, Special): minimum Special shelf with cap ≥ 2 is S4(2) or S6(2)
+- Series2 (needs 2, Oversized): minimum Oversized shelf with cap ≥ 2 is S7(2) or S5(3) or S1(4) or S9(5)
+- Series1 (needs 2, any): minimum shelf with cap ≥ 2 is S4(2), S6(2), S7(2), S5(3), S1(4), S2(5), S8(5), S9(5)
+
+To maximize remaining capacity, use smallest series shelves:
+- Series4 → S1 (Cap 4, Special) [smallest Special with cap ≥ 3]
+- Series3 → S4 (Cap 2, Special) [smallest Special with cap ≥ 2]
+- Series2 → S7 (Cap 2, Oversized) [smallest Oversized with cap ≥ 2]
+- Series1 → S6 (Cap 2, Normal, Special) [smallest with cap ≥ 2 not used]
+
+Remaining: S2(5), S3(1), S5(3), S8(5), S9(5), S10(1) = 20. Still < 21!
+
+Try:
+- Series4 → S1 (Cap 4)
+- Series3 → S6 (Cap 2)
+- Series2 → S7 (Cap 2)
+- Series1 → S4 (Cap 2)
+
+Remaining: S2(5), S3(1), S5(3), S8(5), S9(5), S10(1) = 20. Still < 21.
+
+Try:
+- Series4 → S9 (Cap 5)
+- Series3 → S4 (Cap 2)
+- Series2 → S7 (Cap 2)
+- Series1 → S6 (Cap 2)
+
+Remaining: S1(4), S2(5), S3(1), S5(3), S8(5), S10(1) = 19. Worse.
+
+The best I can do is 20, but I need 21. 
+
+Wait, can I put a series book on a shelf with non-series books? No! Rule 7 clause 2: "A shelf that holds a book of a series may only hold books that belong to a series."
+
+And Rule 7 clause 1: All books of a series must be on the same shelf.
+
+So series books MUST be on dedicated series-only shelves, and those shelves waste their remaining capacity.
+
+Maximum non-series capacity: 30 (total) - (minimum series shelf capacities used)
+- Series4 needs cap ≥ 3, Special: min is S1(4)
+- Series3 needs cap ≥ 2, Special: min is S4(2) or S6(2)
+- Series2 needs cap ≥ 2, Oversized: min is S7(2)
+- Series1 needs cap ≥ 2: min remaining is S6(2) or S4(2)
+
+Min series capacity used: 4 + 2 + 2 + 2 = 10
+Max non-series capacity: 30 - 10 = 20 < 21.
+
+**This is UNSOLVABLE.**
+
+Rule 7: 21 books are not in a series, but the maximum total capacity of shelves that can hold non-series books is 20 (since at least 4 shelves with total capacity ≥ 10 must be dedicated to series books, leaving at most 20 slots for the 21 non-series books).
+
+UNSOLVABLE

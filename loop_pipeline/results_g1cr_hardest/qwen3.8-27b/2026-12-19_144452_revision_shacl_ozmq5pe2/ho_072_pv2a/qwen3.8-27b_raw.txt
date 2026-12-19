@@ -1,0 +1,101 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+What is wrong: The SPARQL query in `ex:Rule3Shape` uses `ex:parentTopic*` (zero or more steps). For two root topics (like `:Biology` and `:Chemistry`), the zero-step path binds `?common` to `:Biology` for `?t1` and `:Chemistry` for `?t2`. Since `:Biology != :Chemistry`, the `FILTER NOT EXISTS` passes, correctly identifying them as incompatible. However, the query also fails to correctly identify topics that *are* compatible if they share a parent but are not ancestors of each other in a way that `parentTopic*` captures simply by finding *any* common ancestor. Actually, `parentTopic*` finds all ancestors including the node itself. If `?t1` and `?t2` share a parent `P`, then `?t1 -> P` and `?t2 -> P` are both in the `parentTopic*` closure. So `?common` can be `P`. Thus, `FILTER NOT EXISTS` will fail (meaning they ARE compatible) for siblings.
+Wait, let's re-evaluate the SPARQL logic in the SHACL provided in the prompt.
+```sparql
+FILTER NOT EXISTS {
+    ?t1 ex:parentTopic* ?common .
+    ?t2 ex:parentTopic* ?common .
+}
+```
+If `?t1` and `?t2` are compatible, there exists a `?common` such that `?t1` is an ancestor-or-self of `?common` AND `?t2` is an ancestor-or-self of `?common`.
+In the hierarchy provided:
+- `:Genetics` parent `:Biology`.
+- `:Biology` has no parent.
+- `:MolecularBiology` parent `:Biology`.
+`:Genetics` and `:MolecularBiology` share parent `:Biology`.
+`:Genetics` `parentTopic*` `:Biology`. `:MolecularBiology` `parentTopic*` `:Biology`. So `?common` = `:Biology` exists. The `EXISTS` is true. `FILTER NOT EXISTS` is false. The shape does NOT report a violation. This is correct.
+
+`:Genetics` and `:Chemistry`.
+`:Genetics` `parentTopic*` `:Genetics`, `:Biology`.
+`:Chemistry` `parentTopic*` `:Chemistry`.
+Is there a `?common` in both sets? No.
+`EXISTS` is false. `FILTER NOT EXISTS` is true. The shape reports a violation. This is correct.
+
+So the SHACL seems correct for Rule 3.
+
+Let's re-read the problem statement carefully.
+"B21: topic Biology, rare true, series Series3"
+"B3: topic Chemistry, series Series3"
+"B10: topic OrganicChemistry, size Large, series Series3"
+
+Rule 7: "All books of a series must be stored on the same shelf."
+Rule 3: "All books stored on the same shelf must have the same top-level topic".
+
+B21 is Biology.
+B3 is Chemistry.
+Biology and Chemistry are different top-level topics.
+Therefore, B21 and B3 cannot be on the same shelf.
+But they are in the same series (Series3), so they MUST be on the same shelf.
+This is a contradiction.
+
+Is there any ambiguity in "top-level topic"?
+Rule 9 defines the hierarchy.
+Biology is a root.
+Chemistry is a root.
+They are distinct.
+
+Is there any ambiguity in "series"?
+"series — the :Series the book belongs to."
+B21, B3, B10 all have `:series :Series3`.
+
+Is it possible that "top-level topic" implies something else?
+"Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+This definition is recursive/transitive in nature? No, it defines "same top-level topic" as a relation.
+Let $T(t)$ be the top-level topic of $t$.
+If $t1 = t2$, same.
+If $t1$ is parent of $t2$, same.
+If $t1, t2$ have same parent $p$, same.
+
+Let's check if Biology and Chemistry have the same top-level topic.
+Are they the same? No.
+Is one parent of the other? No.
+Do they have the same parent?
+Biology has no parent (it's a root).
+Chemistry has no parent (it's a root).
+Do they have the *same* parent? No, they have *no* parent.
+Usually, "having no parent" is not "having the same parent".
+Even if we assumed a virtual root "Science", the problem text lists the topics explicitly without a common parent. The ontology provided in the prompt does not define a parent for Biology or Chemistry.
+Therefore, they do not satisfy the condition "have the same parent".
+
+Thus, the contradiction stands.
+
+UNSOLVABLE

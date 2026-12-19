@@ -1,0 +1,94 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9).
+What is wrong: The `lib:Rule3Shape` SPARQL constraint has a nested SELECT query that does not select `$this`, causing a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The nested SELECT is:
+```
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+```
+This is in `lib:Rule4Shape`, not Rule3Shape. Let me re-check.
+
+Actually, looking more carefully, the error is in `lib:Rule4Shape`:
+```
+sh:select """
+    PREFIX lib: <http://example.org/library#>
+    SELECT $this WHERE {
+        { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+        FILTER (?s = $this)
+        $this lib:capacity ?cap .
+        FILTER (?n > ?cap)
+    }
+"""
+```
+The nested SELECT `{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }` does not include `$this` in its SELECT clause, but `$this` is used outside the nested query. pySHACL requires that all pre-bound variables used in the outer query must either be selected in the nested query or not used in a way that requires them from the nested scope.
+
+What is wrong: In `lib:Rule4Shape`, the nested SELECT subquery `{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }` does not select `$this`. The outer query then uses `FILTER (?s = $this)` and `$this lib:capacity ?cap .`. pySHACL throws a runtime error because `$this` is a pre-bound variable that is referenced in the outer query but the nested SELECT doesn't account for it properly. The shape should be rewritten to avoid the nested SELECT or to properly handle the pre-bound variable.
+
+The corrected SPARQL should be:
+```
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    { SELECT $this (COUNT(?b2) AS ?n) WHERE { ?b2 lib:storedOn $this } }
+    FILTER (?n > ?cap)
+}
+```
+Or alternatively, avoid the nested SELECT entirely by using a different counting approach.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S7 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S2 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S9 .
+:B11 :storedOn :S10 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S3 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S7 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S6 .
+```

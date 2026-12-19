@@ -1,0 +1,108 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: The `bs:Rule4Shape` SPARQL constraint uses a nested `SELECT` subquery that does not project the pre-bound variable `$this`. pySHACL requires that any pre-bound variable used in the outer query scope must appear in the projection of any nested `SELECT`. The current query:
+
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+The nested `SELECT ?shelf (COUNT(?b) AS ?n)` does not include `$this` in its projection, causing the pySHACL runtime error: *"All potentially pre-bound variables must be selected from a nested SELECT query."*
+
+The shape should check instead (avoiding the nested SELECT or including `$this` in it), e.g.:
+
+```sparql
+SELECT $this WHERE {
+    ?b bs:storedOn $this .
+    $this bs:capacity ?cap .
+    { SELECT ?this (COUNT(?b2) AS ?n) WHERE { ?b2 bs:storedOn ?this } GROUP BY ?this }
+    FILTER(?this = $this)
+    FILTER(?n > ?cap)
+}
+```
+
+Or more simply, without aggregation in a subquery:
+
+```sparql
+SELECT $this WHERE {
+    ?b bs:storedOn $this .
+    $this bs:capacity ?cap .
+    FILTER(?cap < 1)
+}
+```
+
+(replaced by a proper count-based check that pySHACL can handle, such as using `sh:maxCount` on the inverse of `bs:storedOn` targeting `bs:Shelf`.)
+
+My answer graph is correct; the SHACL simply cannot execute due to this runtime error. I will re-submit my placements unchanged.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S12 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S7 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S5 .
+```

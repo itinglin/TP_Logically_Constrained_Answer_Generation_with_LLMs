@@ -1,0 +1,87 @@
+Looking at the error, it's a SHACL runtime error in the Rule4Shape - the SPARQL query has a nested SELECT that doesn't include `$this` in its SELECT clause. This is a bug in the SHACL shape definition, not an issue with my answer.
+
+Let me verify my answer is correct by checking all rules:
+
+**S1 (Cap 2, General):** B10 (Chem), B14 (Chem) → 2 books, compatible topics, no rare, no large, no series. ✓
+**S2 (Cap 2, General):** B16 (Phys), B18 (Phys) → 2 books, compatible topics, no rare, no large, no series. ✓
+**S3 (Cap 3, Special):** B11 (Inorg, Rare), B15 (Inorg, Rare), B26 (Inorg) → 3 books, compatible topics, rare on Special, no large, no series. ✓
+**S4 (Cap 2, Special):** B23 (Mech, Rare), B13 (Optics) → 2 books, both Physics group (compatible), rare on Special, no large, no series. ✓
+**S5 (Cap 2, Oversized, General):** B30 (Inorg, Large), B4 (Chem) → 2 books, compatible (Chem group), large on Oversized, no rare, no series. ✓
+**S6 (Cap 1, Special):** B19 (Optics, Rare) → 1 book, rare on Special, no large, no series. ✓
+**S7 (Cap 3, Oversized, Special):** B21 (Gen, Large, Ser3), B22 (Bio, Ser3), B31 (Gen, Ser3) → 3 books, compatible (Biology group), large on Oversized, all same series, no rare. ✓
+**S8 (Cap 3, Special):** B24 (MolBio, Ser1), B27 (MolBio, Ser1), B29 (MolBio, Ser1) → 3 books, compatible, all same series, no rare, no large. ✓
+**S9 (Cap 3, Special):** B20 (Chem, Ser2), B28 (Chem, Ser2) → 2 books, compatible, all same series, no rare, no large. ✓
+**S10 (Cap 3, Special):** B7 (MolBio), B9 (MolBio), B17 (MolBio) → 3 books, compatible, no rare, no large, no series. ✓
+**S11 (Cap 4, Oversized, Special):** B12 (Bio, Large), B25 (Bio, Large), B8 (MolBio, Large), B6 (Bio, Rare) → 4 books, compatible (Biology group), large on Oversized, rare on Special, no series. ✓
+**S12 (Cap 4, Oversized, General):** B5 (Mech, Large), B1 (Phys), B2 (Phys), B3 (Mech) → 4 books, compatible (Physics group), large on Oversized, no rare, no series. ✓
+
+All 31 books assigned exactly once. All rules satisfied.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `ex:Rule4Shape`, the SPARQL query has a nested `SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf` but the outer query selects `$this` which is not in the nested SELECT. pySHACL requires all pre-bound variables to be selected in any nested SELECT. The fix is to add `$this` to the nested SELECT: `SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf . FILTER(?shelf = $this) } GROUP BY ?shelf` or restructure to avoid the nested SELECT issue.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S12 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S12 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S12 .
+:B6 :storedOn :S11 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S10 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S1 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S10 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S9 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S4 .
+:B24 :storedOn :S8 .
+:B25 :storedOn :S11 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S5 .
+:B31 :storedOn :S7 .
+```

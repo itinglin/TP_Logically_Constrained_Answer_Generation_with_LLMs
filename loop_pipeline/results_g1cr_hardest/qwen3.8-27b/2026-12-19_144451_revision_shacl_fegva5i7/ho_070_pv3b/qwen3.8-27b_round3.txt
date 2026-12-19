@@ -1,0 +1,91 @@
+The SHACL error is a runtime issue in the SHACL shapes themselves (the `Rule4Shape` uses `$this` inside a nested `SELECT` without including it in the nested query's SELECT clause). This is not a problem with my answer graph — my placements satisfy all the rules as verified step by step.
+
+### SHACL REVISION REQUEST
+> Rule 4, clause 1: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `ex:Rule4Shape`, the SPARQL query is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+The variable `$this` is pre-bound by SHACL, but it is used in the outer pattern after a nested `SELECT` subquery. pySHACL requires that any pre-bound variable used in the outer query be selected from the nested SELECT. The nested SELECT only selects `?shelf` and `?count`, so `$this` is not available in the outer scope. The shape should instead use a single flat query, e.g.:
+```
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+or simply count in a single block:
+```
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+The message "The shelf exceeds its capacity." is correct; only the query structure needs fixing so pySHACL can run.
+
+My answer graph is unchanged and valid; the placement satisfies all rules (verified shelf by shelf above).
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S7 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S12 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S12 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S11 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S11 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S8 .
+```

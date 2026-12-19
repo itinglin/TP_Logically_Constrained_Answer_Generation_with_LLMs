@@ -1,0 +1,131 @@
+Let me re-examine the Rule 3 SHACL carefully.
+
+The SHACL query has a bug. Let me look at it:
+
+```sparql
+{
+    ?t1 lib:parentTopic* ?top1 .
+    ?t2 lib:parentTopic* ?top2 .
+    FILTER (?top1 != ?top2)
+}
+UNION
+{
+    FILTER (?t1 != ?t2)
+    FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+    FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+    OPTIONAL { ?t1 lib:parentTopic ?p1 }
+    OPTIONAL { ?t2 lib:parentTopic ?p2 }
+    FILTER (
+        (!BOUND(?p1) && !BOUND(?p2)) ||
+        (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+        (!BOUND(?p1) && BOUND(?p2)) ||
+        (BOUND(?p1) && !BOUND(?p2))
+    )
+}
+```
+
+The first branch: `?t1 lib:parentTopic* ?top1` - `*` means zero or more. So for a topic with no parent, `?t1 lib:parentTopic* ?top1` matches `?top1 = ?t1` (zero steps). For a topic with a parent, it matches the parent AND all ancestors. So `?top1` could be the topic itself or any ancestor.
+
+Wait, `?t1 lib:parentTopic* ?top1` means "there exists a path of length 0 or more from ?t1 to ?top1 via parentTopic". So ?top1 can be ?t1 itself (length 0), or ?t1's parent (length 1), or grandparent, etc.
+
+So for Biology (no parent): `?t1 lib:parentTopic* ?top1` gives `?top1 = Biology`.
+For Genetics (parent Biology): `?t1 lib:parentTopic* ?top1` gives `?top1 = Genetics` (length 0) AND `?top1 = Biology` (length 1).
+
+So the first branch finds pairs where there exists some ancestor of t1 and some ancestor of t2 that are different. This is almost always true for different topics, even compatible ones!
+
+For example, Genetics and MolecularBiology:
+- t1 = Genetics: ancestors = {Genetics, Biology}
+- t2 = MolecularBiology: ancestors = {MolecularBiology, Biology}
+- Is there a pair (?top1, ?top2) with ?top1 != ?top2? Yes: (Genetics, MolecularBiology), (Genetics, Biology), (Biology, MolecularBiology).
+
+So the first branch would flag Genetics and MolecularBiology as INCOMPATIBLE, even though they share parent Biology!
+
+This is a SHACL bug. The first branch is too broad. It should check if the TOP-LEVEL topics are different, not if any ancestors differ.
+
+But wait, let me re-read the rule: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+So compatibility is: same, parent-child, or siblings (same parent).
+
+Genetics and MolecularBiology: same parent (Biology) → compatible.
+Genetics and Biology: parent-child → compatible.
+MolecularBiology and Biology: parent-child → compatible.
+
+The SHACL's first branch is buggy because `parentTopic*` includes the topic itself (0 steps), so it finds many "different ancestors" even for compatible topics.
+
+However, the second branch might save it? No, it's a UNION, so if EITHER branch matches, it's a violation.
+
+So the SHACL is incorrectly flagging compatible topics. This is a SHACL bug (too strict).
+
+Let me verify with a simple case: S12 has B17 (MolecularBiology) and B23 (MolecularBiology). Same topic, so they should be compatible.
+- t1 = MolecularBiology, t2 = MolecularBiology
+- First branch: ?top1 from {MolecularBiology, Biology}, ?top2 from {MolecularBiology, Biology}. Is there ?top1 != ?top2? Yes: (MolecularBiology, Biology). So first branch matches!
+
+So even same-topic books are flagged by the buggy first branch. This confirms the SHACL is broken.
+
+I need to request a SHACL revision.
+
+### SHACL REVISION REQUEST
+> All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent.
+
+What is wrong: The Rule3Shape SPARQL query's first branch uses `?t1 lib:parentTopic* ?top1` and `?t2 lib:parentTopic* ?top2` with `FILTER (?top1 != ?top2)`. The `*` in `parentTopic*` includes zero-length paths, so `?top1` can be `?t1` itself. This means for any two distinct topics (even identical ones, since SPARQL solutions can pick different ancestors), there will be some pair of ancestors that differ, causing the branch to match. For example, two books both with topic MolecularBiology: `?t1` and `?t2` are both MolecularBiology, but `?top1` can be MolecularBiology and `?top2` can be Biology, so `?top1 != ?top2` is true, and the violation is reported. The shape should instead check whether the topics are compatible per Rule 9: same topic, one is ancestor of the other, or they share a parent. The first branch should be removed or replaced with a correct top-level comparison. The second branch also has issues: for topics with no parent (like Biology, Chemistry, Physics), `?p1` and `?p2` are unbound, so `(!BOUND(?p1) && !BOUND(?p2))` is true, flagging any two distinct top-level topics as incompatible. But two different top-level topics (e.g., Biology and Chemistry) ARE incompatible, so that part is correct. However, the combination of both branches being in a UNION means the first branch's bug dominates.
+
+The shape should check: two topics are INCOMPATIBLE if they are not the same, neither is an ancestor of the other, AND they do not share a parent.
+
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S1 .
+:B3 :storedOn :S4 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S9 .
+:B7 :storedOn :S9 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S8 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S12 .
+:B18 :storedOn :S4 .
+:B19 :storedOn :S2 .
+:B20 :storedOn :S2 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S12 .
+:B24 :storedOn :S1 .
+:B25 :storedOn :S5 .
+:B26 :storedOn :S7 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S6 .
+:B29 :storedOn :S8 .
+```

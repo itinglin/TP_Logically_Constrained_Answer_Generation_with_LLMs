@@ -1,0 +1,96 @@
+The SHACL error persists. This is a known issue with pySHACL and certain SPARQL query structures involving pre-bound variables (`$this`). The error "All potentially pre-bound variables must be selected from a nested SELECT query" often occurs when a sub-query (like a `SELECT` or `FILTER EXISTS`/`FILTER NOT EXISTS` that acts like a sub-query) does not explicitly handle the pre-bound variable in a way that pySHACL's internal processing expects, or when the variable is used in a filter that depends on the pre-bound value but isn't part of the main pattern in a simple way.
+
+Given that I have already requested a revision for `lib:Rule3Shape` and the author responded with "revised files (revision 2)", but the error persists, it is possible that the revision did not fix the specific shape causing the issue, or another shape (like `lib:Rule4Shape` or `lib:Rule7Clause1Shape`) is causing it.
+
+Let's look at `lib:Rule7Clause1Shape`:
+```sparql
+SELECT $this WHERE {
+    $this lib:series ?s .
+    $this lib:storedOn ?shelf1 .
+    ?other lib:series ?s .
+    ?other lib:storedOn ?shelf2 .
+    FILTER (?this != ?other)
+    FILTER (?shelf1 != ?shelf2)
+}
+```
+This uses `$this` directly in the triple patterns. This should be fine.
+
+Let's look at `lib:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+The sub-query `{ SELECT ?s (COUNT(?b) AS ?n) ... }` does not involve `$this`. The `FILTER (?s = $this)` connects the result of the sub-query to the pre-bound variable. This is a standard pattern. However, pySHACL sometimes struggles with pre-bound variables in `FILTER` clauses that reference variables from sub-queries.
+
+Let's look at `lib:Rule3Shape` again (assuming the revision might have been applied to the file I don't see, or the error is from a different shape). If the error is still happening, and I have used 1 revision request, I have 1 left.
+
+Let's request a revision for `lib:Rule4Shape` as it contains a sub-query `SELECT` which is a common source of this specific pySHACL error when combined with pre-bound variables.
+
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+What is wrong: The shape `lib:Rule4Shape` triggers a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The current SPARQL query uses a sub-query `{ SELECT ?s ... }` and then `FILTER (?s = $this)`. This structure is problematic for pySHACL's pre-binding.
+The shape should be revised to avoid the sub-query or to structure the SPARQL query such that the pre-bound variable `$this` is handled in a way compatible with pySHACL, for example by using a different aggregation strategy or ensuring the variable is properly scoped.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S10 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S6 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S10 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S11 .
+:B19 :storedOn :S11 .
+:B20 :storedOn :S5 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S1 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S5 .
+```

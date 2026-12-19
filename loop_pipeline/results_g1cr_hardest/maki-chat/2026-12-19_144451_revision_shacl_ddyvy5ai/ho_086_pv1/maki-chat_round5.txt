@@ -1,0 +1,88 @@
+The Rule 3 SHACL is too strict: it uses `lib:parentTopic*` (zero-or-more) and treats a topic and its parent as having *different* top-level topics, so it rejects any shelf mixing a parent topic with its child (e.g. Physics + Optics, Biology + MolecularBiology). The rules text explicitly says topics are compatible if "one is the parent of the other". My placements are correct per the rules text; the SHACL is wrong.
+
+Let me re-examine my placements to confirm they satisfy the rules text, then request a revision.
+
+My placements and topic compatibility per rules text (compatible = same, one parent of other, or same parent):
+- S7: OrganicChemistry, InorganicChemistry, Chemistry, OrganicChemistry → all Chemistry or children of Chemistry (same parent Chemistry). Compatible. ✓
+- S6: Chemistry, InorganicChemistry, InorganicChemistry → compatible. ✓
+- S1: Optics, Mechanics, Mechanics → both children of Physics (same parent). Compatible. ✓
+- S9: Genetics → single. ✓
+- S11: Physics, Optics, Optics → Physics is parent of Optics (one parent of other). Compatible. ✓
+- S2: MolecularBiology, Genetics → both children of Biology (same parent). Compatible. ✓
+- S4: InorganicChemistry, OrganicChemistry → both children of Chemistry (same parent). Compatible. ✓
+- S3: MolecularBiology, Biology → Biology is parent of MolecularBiology (one parent of other). Compatible. ✓
+- S5: Optics x4 → same. ✓
+- S12: Mechanics, Mechanics, Physics, Physics → Physics parent of Mechanics. Compatible. ✓
+- S8: Optics → single. ✓
+
+All 9 flagged shelves are exactly the shelves mixing a parent topic with a child topic, OR same-parent children. The SHACL's `parentTopic*` zero-or-more makes `?top1` for Optics = Optics (since Optics has no parent, the zero-length match gives Optics itself), while for Physics it gives Physics. So Optics and Physics get top1=Optics, top2=Physics, different → flagged. That's the bug: it should find the *root* (top-level) topic, but because `parentTopic*` is reflexive, a leaf topic's "top" is itself, not its root. The rule text's "same top-level topic" means the highest ancestor. The SHACL's first branch is flawed.
+
+I'll request a revision so the SHACL correctly computes compatibility (same root, or one is ancestor of the other, or same parent), which the rules text defines.
+
+### SHACL REVISION REQUEST
+> Rule 3: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+What is wrong: `lib:Rule3Shape` flags shelves S1, S2, S3, S4, S5, S6, S7, S11, S12 in my answer, but every one of them satisfies the quoted rule. The first SPARQL branch uses `?t1 lib:parentTopic* ?top1 . ?t2 lib:parentTopic* ?top2 . FILTER (?top1 != ?top2)`. Because `parentTopic*` is reflexive (zero-or-more), a leaf topic like Optics matches itself (`?top1 = Optics`) and a parent like Physics matches itself (`?top2 = Physics`), so `?top1 != ?top2` is true even though Optics and Physics ARE compatible (Physics is the parent of Optics). This wrongly rejects any shelf containing a parent topic together with its child (S11: Physics+Optics, S12: Physics+Mechanics, S3: Biology+MolecularBiology) and also shelves with two different children of the same parent. The shape should only flag a pair when they are genuinely incompatible, i.e. when they are not the same, not one ancestor of the other, and not sharing a parent. The second UNION branch already implements that correct test; the first (flawed) branch should be removed (or replaced by a root-ancestor comparison using the highest ancestor, not the reflexive zero-length match).
+
+My placements are correct per the rules text. Here is the corrected answer (same placements, which satisfy all rules).
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 lib:storedOn lib:S7 .
+lib:B2 lib:storedOn lib:S7 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S3 .
+lib:B5 lib:storedOn lib:S2 .
+lib:B6 lib:storedOn lib:S12 .
+lib:B7 lib:storedOn lib:S7 .
+lib:B8 lib:storedOn lib:S12 .
+lib:B9 lib:storedOn lib:S5 .
+lib:B10 lib:storedOn lib:S11 .
+lib:B11 lib:storedOn lib:S1 .
+lib:B12 lib:storedOn lib:S5 .
+lib:B13 lib:storedOn lib:S6 .
+lib:B14 lib:storedOn lib:S12 .
+lib:B15 lib:storedOn lib:S6 .
+lib:B16 lib:storedOn lib:S1 .
+lib:B17 lib:storedOn lib:S5 .
+lib:B18 lib:storedOn lib:S11 .
+lib:B19 lib:storedOn lib:S9 .
+lib:B20 lib:storedOn lib:S12 .
+lib:B21 lib:storedOn lib:S2 .
+lib:B22 lib:storedOn lib:S7 .
+lib:B23 lib:storedOn lib:S4 .
+lib:B24 lib:storedOn lib:S4 .
+lib:B25 lib:storedOn lib:S6 .
+lib:B26 lib:storedOn lib:S5 .
+lib:B27 lib:storedOn lib:S11 .
+lib:B28 lib:storedOn lib:S3 .
+lib:B29 lib:storedOn lib:S8 .
+```

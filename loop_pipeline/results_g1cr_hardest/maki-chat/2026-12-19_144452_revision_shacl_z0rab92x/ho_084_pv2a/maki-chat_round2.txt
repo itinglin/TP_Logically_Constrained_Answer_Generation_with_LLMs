@@ -1,0 +1,124 @@
+### SHACL REVISION REQUEST
+> Rule 3: All books stored on the same shelf must have the same top-level topic (see Rule 9).
+What is wrong: The SHACL constraint `lib:Rule3Shape` uses the SPARQL query pattern `SELECT $this WHERE { ... }`. In SPARQL, pre-bound variables like `$this` must be included in the `SELECT` clause of any nested `SELECT` query or the outer query if they are used in filters that depend on the query context, but more critically, the error message indicates a syntax/semantic issue with how pySHACL handles the pre-bound variable in the `SELECT` clause of the nested query structure or the main query. Specifically, the error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that the variable `$this` is being used in a way that pySHACL's SPARQL engine requires it to be explicitly selected or handled differently in the context of the nested query logic provided in the `sh:select` string. The current query structure might be confusing the engine because `$this` is not part of the `SELECT` list in the nested context where it is effectively being filtered against. A safer approach for Rule 3 is often to use `FILTER NOT EXISTS` or to ensure `$this` is properly scoped. However, looking at the error specifically: "Don't forget to include variable `$this` in your SELECT arguments." This implies the SHACL author intended for `$this` to be in the select list, or the engine is misinterpreting the pre-binding. Let's look at the query:
+`SELECT $this WHERE { ... }`
+This is standard. The error might be coming from a nested SELECT if there was one, but there isn't. Wait, looking closely at the provided SHACL in the prompt:
+```sparql
+SELECT $this WHERE {
+    ?b1 lib:storedOn $this .
+    ...
+    {
+        ...
+    }
+    UNION
+    {
+        ...
+    }
+}
+```
+There is no nested SELECT. The error message is generic for SPARQL engines. However, some versions of pySHACL or specific SPARQL engines have quirks. A common fix for "pre-bound variables" errors in SHACL SPARQL is to ensure that if you are using `FILTER` with a subquery or if the engine is strict, you might need to adjust how the variable is referenced. But actually, the error "All potentially pre-bound variables must be selected from a nested SELECT query" usually appears when you have a `SELECT` inside a `SELECT` and forget to select the outer variable in the inner one, OR if the outer query is structured in a way that the pre-bound variable is treated as a result of a nested query.
+
+Let's look at the specific error: "The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.)"
+
+This error typically occurs when a SPARQL query contains a nested `SELECT` and the variable `$this` is used in the outer query but not selected in the inner query, or vice versa. In the provided SHACL for Rule 3, there are no nested SELECTs. However, pySHACL might be interpreting the `FILTER` blocks or the structure in a way that triggers this.
+
+Actually, a very common cause for this specific pySHACL error is when the `sh:select` query is malformed or when the engine expects `$this` to be in the `SELECT` list of a *nested* query if one exists. Since there are no nested queries here, it's possible the error is misleading or related to a specific pySHACL version bug with `FILTER` and pre-bound variables.
+
+However, I can request a revision to simplify the SPARQL query to avoid this potential engine quirk. A more robust way to check Rule 3 is to ensure that for any pair of books on the same shelf, their topics are compatible.
+
+Let's request a revision to replace the complex `UNION` and `FILTER` logic with a clearer `FILTER NOT EXISTS` approach or a simpler comparison, ensuring `$this` is handled correctly by the engine.
+
+Actually, looking at the error again, it might be that the `SELECT $this` is not sufficient if the engine thinks there's a nested context. Let's try to simplify the SHACL to a standard pattern that is known to work well.
+
+A simpler SPARQL for Rule 3 (compatible topics):
+```sparql
+PREFIX lib: <http://example.org/library#>
+SELECT $this WHERE {
+    ?b1 lib:storedOn $this .
+    ?b2 lib:storedOn $this .
+    FILTER(?b1 != ?b2)
+    ?b1 lib:bookTopic ?t1 .
+    ?b2 lib:bookTopic ?t2 .
+    # Check if t1 and t2 are NOT compatible
+    # Compatible if: t1 = t2, t1 is parent of t2, t2 is parent of t1, or t1 and t2 have same parent
+    FILTER (
+        ?t1 != ?t2 &&
+        !EXISTS { ?t1 lib:parentTopic* ?t2 } &&
+        !EXISTS { ?t2 lib:parentTopic* ?t1 } &&
+        # Check if they have the same parent
+        (
+            (!EXISTS { ?t1 lib:parentTopic ?p1 } && !EXISTS { ?t2 lib:parentTopic ?p2 }) ||
+            (EXISTS { ?t1 lib:parentTopic ?p1 } && EXISTS { ?t2 lib:parentTopic ?p2 } && ?p1 != ?p2) ||
+            (!EXISTS { ?t1 lib:parentTopic ?p1 } && EXISTS { ?t2 lib:parentTopic ?p2 }) ||
+            (EXISTS { ?t1 lib:parentTopic ?p1 } && !EXISTS { ?t2 lib:parentTopic ?p2 })
+        )
+    )
+}
+```
+This is essentially the same logic but flattened. The issue might be with the `UNION` and multiple `FILTER` blocks in the original.
+
+Let's request a revision to use a simpler, single `FILTER` block without `UNION` to avoid potential parsing issues with pre-bound variables in complex filter contexts.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S5 .
+lib:B2 :storedOn lib:S10 .
+lib:B3 :storedOn lib:S1 .
+lib:B4 :storedOn lib:S12 .
+lib:B5 :storedOn lib:S5 .
+lib:B6 :storedOn lib:S11 .
+lib:B7 :storedOn lib:S6 .
+lib:B8 :storedOn lib:S11 .
+lib:B9 :storedOn lib:S8 .
+lib:B10 :storedOn lib:S12 .
+lib:B11 :storedOn lib:S9 .
+lib:B12 :storedOn lib:S11 .
+lib:B13 :storedOn lib:S1 .
+lib:B14 :storedOn lib:S12 .
+lib:B15 :storedOn lib:S9 .
+lib:B16 :storedOn lib:S2 .
+lib:B17 :storedOn lib:S8 .
+lib:B18 :storedOn lib:S2 .
+lib:B19 :storedOn lib:S10 .
+lib:B20 :storedOn lib:S4 .
+lib:B21 :storedOn lib:S7 .
+lib:B22 :storedOn lib:S7 .
+lib:B23 :storedOn lib:S10 .
+lib:B24 :storedOn lib:S3 .
+lib:B25 :storedOn lib:S11 .
+lib:B26 :storedOn lib:S9 .
+lib:B27 :storedOn lib:S3 .
+lib:B28 :storedOn lib:S4 .
+lib:B29 :storedOn lib:S3 .
+lib:B30 :storedOn lib:S12 .
+lib:B31 :storedOn lib:S7 .
+```

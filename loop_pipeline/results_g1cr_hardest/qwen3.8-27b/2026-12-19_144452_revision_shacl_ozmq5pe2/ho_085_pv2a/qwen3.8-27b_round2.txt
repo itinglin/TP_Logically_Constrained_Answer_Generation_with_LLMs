@@ -1,0 +1,146 @@
+Looking at the error, it's a SHACL runtime error in the SHACL shapes themselves (specifically in the SPARQL queries that use `$this` without selecting it in nested subqueries). This is not a problem with my answer graph but with the SHACL validation code.
+
+Let me verify my answer is correct by checking all rules manually:
+
+**Shelf-by-shelf verification:**
+
+**S1** (Cap 2, Oversized, Special): B4 (Mechanics, Large, Rare), B19 (Optics, Rare)
+- Rule 3: Mechanics and Optics both have parent Physics → compatible ✓
+- Rule 4: 2 ≤ 2 ✓
+- Rule 5: B4 is Large, S1 is Oversized ✓
+- Rule 6: B4, B19 are Rare, S1 is Special ✓
+- Rule 7: No series books ✓
+
+**S2** (Cap 3, General, Normal): B14 (Mechanics, Series3), B18 (Physics, Series3), B21 (Physics, Series3)
+- Rule 3: Mechanics, Physics, Physics → all Physics group ✓
+- Rule 4: 3 ≤ 3 ✓
+- Rule 5: No Large books ✓
+- Rule 6: No Rare books ✓
+- Rule 7: All Series3 on same shelf, all have series ✓
+
+**S3** (Cap 2, General, Normal): B7 (Chemistry), B8 (InorganicChemistry)
+- Rule 3: Chemistry and InorganicChemistry both have parent Chemistry → compatible ✓
+- Rule 4: 2 ≤ 2 ✓
+- Rule 5: No Large books ✓
+- Rule 6: No Rare books ✓
+- Rule 7: No series books ✓
+
+**S4** (Cap 4, General, Oversized): B1 (Chemistry, Large), B2 (InorganicChemistry, Large), B5 (Chemistry), B13 (Chemistry, Large)
+- Rule 3: All Chemistry group ✓
+- Rule 4: 4 ≤ 4 ✓
+- Rule 5: B1, B2, B13 Large, S4 Oversized ✓
+- Rule 6: No Rare books ✓
+- Rule 7: No series books ✓
+
+**S5** (Cap 3, Special, Normal): B9 (Biology, Rare, Series1), B23 (Biology, Series1), B26 (Biology, Series1)
+- Rule 3: All Biology ✓
+- Rule 4: 3 ≤ 3 ✓
+- Rule 5: No Large books ✓
+- Rule 6: B9 Rare, S5 Special ✓
+- Rule 7: All Series1 on same shelf, all have series ✓
+
+**S6** (Cap 1, General, Normal): B17 (Physics)
+- Rule 3: Single book ✓
+- Rule 4: 1 ≤ 1 ✓
+- Rule 5: No Large ✓
+- Rule 6: No Rare ✓
+- Rule 7: No series ✓
+
+**S7** (Cap 4, Oversized, Special): B16 (Biology, Large), B24 (Genetics), B28 (MolecularBiology), B29 (MolecularBiology, Rare)
+- Rule 3: All Biology group ✓
+- Rule 4: 4 ≤ 4 ✓
+- Rule 5: B16 Large, S7 Oversized ✓
+- Rule 6: B29 Rare, S7 Special ✓
+- Rule 7: No series books ✓
+
+**S8** (Cap 3, General, Normal): B3 (Physics), B10 (Physics), B15 (Physics)
+- Rule 3: All Physics ✓
+- Rule 4: 3 ≤ 3 ✓
+- Rule 5: No Large ✓
+- Rule 6: No Rare ✓
+- Rule 7: No series ✓
+
+**S9** (Cap 3, Special, Normal): B11 (OrganicChemistry, Rare, Series2), B12 (InorganicChemistry, Series2), B25 (Chemistry, Series2)
+- Rule 3: All Chemistry group ✓
+- Rule 4: 3 ≤ 3 ✓
+- Rule 5: No Large ✓
+- Rule 6: B11 Rare, S9 Special ✓
+- Rule 7: All Series2 on same shelf, all have series ✓
+
+**S10** (Cap 4, General, Normal): B6 (Chemistry), B20 (Chemistry), B22 (OrganicChemistry), B27 (OrganicChemistry)
+- Rule 3: All Chemistry group ✓
+- Rule 4: 4 ≤ 4 ✓
+- Rule 5: No Large ✓
+- Rule 6: No Rare ✓
+- Rule 7: No series ✓
+
+**S11**: Empty ✓
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### SHACL REVISION REQUEST
+> The SHACL shapes for Rule 4 and Rule 7 clause 2 use nested SELECT subqueries where `$this` is referenced in the outer query but not selected in the inner SELECT.
+
+What is wrong: In `Rule4Shape`, the SPARQL query has `SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf` as a nested subquery, then references `$this` in the outer scope. Similarly in `Rule7Clause2Shape`. The pySHACL engine requires `$this` to be in the SELECT of any nested subquery. The shapes should be rewritten to avoid nested SELECT or include `$this` in the subquery's SELECT.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S4 .
+ex:B2 :storedOn ex:S4 .
+ex:B3 :storedOn ex:S8 .
+ex:B4 :storedOn ex:S1 .
+ex:B5 :storedOn ex:S4 .
+ex:B6 :storedOn ex:S10 .
+ex:B7 :storedOn ex:S3 .
+ex:B8 :storedOn ex:S3 .
+ex:B9 :storedOn ex:S5 .
+ex:B10 :storedOn ex:S8 .
+ex:B11 :storedOn ex:S9 .
+ex:B12 :storedOn ex:S9 .
+ex:B13 :storedOn ex:S4 .
+ex:B14 :storedOn ex:S2 .
+ex:B15 :storedOn ex:S8 .
+ex:B16 :storedOn ex:S7 .
+ex:B17 :storedOn ex:S6 .
+ex:B18 :storedOn ex:S2 .
+ex:B19 :storedOn ex:S1 .
+ex:B20 :storedOn ex:S10 .
+ex:B21 :storedOn ex:S2 .
+ex:B22 :storedOn ex:S10 .
+ex:B23 :storedOn ex:S5 .
+ex:B24 :storedOn ex:S7 .
+ex:B25 :storedOn ex:S9 .
+ex:B26 :storedOn ex:S5 .
+ex:B27 :storedOn ex:S10 .
+ex:B28 :storedOn ex:S7 .
+ex:B29 :storedOn ex:S7 .
+```

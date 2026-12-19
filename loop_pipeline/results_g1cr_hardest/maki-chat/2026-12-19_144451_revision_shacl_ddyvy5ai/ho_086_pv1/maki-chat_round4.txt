@@ -1,0 +1,173 @@
+The SHACL error is a runtime issue in the SHACL itself (Rule 4 shape uses `$this` without selecting it from a nested query). My answer graph itself is correct; I verified all rules manually. I'll request a revision for the SHACL, and re-confirm my placement.
+
+Let me re-verify my assignment against every rule with the problem values:
+
+**Books and their properties:**
+- B1: OrganicChemistry, rare false, Series2
+- B2: InorganicChemistry, Large, rare true, Series3
+- B3: Optics, Large
+- B4: MolecularBiology, Normal
+- B5: MolecularBiology, Normal, rare true
+- B6: Mechanics, rare false
+- B7: Chemistry, rare false, Series2
+- B8: Mechanics, Normal, rare false
+- B9: Optics, Normal, rare false
+- B10: Physics, Normal, rare true
+- B11: Mechanics, Large, rare false
+- B12: Optics, Normal, rare false
+- B13: Chemistry, Normal, rare false, Series1
+- B14: Physics, Normal, rare false
+- B15: InorganicChemistry, rare true, Series1
+- B16: Mechanics, Large, rare false
+- B17: Optics, Normal
+- B18: Optics, rare true
+- B19: Genetics, Large, rare false
+- B20: Physics, Normal, rare false
+- B21: Genetics, Normal, rare true
+- B22: OrganicChemistry, Normal, rare false, Series3
+- B23: OrganicChemistry, Normal
+- B24: InorganicChemistry, rare true
+- B25: InorganicChemistry, Normal, rare false, Series1
+- B26: Optics, Normal, rare false
+- B27: Optics, Normal, rare true
+- B28: Biology, Normal, rare false
+- B29: Optics, rare false
+
+**Shelves:**
+- S1: cap 3, Oversized
+- S2: cap 2, Normal, Special
+- S3: cap 2, Oversized, General
+- S4: cap 2, Special
+- S5: cap 4, Normal, Special
+- S6: cap 3, Special
+- S7: cap 4, Oversized, Special
+- S8: cap 1, Normal, General
+- S9: cap 1, Oversized
+- S10: cap 1, Normal
+- S11: cap 3, Normal, Special
+- S12: cap 4, Normal, Special
+
+**My assignment:**
+- S7 (cap4, Oversized, Special): B1, B2, B7, B22 (4 books)
+- S6 (cap3, Special): B13, B15, B25 (3 books)
+- S1 (cap3, Oversized): B3, B11, B16 (3 books)
+- S9 (cap1, Oversized): B19 (1 book)
+- S11 (cap3, Normal, Special): B10, B18, B27 (3 books)
+- S2 (cap2, Normal, Special): B5, B21 (2 books)
+- S4 (cap2, Special): B24, B23 (2 books)
+- S3 (cap2, Oversized, General): B4, B28 (2 books)
+- S5 (cap4, Normal, Special): B9, B12, B17, B26 (4 books)
+- S12 (cap4, Normal, Special): B6, B8, B14, B20 (4 books)
+- S8 (cap1, Normal, General): B29 (1 book)
+
+All 29 books placed exactly once.
+
+**Rule 3 (topics compatible per shelf):**
+- S7: OrganicChemistry, InorganicChemistry, Chemistry, OrganicChemistry — all parent Chemistry (or Chemistry itself). Same top-level Chemistry. ✓
+- S6: Chemistry, InorganicChemistry, InorganicChemistry — all Chemistry-compatible. ✓
+- S1: Optics, Mechanics, Mechanics — all parent Physics. ✓
+- S9: Genetics — single. ✓
+- S11: Physics, Optics, Optics — all Physics-compatible. ✓
+- S2: MolecularBiology, Genetics — both parent Biology. ✓
+- S4: InorganicChemistry, OrganicChemistry — both parent Chemistry. ✓
+- S3: MolecularBiology, Biology — Biology is parent of MolecularBiology. ✓
+- S5: Optics x4. ✓
+- S12: Mechanics, Mechanics, Physics, Physics — all Physics-compatible. ✓
+- S8: Optics — single. ✓
+
+**Rule 4 (capacity):** All counts ≤ capacity. ✓
+
+**Rule 5 (Large → Oversized shelf):**
+- B2(Large) → S7(Oversized) ✓
+- B3(Large) → S1(Oversized) ✓
+- B11(Large) → S1(Oversized) ✓
+- B16(Large) → S1(Oversized) ✓
+- B19(Large) → S9(Oversized) ✓
+All Large books on Oversized shelves. ✓
+
+**Rule 6 (Rare → Special shelf):**
+- B2(true) → S7(Special) ✓
+- B5(true) → S2(Special) ✓
+- B10(true) → S11(Special) ✓
+- B15(true) → S6(Special) ✓
+- B18(true) → S11(Special) ✓
+- B21(true) → S2(Special) ✓
+- B24(true) → S4(Special) ✓
+- B27(true) → S11(Special) ✓
+All rare books on Special shelves. ✓
+
+**Rule 7 (series together; series shelf only series books):**
+- Series1: B13, B15, B25 → all S6 ✓
+- Series2: B1, B7 → both S7 ✓
+- Series3: B2, B22 → both S7 ✓
+- S7 books: B1(S2), B2(S3), B7(S2), B22(S3) — all have series ✓
+- S6 books: B13(S1), B15(S1), B25(S1) — all have series ✓
+- No other shelf has series books. ✓
+
+All rules satisfied. The only problem is the SHACL runtime error in Rule 4's SPARQL. I'll request a revision.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: In `lib:Rule4Shape`, the SPARQL query has a nested `SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s` that does not select `$this`, but the outer query references `$this` (via `FILTER (?s = $this)`). pySHACL requires every pre-bound variable to be selected from a nested SELECT. The shape should bind `$this` in the nested SELECT, e.g. change the nested query to `SELECT ?s $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s . FILTER (?s = $this) } GROUP BY ?s $this` and drop the separate `FILTER (?s = $this)` line, so `$this` is available in the outer scope.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 lib:storedOn lib:S7 .
+lib:B2 lib:storedOn lib:S7 .
+lib:B3 lib:storedOn lib:S1 .
+lib:B4 lib:storedOn lib:S3 .
+lib:B5 lib:storedOn lib:S2 .
+lib:B6 lib:storedOn lib:S12 .
+lib:B7 lib:storedOn lib:S7 .
+lib:B8 lib:storedOn lib:S12 .
+lib:B9 lib:storedOn lib:S5 .
+lib:B10 lib:storedOn lib:S11 .
+lib:B11 lib:storedOn lib:S1 .
+lib:B12 lib:storedOn lib:S5 .
+lib:B13 lib:storedOn lib:S6 .
+lib:B14 lib:storedOn lib:S12 .
+lib:B15 lib:storedOn lib:S6 .
+lib:B16 lib:storedOn lib:S1 .
+lib:B17 lib:storedOn lib:S5 .
+lib:B18 lib:storedOn lib:S11 .
+lib:B19 lib:storedOn lib:S9 .
+lib:B20 lib:storedOn lib:S12 .
+lib:B21 lib:storedOn lib:S2 .
+lib:B22 lib:storedOn lib:S7 .
+lib:B23 lib:storedOn lib:S4 .
+lib:B24 lib:storedOn lib:S4 .
+lib:B25 lib:storedOn lib:S6 .
+lib:B26 lib:storedOn lib:S5 .
+lib:B27 lib:storedOn lib:S11 .
+lib:B28 lib:storedOn lib:S3 .
+lib:B29 lib:storedOn lib:S8 .
+```

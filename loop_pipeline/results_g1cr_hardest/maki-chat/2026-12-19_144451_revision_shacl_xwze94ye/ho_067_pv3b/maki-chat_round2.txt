@@ -1,0 +1,80 @@
+Let me re-examine the contradiction carefully.
+
+**Rule 7, clause 1**: "All books of a series must be stored on the same shelf."
+- B5, B18, B27 are Series3 → must all be on the same shelf.
+
+**Rule 3**: "All books stored on the same shelf must have the same top-level topic (see Rule 9). Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+Let me check the topics of Series3 books:
+- B5: MolecularBiology → parent: Biology
+- B18: Biology → parent: none (root)
+- B27: Chemistry → parent: none (root)
+
+Now checking compatibility pairwise:
+
+**B5 (MolecularBiology) vs B18 (Biology):**
+- Same? No.
+- One parent of the other? Yes — Biology is the parent of MolecularBiology. ✓ Compatible.
+
+**B5 (MolecularBiology) vs B27 (Chemistry):**
+- Same? No.
+- One parent of the other? No.
+- Same parent? MolecularBiology's parent is Biology. Chemistry's parent is... none (it's a root topic). They do NOT have the same parent. ✗ Not compatible.
+
+**B18 (Biology) vs B27 (Chemistry):**
+- Same? No.
+- One parent of the other? No.
+- Same parent? Biology's parent is none. Chemistry's parent is none. Do they "have the same parent"? Both have no parent. 
+
+Hmm, this is the critical question. The rule says "they have the same parent." If both topics have no parent, do they "have the same parent"? 
+
+Looking at the SHACL code for Rule 3:
+```
+FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+# Check if they have the same parent
+OPTIONAL { ?t1 lib:parentTopic ?p1 }
+OPTIONAL { ?t2 lib:parentTopic ?p2 }
+FILTER (
+    (!BOUND(?p1) && !BOUND(?p2)) ||
+    (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+    (!BOUND(?p1) && BOUND(?p2)) ||
+    (BOUND(?p1) && !BOUND(?p2))
+)
+```
+
+The SHACL says: NOT compatible if:
+- Both have no parent (`!BOUND(?p1) && !BOUND(?p2)`) → This means two root topics like Biology and Chemistry are NOT compatible.
+
+So according to the SHACL, Biology and Chemistry (both root topics with no parent) are NOT compatible.
+
+But wait — the SHACL also has a first branch:
+```
+{
+    ?t1 lib:parentTopic* ?top1 .
+    ?t2 lib:parentTopic* ?top2 .
+    FILTER (?top1 != ?top2)
+}
+```
+
+This uses `parentTopic*` (zero or more). So for a root topic like Biology, `Biology parentTopic* Biology` (zero steps). For Chemistry, `Chemistry parentTopic* Chemistry` (zero steps). Since Biology ≠ Chemistry, they are flagged as not compatible.
+
+So the SHACL confirms: Biology and Chemistry are NOT compatible. And MolecularBiology and Chemistry are NOT compatible either.
+
+Therefore:
+- B5 (MolecularBiology) and B27 (Chemistry) are incompatible → cannot be on same shelf (Rule 3).
+- But they are both Series3 → must be on same shelf (Rule 7).
+
+This is an irreconcilable contradiction. The problem is unsolvable.
+
+Let me verify there's no other interpretation. Could "same parent" mean something else? The rule text says: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+
+For Biology and Chemistry: they are not the same, neither is parent of the other, and they don't have a parent (they ARE the top level). The phrase "they have the same parent" presupposes that both actually have a parent. If neither has a parent, the condition "they have the same parent" is not met (you can't have the same parent if you don't have a parent).
+
+The SHACL explicitly treats two root topics as NOT compatible (the `!BOUND(?p1) && !BOUND(?p2)` condition flags them as incompatible).
+
+The contradiction holds: Rule 7 requires B5 and B27 on the same shelf, but Rule 3 forbids it because MolecularBiology (Biology family) and Chemistry are incompatible topics.
+
+Rule 3 and Rule 7 conflict for Series3: B5 (MolecularBiology, top-level Biology) and B27 (Chemistry, top-level Chemistry) must be shelved together per Rule 7, but their topics are incompatible per Rule 3 (neither is parent of the other, and they do not share a parent). No assignment can satisfy both rules simultaneously.
+
+UNSOLVABLE

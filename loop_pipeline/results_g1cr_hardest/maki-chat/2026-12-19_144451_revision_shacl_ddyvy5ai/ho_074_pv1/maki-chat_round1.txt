@@ -1,0 +1,101 @@
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+### Step-by-Step Derivation
+
+1.  **Analyze Constraints & Groups**:
+    *   **Series Constraints (Rule 7)**:
+        *   **Series1**: B16 (Chemistry), B30 (Chemistry, Large). Must be on same shelf. B30 is Large $\rightarrow$ Shelf must be Oversized. B16 is Normal. Topic: Chemistry/Chemistry.
+        *   **Series2**: B1 (OrganicChemistry), B18 (Mechanics, Large). Must be on same shelf. B18 is Large $\rightarrow$ Shelf must be Oversized. Topic: OrganicChemistry (Parent Chemistry) and Mechanics (Parent Physics). **Conflict?** Rule 3 says topics must have the same top-level topic. Chemistry $\neq$ Physics. Wait, let's re-read Rule 3 carefully. "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+            *   B1: OrganicChemistry. Parent: Chemistry.
+            *   B18: Mechanics. Parent: Physics.
+            *   Are they compatible? No. Chemistry and Physics are different top-levels.
+            *   Therefore, B1 and B18 **cannot** be on the same shelf.
+            *   However, Rule 7 states: "All books of a series must be stored on the same shelf."
+            *   This creates a direct contradiction. B1 and B18 are both in Series2. They must be on the same shelf. But their topics are incompatible (Rule 3).
+
+    Let me double-check the topic hierarchy and compatibility definition.
+    *   Rule 9 Hierarchy:
+        *   Biology -> MolecularBiology, Genetics
+        *   Chemistry -> OrganicChemistry, InorganicChemistry
+        *   Physics -> Mechanics, Optics
+    *   Rule 3 Compatibility:
+        *   Same topic? No.
+        *   One is parent of other? No.
+        *   Same parent?
+            *   B1 (OrganicChemistry) has parent Chemistry.
+            *   B18 (Mechanics) has parent Physics.
+            *   Chemistry $\neq$ Physics.
+    *   Therefore, B1 and B18 have incompatible topics.
+    *   Rule 7 requires them to be on the same shelf.
+    *   Rule 3 requires all books on the same shelf to have compatible topics.
+    *   Thus, no valid assignment exists.
+
+    Let me verify if I misread the series assignments.
+    *   B1: series Series2
+    *   B18: series Series2
+    *   Yes, they are in the same series.
+
+    Let me verify if I misread the topics.
+    *   B1: OrganicChemistry
+    *   B18: Mechanics
+    *   Yes.
+
+    Is there any interpretation where "top-level topic" allows this?
+    *   "Top-level topic" usually implies the root of the hierarchy. Here, Biology, Chemistry, and Physics are the roots.
+    *   The rule says: "Two topics have the same top-level topic if... they have the same parent."
+    *   This phrasing is slightly ambiguous. Does it mean "They are compatible if they share the same immediate parent"? Or does it define "having the same top-level topic" as a condition for compatibility?
+    *   Let's look at the SHACL for Rule 3.
+        ```sparql
+        # Compatible if: same, one is parent of other, or same parent
+        # ...
+        OPTIONAL { ?t1 lib:parentTopic ?p1 }
+        OPTIONAL { ?t2 lib:parentTopic ?p2 }
+        FILTER (
+            (!BOUND(?p1) && !BOUND(?p2)) ||
+            (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+            (!BOUND(?p1) && BOUND(?p2)) ||
+            (BOUND(?p1) && !BOUND(?p2))
+        )
+        ```
+        The SHACL checks for *incompatibility*. It flags a violation if:
+        1. Top-levels are different (via `parentTopic*` check in the first UNION branch? Actually, the first branch uses `parentTopic*` which goes to the root. If `top1 != top2`, it's a violation).
+        2. OR, if they are not same, not parent/child, AND do not have the same immediate parent.
+
+        Let's trace B1 and B18 in the SHACL logic:
+        *   `?t1` = OrganicChemistry, `?t2` = Mechanics.
+        *   Branch 1: `?t1 lib:parentTopic* ?top1` -> Chemistry. `?t2 lib:parentTopic* ?top2` -> Physics.
+        *   `FILTER (?top1 != ?top2)` -> `Chemistry != Physics` is TRUE.
+        *   So Branch 1 matches. The shelf is flagged as violating Rule 3.
+
+        Therefore, B1 and B18 cannot be on the same shelf.
+        But Rule 7 forces them to be on the same shelf.
+
+    This makes the problem unsolvable.
+
+UNSOLVABLE
