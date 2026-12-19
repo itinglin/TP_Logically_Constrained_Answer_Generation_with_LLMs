@@ -14,6 +14,9 @@ New held-out evaluation: [independent mapping-first results](evaluation/results/
 and [offline scoring commands](evaluation/MAPPING_FIRST.md).
 Loop 1 SHACL generation, the two strongest methods (J and D): [how to run them and their results](sprint2/LOOP1_METHODS.md).
 
+Evaluation page (GitHub Pages): https://itinglin.github.io/TP_Logically_Constrained_Answer_Generation_with_LLMs/ ,
+source in [docs/](docs/README.md); it redeploys automatically when a change to `docs/` is merged into `main`.
+
 ## Code map
 
 ```
