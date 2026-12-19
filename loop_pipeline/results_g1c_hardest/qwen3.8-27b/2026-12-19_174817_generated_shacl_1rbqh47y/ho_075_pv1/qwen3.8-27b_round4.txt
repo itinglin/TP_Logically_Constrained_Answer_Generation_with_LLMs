@@ -1,0 +1,102 @@
+I need to fix the SHACL runtime error in `ex:Rule4Shape`. The issue is that the nested SELECT doesn't include the pre-bound variable `$this`.
+
+The problematic query is:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+
+The fix is to include `$this` in the nested SELECT, or restructure the query. The cleanest fix is to move the count calculation to use `$this` directly:
+
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+
+This avoids the nested SELECT over all shelves and instead counts books on the specific `$this` shelf.
+
+Let me re-verify my assignment one more time:
+
+**S1** (cap 3, Normal, General): B1(Mech, Normal), B5(Optics, Normal), B7(Mech, Normal) — 3 books, all Physics-compatible ✓
+**S2** (cap 1, Oversized, General): B18(Genetics, Large) — 1 book, Large on Oversized ✓
+**S3** (cap 4, Normal, Special): B3(Mech, Series3), B15(Mech, Rare, Series3), B21(Mech, Rare), B31(Optics, Series3) — 4 books, all Physics-compatible, Rare on Special, Series3 together, no non-series books ✓
+**S4** (cap 3, Oversized, General): B4(Genetics, Series1), B8(MolBio, Large, Series1), B17(MolBio, Series1) — 3 books, all Bio-compatible, Large on Oversized, Series1 together, no non-series books ✓
+**S5** (cap 3, Normal, General): B19(Physics, Normal), B26(Optics, Normal), B32(Physics, Normal) — 3 books, all Physics-compatible ✓
+**S6** (cap 4, Normal, General): B9(Chemistry, Normal), B23(InorgChem), B27(OrgChem, Normal), B28(OrgChem, Normal) — 4 books, all Chemistry-compatible ✓
+**S7** (cap 4, Normal, General): B10(Genetics, Normal), B13(MolBio), B20(Genetics, Normal), B25(Genetics, Normal) — 4 books, all Bio-compatible ✓
+**S8** (cap 2, Oversized, Special): B22(Optics, Large), B29(Mech, Large, Rare) — 2 books, all Physics-compatible, Large on Oversized, Rare on Special ✓
+**S9** (cap 2, Normal, Special): B2(OrgChem, Rare), B14(OrgChem, Rare) — 2 books, all Chemistry-compatible, Rare on Special ✓
+**S10** (cap 2, Oversized, General): B6(OrgChem, Large), B24(InorgChem, Large) — 2 books, all Chemistry-compatible, Large on Oversized ✓
+**S11** (cap 3, Normal, Special): B11(Chemistry, Series2), B12(OrgChem, Series2), B16(InorgChem, Series2) — 3 books, all Chemistry-compatible, Series2 together, no non-series books ✓
+**S12** (cap 1, Normal, Special): B30(Chemistry) — 1 book, Chemistry-compatible ✓
+
+All 32 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S1 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S11 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S7 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S11 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S6 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S6 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S12 .
+:B31 :storedOn :S3 .
+:B32 :storedOn :S5 .
+```

@@ -1,0 +1,112 @@
+
+
+## SHACL Revision Request
+
+The Rule 4 shape has a runtime error: `$this` is used in the outer pattern but is not included in the `SELECT` arguments of the nested sub-query. The inner `SELECT ?shelf (COUNT(?b) AS ?n) ... GROUP BY ?shelf` does not expose `$this` to the outer scope.
+
+**Fix:** Replace the inner sub-query so that `$this` is selected directly:
+
+```
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+                $this bs:capacity ?cap .
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+---
+
+## Re-verification (unchanged, all rules pass)
+
+| Shelf | Cap | Size | Coll. | Books | Topic (top-level) | Large→Oversized | Rare→Special | Series |
+|-------|-----|------|-------|-------|-------------------|-----------------|--------------|--------|
+| S1 | 3 | – | – | B11, B12, B16 | Chemistry | – | – | all S2 ✓ |
+| S2 | 1 | Oversized | General | B18 | Biology | B18 ✓ | – | – |
+| S3 | 4 | – | Special | B1, B5, B7, B21 | Physics | – | B21 ✓ | – |
+| S4 | 3 | Oversized | – | B4, B8, B17 | Biology | B8 ✓ | – | all S1 ✓ |
+| S5 | 3 | – | General | B19, B26, B32 | Physics | – | – | – |
+| S6 | 4 | – | General | B10, B13, B20, B25 | Biology | – | – | – |
+| S7 | 4 | – | General | B9, B23, B27, B28 | Chemistry | – | – | – |
+| S8 | 2 | Oversized | Special | B22, B29 | Physics | B22, B29 ✓ | B29 ✓ | – |
+| S9 | 2 | – | Special | B2, B14 | Chemistry | – | B2, B14 ✓ | – |
+| S10 | 2 | Oversized | General | B6, B24 | Chemistry | B6, B24 ✓ | – | – |
+| S11 | 3 | – | Special | B3, B15, B31 | Physics | – | B15 ✓ | all S3 ✓ |
+| S12 | 1 | – | Special | B30 | Chemistry | – | – | – |
+
+All 32 books placed exactly once. All 9 rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S12 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S5 .
+```

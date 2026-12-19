@@ -1,0 +1,94 @@
+
+
+## SHACL Revision Request
+
+The Rule 4 shape has a bug: the nested `SELECT` introduces `?shelf` but does not include the pre-bound variable `$this` in its `SELECT` clause, which pySHACL requires. The corrected SPARQL for `bs:Rule4Shape` should be:
+
+```sparql
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+    FILTER(?n > ?cap)
+}
+```
+
+This eliminates the intermediate `?shelf` variable and uses `$this` directly in the nested subquery, satisfying pySHACL's requirement that all pre-bound variables appear in nested `SELECT` lists.
+
+## Verification (shelf by shelf)
+
+| Shelf | Books | Cap | Rule 3 (topic) | Rule 5 (Large→Oversized) | Rule 6 (rare→Special) | Rule 7 (series) |
+|-------|-------|-----|----------------|--------------------------|----------------------|-----------------|
+| S1 (3, Ovr, Sp) | B6(InCh,S3), B10(InCh,L,S3), B27(OCh,L,r,S3) | 3≤3 ✓ | InCh/OCh→Chem ✓ | B10,B27→Ovr ✓ | B27→Sp ✓ | all S3, all have series ✓ |
+| S2 (3, Sp) | B1(MolBio), B8(Bio,r), B11(Bio,r) | 3≤3 ✓ | MolBio/Bio→Bio ✓ | — | B8,B11→Sp ✓ | — |
+| S3 (4) | B3(Gen), B5(Gen), B14(Gen), B21(Bio) | 4≤4 ✓ | Gen/Bio→Bio ✓ | — | — | — |
+| S4 (2, Ovr, Gen) | B2(OCh), B7(OCh) | 2≤2 ✓ | same ✓ | — | — | — |
+| S5 (1, Ovr, Sp) | B24(Gen,L) | 1≤1 ✓ | single ✓ | B24→Ovr ✓ | — | — |
+| S6 (1, Ovr, Sp) | B17(Phys,r) | 1≤1 ✓ | single ✓ | — | B17→Sp ✓ | — |
+| S7 (3, Ovr) | B4(Phys,L,S4), B9(Mech,S4), B15(Mech,S4) | 3≤3 ✓ | Phys/Mech→Phys ✓ | B4→Ovr ✓ | — | all S4 ✓ |
+| S8 (5, Gen) | B13(OCh), B16(InCh), B18(InCh), B19(InCh), B28(Ch) | 5≤5 ✓ | all→Chem ✓ | — | — | — |
+| S9 (2, Sp) | B22(Ch,r), B23(InCh,r) | 2≤2 ✓ | Ch/InCh→Chem ✓ | — | B22,B23→Sp ✓ | — |
+| S10 (4, Ovr) | B12(Opt,L,S1), B25(Opt,S1), B20(Phys,S2), B26(Phys,S2) | 4≤4 ✓ | Opt/Phys→Phys ✓ | B12→Ovr ✓ | — | S1 together, S2 together ✓ |
+
+All 28 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S2 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S1 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S3 .
+:B15 :storedOn :S7 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S6 .
+:B18 :storedOn :S8 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S10 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S1 .
+:B28 :storedOn :S8 .
+```

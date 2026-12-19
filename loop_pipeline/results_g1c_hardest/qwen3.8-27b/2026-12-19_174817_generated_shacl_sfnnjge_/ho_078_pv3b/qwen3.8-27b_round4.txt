@@ -1,0 +1,136 @@
+The SHACL error is in the `Rule4Shape` SPARQL query: it uses `$this` in a `FILTER` outside the nested `SELECT`, but `$this` is not selected in that nested query. The fix is to add `$this` to the `SELECT` clause of the nested query.
+
+**SHACL revision request for `Rule4Shape`:**
+
+The nested SELECT query:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+```
+should be:
+```sparql
+{ SELECT $this ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+```
+
+This ensures `$this` is selected and available in the outer `FILTER`.
+
+Now let me re-verify my assignment against all rules with the problem values:
+
+**Books and their properties:**
+- B1: OrganicChemistry, Series4
+- B2: Optics
+- B3: InorganicChemistry, Large
+- B4: Biology, Large, Series2
+- B5: Chemistry, Large, Series4
+- B6: MolecularBiology
+- B7: MolecularBiology
+- B8: OrganicChemistry, Large, Series1
+- B9: Biology, Rare
+- B10: Optics, Large, Rare
+- B11: Optics
+- B12: Mechanics
+- B13: MolecularBiology
+- B14: Biology, Series2
+- B15: Biology, Series2
+- B16: InorganicChemistry, Series3
+- B17: Chemistry, Series1
+- B18: Physics, Large
+- B19: Chemistry, Series3
+- B20: Mechanics
+- B21: Optics
+- B22: Mechanics
+- B23: OrganicChemistry, Large, Series1
+- B24: Physics
+- B25: Genetics
+- B26: OrganicChemistry, Series4
+- B27: OrganicChemistry, Series3
+- B28: Physics, Large
+- B29: Genetics
+
+**Shelves:**
+- S1: Oversized, General, cap 1
+- S2: Oversized, General, cap 3
+- S3: Special, cap 2 (Normal size)
+- S4: Special, cap 4 (Normal size)
+- S5: Oversized, Special, cap 3
+- S6: General, cap 2 (Normal size)
+- S7: Oversized, General, cap 3
+- S8: cap 4 (Normal size, General)
+- S9: Oversized, Special, cap 4
+- S10: General, cap 4 (Normal size)
+
+**My assignment verification:**
+
+- **S1** (Oversized, General, cap 1): B3 (InorgChem, Large) → Rule 5 ✓, Rule 4 ✓ (1≤1)
+- **S2** (Oversized, General, cap 3): B8 (OrgChem, Large, S1), B17 (Chem, S1), B23 (OrgChem, Large, S1) → Rule 7 ✓, Rule 5 ✓, Rule 3 ✓ (OrgChem/Chem share parent Chemistry), Rule 4 ✓ (3≤3)
+- **S3** (Normal, Special, cap 2): B25 (Genetics), B29 (Genetics) → Rule 3 ✓, Rule 4 ✓ (2≤2)
+- **S4** (Normal, Special, cap 4): B9 (Bio, Rare), B6 (MolBio), B7 (MolBio), B13 (MolBio) → Rule 6 ✓, Rule 3 ✓ (Bio/MolBio share parent Biology), Rule 4 ✓ (4≤4)
+- **S5** (Oversized, Special, cap 3): B1 (OrgChem, S4), B5 (Chem, Large, S4), B26 (OrgChem, S4) → Rule 7 ✓, Rule 5 ✓, Rule 3 ✓, Rule 4 ✓ (3≤3)
+- **S6** (Normal, General, cap 2): B2 (Optics), B11 (Optics) → Rule 3 ✓, Rule 4 ✓ (2≤2)
+- **S7** (Oversized, General, cap 3): B4 (Bio, Large, S2), B14 (Bio, S2), B15 (Bio, S2) → Rule 7 ✓, Rule 5 ✓, Rule 3 ✓, Rule 4 ✓ (3≤3)
+- **S8** (Normal, General, cap 4): B16 (InorgChem, S3), B19 (Chem, S3), B27 (OrgChem, S3) → Rule 7 ✓, Rule 3 ✓, Rule 4 ✓ (3≤4)
+- **S9** (Oversized, Special, cap 4): B10 (Optics, Large, Rare), B18 (Physics, Large), B28 (Physics, Large), B24 (Physics) → Rule 5 ✓, Rule 6 ✓, Rule 3 ✓ (Optics/Physics share parent Physics), Rule 4 ✓ (4≤4)
+- **S10** (Normal, General, cap 4): B21 (Optics), B12 (Mechanics), B20 (Mechanics), B22 (Mechanics) → Rule 3 ✓ (Optics/Mechanics share parent Physics), Rule 4 ✓ (4≤4)
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S5 .
+:B2 :storedOn :S6 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S9 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S7 .
+:B15 :storedOn :S7 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S9 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S3 .
+```

@@ -1,0 +1,113 @@
+The SHACL error is a bug in the provided SHACL shape `lib:Rule4Shape`. The SPARQL query uses `$this` in a `FILTER` inside a nested `SELECT` block but does not include `$this` in the `SELECT` clause of that nested query.
+
+**SHACL Revision Request:**
+
+Please fix `lib:Rule4Shape` by adding `$this` to the `SELECT` clause of the nested query.
+
+Current broken query:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+
+Corrected query should be:
+```sparql
+{ SELECT $this ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s . FILTER(?s = $this) } GROUP BY ?s }
+```
+OR simply include `$this` in the SELECT of the inner query if the filter is moved inside. However, the standard pattern for SHACL SPARQL constraints with pre-bound variables is:
+
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    { 
+        SELECT $this (COUNT(?b) AS ?n) 
+        WHERE { 
+            ?b lib:storedOn $this . 
+        } 
+    }
+    FILTER (?n > ?cap)
+}
+```
+
+My previous placement was logically correct and satisfied all rules. I will re-verify it briefly and provide the same placement again, as the "error" is in the validation tool's SHACL definition, not the data.
+
+**Re-verification:**
+- **S1** (Cap 3, Normal, General/None): B11, B12, B16. All Chem family, Series2. No Large, No Rare. Cap 3=3. OK.
+- **S2** (Cap 1, Oversized, General): B18. Genetics, Large. Cap 1=1. Large on Oversized. OK.
+- **S3** (Cap 4, Normal, Special): B21, B1, B5, B7. All Physics family. B21 Rare on Special. No Large. Cap 4=4. OK.
+- **S4** (Cap 3, Oversized, None): B4, B8, B17. All Biology family, Series1. B8 Large on Oversized. No Rare. Cap 3=3. OK.
+- **S5** (Cap 3, Normal, General): B19, B26, B32. All Physics family. No Large, No Rare, No Series. Cap 3=3. OK.
+- **S6** (Cap 4, Normal, General): B9, B23, B27, B28. All Chem family. No Large, No Rare, No Series. Cap 4=4. OK.
+- **S7** (Cap 4, Normal, None): B10, B13, B20, B25. All Biology family. No Large, No Rare, No Series. Cap 4=4. OK.
+- **S8** (Cap 2, Oversized, Special): B29, B22. All Physics family. Both Large on Oversized. B29 Rare on Special. Cap 2=2. OK.
+- **S9** (Cap 2, Normal, Special): B2, B14. All Chem family. Both Rare on Special. No Large. Cap 2=2. OK.
+- **S10** (Cap 2, Oversized, General): B6, B24. All Chem family. Both Large on Oversized. No Rare. Cap 2=2. OK.
+- **S11** (Cap 3, Normal, Special): B3, B15, B31. All Physics family, Series3. B15 Rare on Special. No Large. Cap 3=3. OK.
+- **S12** (Cap 1, Normal, Special): B30. Chem. Not Rare. Cap 1=1. OK.
+
+All books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S7 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S6 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S6 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S12 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S5 .
+```

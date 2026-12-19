@@ -1,0 +1,140 @@
+The SHACL error is in `lib:Rule4Shape`. The error message "All potentially pre-bound variables must be selected from a nested SELECT query" indicates that the variable `$this` is used in the outer query but is not selected in the inner nested query, or the filter `FILTER(?s = $this)` is outside the nested query where `$this` might not be visible in the way pySHACL expects for nested SELECTs.
+
+**SHACL Revision Request:**
+Please fix `lib:Rule4Shape` by moving the filter `FILTER(?s = $this)` inside the nested SELECT query and ensuring the logic is correct, or by restructuring the query to avoid the nested SELECT issue with pre-bound variables. A common fix is to include `$this` in the SELECT of the nested query if it is bound, or to use a different pattern.
+
+Specifically, the current code:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+should be changed to something like:
+```sparql
+{ SELECT $this ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s . FILTER(?s = $this) } GROUP BY ?s }
+```
+Or simply:
+```sparql
+{ SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+```
+The second option is simpler and avoids the grouping issue entirely since we are only counting books on `$this`.
+
+Let's provide the corrected placements. My previous analysis showed a valid assignment. I will re-verify it one last time.
+
+**Assignment:**
+- **S1** (Cap 2, General): B20 (Chem, Ser2), B28 (Chem, Ser2).
+  - Topics: Chemistry, Chemistry. Compatible.
+  - Series: Both Series2. OK.
+  - Capacity: 2 <= 2. OK.
+- **S2** (Cap 2, General): B14 (Chem).
+  - Topics: Chemistry. OK.
+  - Capacity: 1 <= 2. OK.
+- **S3** (Cap 3, Special): B24 (MolBio, Ser1), B27 (MolBio, Ser1), B29 (MolBio, Ser1).
+  - Topics: MolecularBiology x3. Compatible.
+  - Series: All Series1. OK.
+  - Capacity: 3 <= 3. OK.
+- **S4** (Cap 2, Special): B11 (InorgChem, Rare), B15 (InorgChem, Rare).
+  - Topics: InorganicChemistry x2. Compatible.
+  - Rare: Both rare. Shelf is Special. OK.
+  - Capacity: 2 <= 2. OK.
+- **S5** (Cap 2, Oversized, General): B3 (Mech, Std), B5 (Mech, Large).
+  - Topics: Mechanics x2. Compatible.
+  - Large: B5 is Large. Shelf is Oversized. OK.
+  - Capacity: 2 <= 2. OK.
+- **S6** (Cap 1, Special): B18 (Phys, Std).
+  - Topics: Physics. OK.
+  - Capacity: 1 <= 1. OK.
+- **S7** (Cap 3, Oversized, Special): B21 (Gen, Large, Ser3), B22 (Bio, Ser3), B31 (Gen, Ser3).
+  - Topics: Genetics, Biology, Genetics. All have parent Biology (or are Biology). Compatible.
+  - Large: B21 is Large. Shelf is Oversized. OK.
+  - Series: All Series3. OK.
+  - Capacity: 3 <= 3. OK.
+- **S8** (Cap 3, Special): B6 (Bio, Rare), B9 (MolBio, Std), B17 (MolBio, Std).
+  - Topics: Biology, MolecularBiology, MolecularBiology. All have parent Biology (or are Biology). Compatible.
+  - Rare: B6 is rare. Shelf is Special. OK.
+  - Capacity: 3 <= 3. OK.
+- **S9** (Cap 3, Special): B1 (Phys, Std), B13 (Opt, Std), B19 (Opt, Rare).
+  - Topics: Physics, Optics, Optics. All have parent Physics (or are Physics). Compatible.
+  - Rare: B19 is rare. Shelf is Special. OK.
+  - Capacity: 3 <= 3. OK.
+- **S10** (Cap 3, Special): B2 (Phys, Std), B16 (Phys, Std), B23 (Mech, Rare).
+  - Topics: Physics, Physics, Mechanics. All have parent Physics (or are Physics). Compatible.
+  - Rare: B23 is rare. Shelf is Special. OK.
+  - Capacity: 3 <= 3. OK.
+- **S11** (Cap 4, Oversized, Special): B4 (Chem, Std), B10 (Chem, Std), B26 (InorgChem, Std), B30 (InorgChem, Large).
+  - Topics: Chemistry, Chemistry, InorganicChemistry, InorganicChemistry. All have parent Chemistry (or are Chemistry). Compatible.
+  - Large: B30 is Large. Shelf is Oversized. OK.
+  - Capacity: 4 <= 4. OK.
+- **S12** (Cap 4, Oversized, General): B7 (MolBio, Std), B8 (MolBio, Large), B12 (Bio, Large), B25 (Bio, Large).
+  - Topics: MolecularBiology, MolecularBiology, Biology, Biology. All have parent Biology (or are Biology). Compatible.
+  - Large: B8, B12, B25 are Large. Shelf is Oversized. OK.
+  - Capacity: 4 <= 4. OK.
+
+All books are assigned exactly once.
+- B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16, B17, B18, B19, B20, B21, B22, B23, B24, B25, B26, B27, B28, B29, B30, B31.
+Total 31 books.
+
+The assignment is valid.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S9 .
+lib:B2 :storedOn lib:S10 .
+lib:B3 :storedOn lib:S5 .
+lib:B4 :storedOn lib:S11 .
+lib:B5 :storedOn lib:S5 .
+lib:B6 :storedOn lib:S8 .
+lib:B7 :storedOn lib:S12 .
+lib:B8 :storedOn lib:S12 .
+lib:B9 :storedOn lib:S8 .
+lib:B10 :storedOn lib:S11 .
+lib:B11 :storedOn lib:S4 .
+lib:B12 :storedOn lib:S12 .
+lib:B13 :storedOn lib:S9 .
+lib:B14 :storedOn lib:S2 .
+lib:B15 :storedOn lib:S4 .
+lib:B16 :storedOn lib:S10 .
+lib:B17 :storedOn lib:S8 .
+lib:B18 :storedOn lib:S6 .
+lib:B19 :storedOn lib:S9 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S7 .
+lib:B22 :storedOn lib:S7 .
+lib:B23 :storedOn lib:S10 .
+lib:B24 :storedOn lib:S3 .
+lib:B25 :storedOn lib:S12 .
+lib:B26 :storedOn lib:S11 .
+lib:B27 :storedOn lib:S3 .
+lib:B28 :storedOn lib:S1 .
+lib:B29 :storedOn lib:S3 .
+lib:B30 :storedOn lib:S11 .
+lib:B31 :storedOn lib:S7 .
+```

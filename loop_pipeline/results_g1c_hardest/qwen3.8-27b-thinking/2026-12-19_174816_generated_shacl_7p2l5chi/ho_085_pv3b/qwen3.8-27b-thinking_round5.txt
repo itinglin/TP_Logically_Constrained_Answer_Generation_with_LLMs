@@ -1,0 +1,105 @@
+
+
+**SHACL Revision Request:**
+
+The `bs:Rule4Shape` SPARQL constraint has a runtime error: *"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."*
+
+The broken query:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+$this bs:capacity ?cap .
+FILTER(?n > ?cap)
+```
+
+Problem: `$this` is referenced in `FILTER(?shelf = $this)` but is not selected from the nested SELECT. Fix — bind `$this` directly inside the nested SELECT:
+
+```sparql
+{ SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+$this bs:capacity ?cap .
+FILTER(?n > ?cap)
+```
+
+This is a SHACL authoring bug, not a violation of any rule by my answer.
+
+---
+
+**Re-verification (shelf by shelf):**
+
+| Shelf | Size / Collection / Cap | Books | R3 topics | R4 cap | R5 Large→Ov | R6 Rare→Sp | R7 series |
+|-------|------------------------|-------|-----------|--------|-------------|------------|-----------|
+| S1 | Oversized / Special / 2 | B4(L,R,Mech), B19(R,Opt) | Mech⊂Phys, Opt⊂Phys ✓ | 2≤2 ✓ | B4→Ov ✓ | B4,B19→Sp ✓ | no series ✓ |
+| S2 | Normal / General / 3 | B6(Chem), B7(Chem), B8(InChem) | all Chem family ✓ | 3≤3 ✓ | no Large ✓ | no Rare ✓ | no series ✓ |
+| S3 | Normal / — / 2 | B20(Chem), B22(OrgChem) | share parent Chem ✓ | 2≤2 ✓ | no Large ✓ | no Rare ✓ | no series ✓ |
+| S4 | Oversized / — / 4 | B1(L,Chem), B2(L,InChem), B5(Chem), B13(L,Chem) | all Chem family ✓ | 4≤4 ✓ | all→Ov ✓ | no Rare ✓ | no series ✓ |
+| S5 | Normal / Special / 3 | B9(R,Bio,S1), B23(Bio,S1), B26(Bio,S1) | all Bio ✓ | 3≤3 ✓ | no Large ✓ | B9→Sp ✓ | all S1, same shelf, all series ✓ |
+| S6 | Normal / General / 1 | B27(OrgChem) | single ✓ | 1≤1 ✓ | no Large ✓ | no Rare ✓ | no series ✓ |
+| S7 | Oversized / Special / 4 | B16(L,Bio), B24(Gen), B28(MolBio), B29(R,MolBio) | all Bio family ✓ | 4≤4 ✓ | B16→Ov ✓ | B29→Sp ✓ | no series ✓ |
+| S8 | Normal / General / 3 | B14(Mech,S3), B18(Phys,S3), B21(Phys,S3) | Mech⊂Phys, Phys ✓ | 3≤3 ✓ | no Large ✓ | no Rare ✓ | all S3, same shelf, all series ✓ |
+| S9 | Normal / Special / 3 | B11(R,OrgChem,S2), B12(InChem,S2), B25(Chem,S2) | all Chem family ✓ | 3≤3 ✓ | no Large ✓ | B11→Sp ✓ | all S2, same shelf, all series ✓ |
+| S10 | Normal / General / 4 | B3(Phys), B10(Phys), B15(Phys), B17(Phys) | all Phys ✓ | 4≤4 ✓ | no Large ✓ | no Rare ✓ | no series ✓ |
+| S11 | Normal / — / 1 | (empty) | — | 0≤1 ✓ | — | — | — |
+
+All 29 books appear exactly once. All 9 rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S10 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S10 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S10 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S10 .
+:B18 :storedOn :S8 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S3 .
+:B21 :storedOn :S8 .
+:B22 :storedOn :S3 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S7 .
+```

@@ -1,0 +1,149 @@
+The SHACL error is in the `Rule4Shape` SPARQL query. The outer query selects `$this`, but the nested subquery does not select `$this` (it selects `?shelf`). In SHACL SPARQL constraints, any pre-bound variable (like `$this`) used in a `FILTER` against a nested query's result must be selected in that nested query.
+
+**SHACL Revision Request:**
+
+In `ex:Rule4Shape`, the `sh:select` SPARQL query should be changed so that the nested `SELECT` also returns `$this` (or equivalently, the comparison is done inside the nested query). A corrected version:
+
+```sparql
+PREFIX ex: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+should become:
+
+```sparql
+PREFIX ex: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+Now, my assignment from the previous turn is logically valid. Let me re-verify it shelf by shelf against the problem data.
+
+**Assignment recap:**
+- S1: B3
+- S2: B8, B17, B23
+- S3: B22, B24
+- S4: B6, B7, B9, B13
+- S5: B4, B14, B15
+- S6: B25, B29
+- S7: B1, B5, B26
+- S8: B16, B19, B27
+- S9: B2, B10, B18, B28
+- S10: B11, B12, B20, B21
+
+**Check Rule 3 (topic compatibility per shelf):**
+- S1: B3 (InorganicChemistry) — single book. OK.
+- S2: B8 (OrgChem), B17 (Chem), B23 (OrgChem) — all Chemistry top-level. OK.
+- S3: B22 (Mechanics), B24 (Physics) — both Physics top-level. OK.
+- S4: B6 (MolBio), B7 (MolBio), B9 (Biology), B13 (MolBio) — all Biology top-level. OK.
+- S5: B4 (Biology), B14 (Biology), B15 (Biology) — all Biology. OK.
+- S6: B25 (Genetics), B29 (Genetics) — both Biology top-level. OK.
+- S7: B1 (OrgChem), B5 (Chem), B26 (OrgChem) — all Chemistry top-level. OK.
+- S8: B16 (InorgChem), B19 (Chem), B27 (OrgChem) — all Chemistry top-level. OK.
+- S9: B2 (Optics), B10 (Optics), B18 (Physics), B28 (Physics) — all Physics top-level. OK.
+- S10: B11 (Optics), B12 (Mechanics), B20 (Mechanics), B21 (Optics) — all Physics top-level. OK.
+
+**Check Rule 4 (capacity):**
+- S1: 1 ≤ 1. OK.
+- S2: 3 ≤ 3. OK.
+- S3: 2 ≤ 3. OK.
+- S4: 4 ≤ 4. OK.
+- S5: 3 ≤ 3. OK.
+- S6: 2 ≤ 2. OK.
+- S7: 3 ≤ 3. OK.
+- S8: 3 ≤ 4. OK.
+- S9: 4 ≤ 4. OK.
+- S10: 4 ≤ 4. OK.
+
+**Check Rule 5 (Large → Oversized):**
+- Large books: B3, B4, B5, B8, B10, B18, B23, B28.
+- B3 → S1 (Oversized). OK.
+- B4 → S5 (Oversized). OK.
+- B5 → S7 (Oversized). OK.
+- B8 → S2 (Oversized). OK.
+- B10 → S9 (Oversized). OK.
+- B18 → S9 (Oversized). OK.
+- B23 → S2 (Oversized). OK.
+- B28 → S9 (Oversized). OK.
+
+**Check Rule 6 (Rare → Special):**
+- Rare books: B9, B10.
+- B9 → S4 (Special). OK.
+- B10 → S9 (Special). OK.
+
+**Check Rule 7 (series together, series-only shelves):**
+- Series1: B8, B17, B23 → all on S2. S2 has only series books. OK.
+- Series2: B4, B14, B15 → all on S5. S5 has only series books. OK.
+- Series3: B16, B19, B27 → all on S8. S8 has only series books. OK.
+- Series4: B1, B5, B26 → all on S7. S7 has only series books. OK.
+- No non-series book is on S2, S5, S7, S8. OK.
+
+All rules satisfied. The only issue was the SHACL runtime error, which I have requested a revision for.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S7 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S9 .
+:B11 :storedOn :S10 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S5 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S3 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S7 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S6 .
+```

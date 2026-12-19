@@ -1,0 +1,96 @@
+
+
+## SHACL Revision Request
+
+The error is in `bs:Rule4Shape`. The nested `SELECT` subquery does not project the pre-bound variable `$this`, causing pySHACL to reject the shape.
+
+**Fix:** Replace the subquery
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+```
+with
+```sparql
+{ SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+```
+so that `$this` is included in the subquery's SELECT projection.
+
+---
+
+## Verification (shelf by shelf)
+
+| Shelf | Books (topic, size, rare, series) | n/cap | Size | Coll. | R3 topics | R5 Large | R6 Rare | R7 Series |
+|-------|-----------------------------------|-------|------|-------|-----------|----------|---------|-----------|
+| S1 | B18(Bio,L,T,S1), B22(Gen,L,–,S1), B1(Bio,L,–,S4), B21(Bio,–,–,S4) | 4/4 | Oversized | Special | Gen⊂Bio ✓ | B18,B22,B1 ✓ | B18 ✓ | S1:{B18,B22} S4:{B1,B21} all on S1 ✓ all have series ✓ |
+| S2 | B13(Mech,L,–,–) | 1/1 | Oversized | – | single ✓ | B13 ✓ | – | – |
+| S3 | B10(Bio,N,–,S2), B12(MolBio,N,–,S2), B24(Gen,N,–,S2) | 3/3 | Normal | Special | MolBio⊂Bio, Gen⊂Bio ✓ | – | – | S2 all on S3 ✓ all have series ✓ |
+| S4 | B7(Phys,N,T,–), B25(Opt,N,T,–), B26(Mech,–,T,–), B6(Phys,N,–,–) | 4/4 | Normal | Special | Opt⊂Phys, Mech⊂Phys ✓ | – | B7,B25,B26 ✓ | – |
+| S5 | B3(Gen,N,–,–), B14(Bio,L,–,–), B23(Gen,–,T,–), B28(Gen,L,–,–) | 4/4 | Oversized | Special | Gen⊂Bio ✓ | B14,B28 ✓ | B23 ✓ | – |
+| S6 | B16(OrgChem,N,–,–), B19(InorgChem,N,–,–) | 2/3 | – | Special | same parent Chem ✓ | – | – | – |
+| S7 | B2(Mech,N,–,S3), B20(Phys,L,–,S3) | 2/2 | Oversized | General | Mech⊂Phys ✓ | B20 ✓ | – | S3 both on S7 ✓ both have series ✓ |
+| S8 | B17(Chem,L,–,–), B9(Chem,–,T,–), B5(OrgChem,–,–,–), B15(OrgChem,N,–,–) | 4/4 | Oversized | Special | OrgChem⊂Chem ✓ | B17 ✓ | B9 ✓ | – |
+| S9 | B27(Mech,–,T,–), B8(Phys,–,–,–), B11(Phys,N,–,–) | 3/3 | Normal | Special | Mech⊂Phys ✓ | – | B27 ✓ | – |
+| S10 | B4(Phys,L,T,–) | 1/1 | Oversized | Special | single ✓ | B4 ✓ | B4 ✓ | – |
+
+All 28 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S8 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S8 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S2 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S6 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S4 .
+:B26 :storedOn :S4 .
+:B27 :storedOn :S9 .
+:B28 :storedOn :S5 .
+```

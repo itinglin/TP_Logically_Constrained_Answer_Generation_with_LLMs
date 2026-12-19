@@ -1,0 +1,106 @@
+
+
+## SHACL Revision Request
+
+The Rule4Shape has a pySHACL runtime error. The nested `SELECT` doesn't include `$this`, which pySHACL requires for pre-bound variables. Here is the corrected shape:
+
+```
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:capacity ?cap .
+                { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+The fix: replaced the nested `SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf` + `FILTER(?shelf = $this)` with a simpler `SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this }` that doesn't need a GROUP BY and correctly references the pre-bound `$this`.
+
+## Re-verification of my assignment
+
+| Shelf | Cap | Size | Coll | Books | Topic check | Rule 5 | Rule 6 | Rule 7 |
+|-------|-----|------|------|-------|-------------|--------|--------|--------|
+| S1 | 2 | Oversized | Special | B4(Mech,L,rare), B19(Opt,N,rare) | Mech&Opt→Physics ✓ | B4 Large→Oversized ✓ | B4,B19 rare→Special ✓ | — |
+| S2 | 3 | Normal | General | B14(Mech,S3), B18(Phy,S3), B21(Phy,S3) | Mech&Phy→Physics ✓ | — | — | S3 together, all series ✓ |
+| S3 | 2 | Normal | — | B3(Phy), B10(Phy) | same ✓ | — | — | — |
+| S4 | 4 | Oversized | — | B1(Ch,L), B2(InCh,L), B13(Ch,L), B5(Ch) | all→Chemistry ✓ | all Large→Oversized ✓ | — | — |
+| S5 | 3 | Normal | Special | B9(Bio,rare,S1), B23(Bio,S1), B26(Bio,S1) | same ✓ | — | B9 rare→Special ✓ | S1 together, all series ✓ |
+| S6 | 1 | Normal | General | B15(Phy) | single ✓ | — | — | — |
+| S7 | 4 | Oversized | Special | B16(Bio,L), B24(Gen), B28(MB), B29(MB,rare) | all→Biology ✓ | B16 Large→Oversized ✓ | B29 rare→Special ✓ | — |
+| S8 | 3 | Normal | General | B6(Ch), B7(Ch), B8(InCh) | all→Chemistry ✓ | — | — | — |
+| S9 | 3 | Normal | Special | B11(OCh,rare,S2), B12(InCh,S2), B25(Ch,S2) | all→Chemistry ✓ | — | B11 rare→Special ✓ | S2 together, all series ✓ |
+| S10 | 4 | Normal | General | B20(Ch), B22(OCh), B27(OCh) | all→Chemistry ✓ | — | — | — |
+| S11 | 1 | Normal | — | B17(Phy) | single ✓ | — | — | — |
+
+All 29 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S6 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S11 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S7 .
+```

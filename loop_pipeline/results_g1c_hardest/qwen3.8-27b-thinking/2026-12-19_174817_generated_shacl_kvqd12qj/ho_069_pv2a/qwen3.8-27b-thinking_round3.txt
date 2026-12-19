@@ -1,0 +1,110 @@
+
+
+## SHACL Revision Request
+
+The SHACL runtime error is in **Rule4Shape**. The nested SELECT does not include `$this` in its SELECT clause, which pySHACL requires. The offending query:
+
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+```
+
+**Suggested fix** — count books directly on `$this` without a nested sub-select over all shelves:
+
+```turtle
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:capacity ?cap .
+                { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+This is a SHACL bug, not a violation of any rule by my placement.
+
+## Re-verification (shelf by shelf)
+
+| Shelf | Books | Topics (top-level) | Cap | Large→Oversized | Rare→Special | Series |
+|-------|-------|--------------------|-----|-----------------|--------------|--------|
+| S1 (6, Ov, Sp) | B1,B3,B5,B10,B15,B19 | Chemistry ✓ | 6/6 ✓ | B3,B19 Large→Ov ✓ | B10,B19 rare→Sp ✓ | none ✓ |
+| S2 (5, Sp) | B6,B11,B17,B23,B28 | Physics ✓ | 5/5 ✓ | – | B6,B11 rare→Sp ✓ | Ser3{B6,B11}, Ser1{B17,B23,B28} all together, all have series ✓ |
+| S3 (2, Ov) | B2,B18 | Biology ✓ | 2/2 ✓ | – | – | none ✓ |
+| S4 (4, Gen) | B8,B13,B29 | Biology ✓ | 3/4 ✓ | – | – | Ser2{B8,B13,B29} together, all have series ✓ |
+| S5 (1, Gen) | B9 | Physics ✓ | 1/1 ✓ | – | – | none ✓ |
+| S6 (2, Gen) | B4,B7 | Physics ✓ | 2/2 ✓ | – | – | none ✓ |
+| S7 (1) | B25 | Physics ✓ | 1/1 ✓ | – | – | none ✓ |
+| S8 (2, Ov, Gen) | B20,B27 | Biology ✓ | 2/2 ✓ | – | – | none ✓ |
+| S9 (3, Ov, Gen) | B14,B16,B24 | Chemistry ✓ | 3/3 ✓ | – | – | Ser4{B14,B16,B24} together, all have series ✓ |
+| S10 (4, Ov, Sp) | B12,B21,B22,B26 | Biology ✓ | 4/4 ✓ | B21,B22 Large→Ov ✓ | – | none ✓ |
+
+All 29 books assigned exactly once. All 9 rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S6 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S6 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S1 .
+:B16 :storedOn :S9 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S3 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S8 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S9 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S2 .
+:B29 :storedOn :S4 .
+```

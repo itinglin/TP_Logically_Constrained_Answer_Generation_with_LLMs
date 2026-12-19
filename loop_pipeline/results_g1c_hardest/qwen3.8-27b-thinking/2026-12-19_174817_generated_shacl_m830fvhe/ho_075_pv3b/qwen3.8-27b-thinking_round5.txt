@@ -1,0 +1,111 @@
+
+
+**SHACL Revision Request:**
+
+The `bs:Rule4Shape` SPARQL constraint has a bug. The nested `SELECT` does not include the pre-bound variable `$this`, causing pySHACL to reject the shape:
+
+```
+pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query.
+Don't forget to include variable `$this` in your SELECT arguments.
+```
+
+The buggy fragment:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+```
+
+**Suggested fix** (include `$this` in the nested SELECT and filter inside):
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+---
+
+Now re-verifying my assignment shelf by shelf:
+
+| Shelf | Books | Cap | Topic family | Large→Oversized | Rare→Special | Series |
+|-------|-------|-----|-------------|-----------------|--------------|--------|
+| S1 (3, —, —) | B19(Phys), B26(Opt), B32(Phys) | 3≤3 ✓ | Physics ✓ | none ✓ | none ✓ | none ✓ |
+| S2 (1, O, Gen) | B18(Gen,L) | 1≤1 ✓ | single ✓ | L→O ✓ | none ✓ | none ✓ |
+| S3 (4, —, Sp) | B21(Mech,R), B1(Mech), B5(Opt), B7(Mech) | 4≤4 ✓ | Physics ✓ | none ✓ | R→Sp ✓ | none ✓ |
+| S4 (3, O, —) | B4(Gen,S1), B8(MB,L,S1), B17(MB,S1) | 3≤3 ✓ | Biology ✓ | L→O ✓ | none ✓ | S1 together ✓ |
+| S5 (3, —, Gen) | B11(Ch,S2), B12(OC,S2), B16(IC,S2) | 3≤3 ✓ | Chemistry ✓ | none ✓ | none ✓ | S2 together ✓ |
+| S6 (4, —, Gen) | B9(Ch), B23(IC), B28(OC), B30(Ch) | 4≤4 ✓ | Chemistry ✓ | none ✓ | none ✓ | none ✓ |
+| S7 (4, —, Gen) | B10(Gen), B13(MB), B20(Gen), B25(Gen) | 4≤4 ✓ | Biology ✓ | none ✓ | none ✓ | none ✓ |
+| S8 (2, O, Sp) | B22(Opt,L), B29(Mech,L,R) | 2≤2 ✓ | Physics ✓ | L→O ✓ | R→Sp ✓ | none ✓ |
+| S9 (2, —, Sp) | B14(OC,R), B27(OC) | 2≤2 ✓ | Chemistry ✓ | none ✓ | R→Sp ✓ | none ✓ |
+| S10 (2, O, Gen) | B6(OC,L), B24(IC,L) | 2≤2 ✓ | Chemistry ✓ | L→O ✓ | none ✓ | none ✓ |
+| S11 (3, —, Sp) | B3(Mech,S3), B15(Mech,R,S3), B31(Opt,S3) | 3≤3 ✓ | Physics ✓ | none ✓ | R→Sp ✓ | S3 together ✓ |
+| S12 (1, —, Sp) | B2(OC,R) | 1≤1 ✓ | single ✓ | none ✓ | R→Sp ✓ | none ✓ |
+
+All 32 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S7 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S5 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S6 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S1 .
+:B27 :storedOn :S9 .
+:B28 :storedOn :S6 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S6 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S1 .
+```

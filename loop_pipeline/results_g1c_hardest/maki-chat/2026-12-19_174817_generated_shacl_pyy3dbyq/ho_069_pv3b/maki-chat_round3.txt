@@ -1,0 +1,224 @@
+I will provide the corrected SHACL query for the Rule 3 shape to fix the runtime error, and re-verify the placement.
+
+**SHACL Revision Request:**
+The SHACL query for `lib:Rule3Shape` has a syntax error: `All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.`
+
+The problematic part is:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+This is in Rule 4, not Rule 3. Let me re-read the error. The error message is generic for pySHACL SPARQL constraints. Let's look at Rule 3's query.
+
+Rule 3 Query:
+```sparql
+PREFIX lib: <http://example.org/library#>
+SELECT $this WHERE {
+    ?b1 lib:storedOn $this .
+    ?b2 lib:storedOn $this .
+    ?b1 lib:bookTopic ?t1 .
+    ?b2 lib:bookTopic ?t2 .
+    FILTER (?b1 != ?b2)
+    # Check if topics are NOT compatible
+    # Compatible if: same, one is parent of other, or same parent
+    # We need to find if they are NOT compatible
+    # Get top-level topic for each
+    {
+        # t1 is top-level of t1
+        ?t1 lib:parentTopic* ?top1 .
+        # t2 is top-level of t2
+        ?t2 lib:parentTopic* ?top2 .
+        # If top1 != top2, they are not compatible
+        FILTER (?top1 != ?top2)
+    }
+    UNION
+    {
+        # If one is parent of the other, they are compatible
+        # If they have the same parent, they are compatible
+        # If they are the same, they are compatible
+        # So NOT compatible means:
+        # - Not same
+        # - Not one parent of other
+        # - Not same parent
+        FILTER (?t1 != ?t2)
+        FILTER NOT EXISTS { ?t1 lib:parentTopic* ?t2 }
+        FILTER NOT EXISTS { ?t2 lib:parentTopic* ?t1 }
+        # Check if they have the same parent
+        OPTIONAL { ?t1 lib:parentTopic ?p1 }
+        OPTIONAL { ?t2 lib:parentTopic ?p2 }
+        FILTER (
+            (!BOUND(?p1) && !BOUND(?p2)) ||
+            (BOUND(?p1) && BOUND(?p2) && ?p1 != ?p2) ||
+            (!BOUND(?p1) && BOUND(?p2)) ||
+            (BOUND(?p1) && !BOUND(?p2))
+        )
+    }
+}
+```
+
+The logic in Rule 3 is also flawed conceptually (it tries to prove incompatibility in two branches which might overlap or miss cases), but the *error* reported is a pySHACL parsing error.
+Actually, looking at Rule 4:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+Here `?s` is selected in the sub-query, but `$this` is pre-bound. In pySHACL, when you use a pre-bound variable in a SPARQL constraint, it is available in the main query. However, the sub-query `SELECT ?s ...` does not expose `?s` to the outer scope in the way a standard sub-query does if it's not a correlated sub-query properly formed or if the engine requires the pre-bound variable to be in the SELECT of the *main* query or handled differently.
+Actually, the standard way to write this in pySHACL SHACL-SPARQL is to use `$this` directly in the main query pattern.
+
+Let's look at the error again: "All potentially pre-bound variables must be selected from a nested SELECT query."
+This usually happens when you have a sub-query `SELECT ?var ...` and you try to use `$this` in the outer filter, but the sub-query doesn't select `$this` (which is impossible as it's a parameter) or the correlation isn't established.
+In Rule 4, `?s` is the variable for the shelf. `$this` is the shelf being validated.
+The pattern `?b lib:storedOn ?s` inside the sub-query binds `?s` to *any* shelf. Then `FILTER (?s = $this)` filters for the current shelf. This is a valid SPARQL pattern *if* the engine supports it. PySHACL might be stricter.
+
+However, the user says "This is an error in the SHACL itself... request one now and give this error."
+I will request a revision for the SHACL to fix the syntax error in `lib:Rule4Shape` (and potentially `lib:Rule3Shape` if it has similar issues, though the error message specifically points to the nested select issue which is prominent in Rule 4).
+
+Actually, I just need to output the mapping and the turtle. The "request" is part of the instruction "If you may request a SHACL revision, request one now and give this error." I will include the request in the text before the final block.
+
+**Re-verification of the Assignment:**
+
+My previous assignment was:
+- **S1** (Cap 6, Special, Oversized): B1, B3, B5, B10, B15, B19 (Chemistry)
+- **S2** (Cap 5, Special, Normal): B6, B11, B17, B23, B28 (Physics, Series1+3)
+- **S3** (Cap 2, General, Oversized): B2, B21 (Biology)
+- **S4** (Cap 4, General, Normal): B14, B16, B24 (Chemistry, Series4)
+- **S5** (Cap 1, General, Normal): B18 (Biology)
+- **S6** (Cap 2, General, Normal): B20, B26 (Biology)
+- **S7** (Cap 1, General, Normal): B27 (Biology)
+- **S8** (Cap 2, General, Oversized): B12, B22 (Biology)
+- **S9** (Cap 3, General, Oversized): B8, B13, B29 (Biology, Series2)
+- **S10** (Cap 4, Special, Oversized): B4, B7, B9, B25 (Physics)
+
+Let's double check Rule 3 (Topic Compatibility) for each shelf:
+- **S1**: B1(Chem), B3(InorgChem), B5(OrgChem), B10(Chem), B15(InorgChem), B19(OrgChem). All have parent Chemistry. Compatible.
+- **S2**: B6(Optics), B11(Physics), B17(Mechanics), B23(Optics), B28(Optics).
+  - Optics parent Physics.
+  - Mechanics parent Physics.
+  - Physics parent null (top-level).
+  - Are Optics and Mechanics compatible?
+    - Rule 9: "Two topics have the same top-level topic if they are the same topic, one is the parent of the other, or they have the same parent."
+    - Optics parent is Physics.
+    - Mechanics parent is Physics.
+    - They have the same parent (Physics). So they are compatible.
+    - Physics and Optics: Physics is parent of Optics. Compatible.
+    - So all are compatible.
+- **S3**: B2(Genetics), B21(MolBio).
+  - Genetics parent Biology.
+  - MolBio parent Biology.
+  - Same parent. Compatible.
+- **S4**: B14(OrgChem), B16(OrgChem), B24(InorgChem).
+  - All Chemistry subtopics. Compatible.
+- **S5**: B18(Biology). Single book. Compatible.
+- **S6**: B20(Biology), B26(MolBio).
+  - Biology is top-level.
+  - MolBio parent Biology.
+  - One is parent of the other. Compatible.
+- **S7**: B27(Biology). Single book. Compatible.
+- **S8**: B12(MolBio), B22(Genetics).
+  - Same parent Biology. Compatible.
+- **S9**: B8(MolBio), B13(Genetics), B29(Biology).
+  - MolBio parent Bio. Genetics parent Bio. Bio is top.
+  - Compatible.
+- **S10**: B4(Optics), B7(Physics), B9(Optics), B25(Physics).
+  - Optics parent Physics.
+  - Physics is top.
+  - Compatible.
+
+Rule 4 (Capacity):
+- S1: 6 books, Cap 6. OK.
+- S2: 5 books, Cap 5. OK.
+- S3: 2 books, Cap 2. OK.
+- S4: 3 books, Cap 4. OK.
+- S5: 1 book, Cap 1. OK.
+- S6: 2 books, Cap 2. OK.
+- S7: 1 book, Cap 1. OK.
+- S8: 2 books, Cap 2. OK.
+- S9: 3 books, Cap 3. OK.
+- S10: 4 books, Cap 4. OK.
+
+Rule 5 (Large books on Oversized shelves):
+- Large Books: B3, B19, B21, B22.
+- B3 on S1 (Oversized). OK.
+- B19 on S1 (Oversized). OK.
+- B21 on S3 (Oversized). OK.
+- B22 on S8 (Oversized). OK.
+
+Rule 6 (Rare books on Special shelves):
+- Rare Books: B10, B19, B6, B11.
+- B10 on S1 (Special). OK.
+- B19 on S1 (Special). OK.
+- B6 on S2 (Special). OK.
+- B11 on S2 (Special). OK.
+
+Rule 7 (Series books together, and shelf purity):
+- Series1: B17, B23, B28. All on S2. OK.
+- Series2: B8, B13, B29. All on S9. OK.
+- Series3: B6, B11. All on S2. OK.
+- Series4: B14, B16, B24. All on S4. OK.
+- Shelf Purity:
+  - S2 holds Series1 and Series3 books. All books on S2 have a series. OK.
+  - S9 holds Series2 books. All books on S9 have a series. OK.
+  - S4 holds Series4 books. All books on S4 have a series. OK.
+  - Other shelves hold no series books. OK.
+
+The assignment is valid.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S1 .
+:B6 :storedOn :S2 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S10 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S8 .
+:B13 :storedOn :S9 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S1 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S5 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S10 .
+:B26 :storedOn :S6 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S2 .
+:B29 :storedOn :S9 .
+```

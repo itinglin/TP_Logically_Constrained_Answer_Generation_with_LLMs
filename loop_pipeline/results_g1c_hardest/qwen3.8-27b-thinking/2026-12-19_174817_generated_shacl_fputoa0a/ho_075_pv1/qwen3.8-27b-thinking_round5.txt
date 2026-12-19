@@ -1,0 +1,108 @@
+
+
+## SHACL Revision Request
+
+**Error:** `[SHACL runtime error] All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.`
+
+**Location:** `bs:Rule4Shape`, the SPARQL constraint for Rule 4 (shelf capacity).
+
+**Problem:** The nested `SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf` does not include `$this` in its SELECT clause, but `$this` is referenced in the outer `FILTER(?shelf = $this)`. pySHACL requires all pre-bound variables to appear in the SELECT of any nested query.
+
+**Requested fix — replace the Rule 4 SPARQL with:**
+
+```sparql
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+
+This directly counts books on `$this` without a nested query over all shelves, eliminating the pre-bound-variable issue.
+
+---
+
+## Re-verification (shelf by shelf)
+
+| Shelf | Books | Capacity | Topic group | Size rule | Collection rule | Series rule |
+|-------|-------|----------|-------------|-----------|-----------------|-------------|
+| S1 (3, Normal) | B11(Chem,S2), B12(OrgChem,S2), B16(InorgChem,S2) | 3≤3 ✓ | Chemistry ✓ | no Large ✓ | no rare ✓ | all S2, all series ✓ |
+| S2 (1, Oversized, Gen) | B18(Gen,Large) | 1≤1 ✓ | Biology ✓ | Large→Oversized ✓ | no rare ✓ | no series ✓ |
+| S3 (4, Special) | B19(Phys), B21(Mech,rare), B26(Opt), B32(Phys) | 4≤4 ✓ | Physics ✓ | no Large ✓ | rare→Special ✓ | no series ✓ |
+| S4 (3, Oversized) | B4(Gen,S1), B8(MolBio,Large,S1), B17(MolBio,S1) | 3≤3 ✓ | Biology ✓ | Large→Oversized ✓ | no rare ✓ | all S1, all series ✓ |
+| S5 (3, Gen) | B1(Mech), B5(Opt), B7(Mech) | 3≤3 ✓ | Physics ✓ | no Large ✓ | no rare ✓ | no series ✓ |
+| S6 (4, Gen) | B9(Chem), B23(InorgChem), B27(OrgChem), B28(OrgChem) | 4≤4 ✓ | Chemistry ✓ | no Large ✓ | no rare ✓ | no series ✓ |
+| S7 (4, Gen) | B10(Gen), B13(MolBio), B20(Gen), B25(Gen) | 4≤4 ✓ | Biology ✓ | no Large ✓ | no rare ✓ | no series ✓ |
+| S8 (2, Oversized, Special) | B22(Opt,Large), B29(Mech,Large,rare) | 2≤2 ✓ | Physics ✓ | Large→Oversized ✓ | rare→Special ✓ | no series ✓ |
+| S9 (2, Normal, Special) | B2(OrgChem,rare), B14(OrgChem,rare) | 2≤2 ✓ | same topic ✓ | no Large ✓ | rare→Special ✓ | no series ✓ |
+| S10 (2, Oversized, Gen) | B6(OrgChem,Large), B24(InorgChem,Large) | 2≤2 ✓ | Chemistry ✓ | Large→Oversized ✓ | no rare ✓ | no series ✓ |
+| S11 (3, Special) | B3(Mech,S3), B15(Mech,rare,S3), B31(Opt,S3) | 3≤3 ✓ | Physics ✓ | no Large ✓ | rare→Special ✓ | all S3, all series ✓ |
+| S12 (1, Normal, Special) | B30(Chem) | 1≤1 ✓ | Chemistry ✓ | no Large ✓ | no rare ✓ | no series ✓ |
+
+All 32 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S5 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S6 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S7 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S3 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S6 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S6 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S12 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S3 .
+```

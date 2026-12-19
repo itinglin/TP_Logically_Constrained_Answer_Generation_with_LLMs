@@ -1,0 +1,150 @@
+The SHACL error is a bug in the Rule 3 SHACL shape's SPARQL query — the nested `SELECT` does not include `$this` in its `SELECT` clause, which pySHACL requires. This is not a problem with my placements.
+
+**SHACL revision request:**
+In `lib:Rule3Shape`, the inner nested query:
+```
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+```
+is fine, but the outer query in Rule 3 uses `$this` inside a `UNION` branch that is not wrapped in a nested SELECT. The actual error message ("All potentially pre-bound variables must be selected from a nested SELECT query") arises because pySHACL requires that whenever a nested `SELECT` is used, `$this` must be selected there. In Rule 3, the query does not have a nested SELECT at all in the failing branch, so the issue is that the query structure with `$this` inside `FILTER NOT EXISTS` / `UNION` is not supported. Please rewrite `lib:Rule3Shape` to compute topic compatibility without using `$this` inside nested subqueries, e.g., by selecting `$this` directly in the main `SELECT` and using `FILTER` with `MINUS`/`FILTER NOT EXISTS` that do not require nested SELECTs.
+
+Now let me re-verify my placements against all rules using the problem values:
+
+**Books and their properties:**
+- B1: MolBio, Series1
+- B2: Mechanics, rare
+- B3: OrgChem, Large
+- B4: Optics
+- B5: Physics, Series4
+- B6: OrgChem
+- B7: InorgChem
+- B8: Optics, rare, Series4
+- B9: MolBio, Series1
+- B10: Optics
+- B11: Optics
+- B12: OrgChem, rare
+- B13: MolBio
+- B14: OrgChem
+- B15: Chemistry
+- B16: OrgChem, Large
+- B17: Genetics
+- B18: Mechanics, rare, Series3
+- B19: Genetics, Large, Series2
+- B20: Biology, Series2
+- B21: OrgChem, Large
+- B22: Chemistry, Large
+- B23: Chemistry, Large
+- B24: OrgChem
+- B25: Optics, Series4
+- B26: Physics, Series3
+- B27: Chemistry
+- B28: Chemistry, rare
+- B29: Chemistry, rare
+- B30: Physics
+
+**Shelves:**
+- S1: cap 4, Oversized, Special
+- S2: cap 5, Special
+- S3: cap 1, Oversized, Special
+- S4: cap 2, Special
+- S5: cap 3, Oversized
+- S6: cap 2, Special
+- S7: cap 2, Oversized, General
+- S8: cap 5, Special
+- S9: cap 5, Oversized, Special
+- S10: cap 1, Oversized
+
+**My assignment check:**
+
+S1 (cap4, Oversized, Special): B1(MolBio,S1), B9(MolBio,S1), B19(Genetics,Large,S2), B20(Biology,S2)
+- Topics: MolBio, MolBio, Genetics, Biology — all top-level Biology ✓
+- B19 Large → S1 Oversized ✓
+- Series: S1={B1,B9} together ✓; S2={B19,B20} together ✓; all books on S1 have series ✓
+- Count 4 ≤ 4 ✓
+
+S2 (cap5, Normal, Special): B5(Physics,S4), B8(Optics,rare,S4), B25(Optics,S4), B18(Mechanics,rare,S3), B26(Physics,S3)
+- Topics: Physics, Optics, Optics, Mechanics, Physics — all top-level Physics ✓
+- All Normal size ✓
+- Rare B8,B18 → S2 Special ✓
+- Series: S4={B5,B8,B25} together ✓; S3={B18,B26} together ✓; all have series ✓
+- Count 5 ≤ 5 ✓
+
+S3 (cap1, Oversized, Special): B6(OrgChem) — count 1 ≤ 1 ✓, no series, no large, no rare ✓
+
+S4 (cap2, Normal, Special): B13(MolBio), B17(Genetics) — top-level Biology ✓, count 2 ≤ 2 ✓
+
+S5 (cap3, Oversized, General): B21(OrgChem,Large), B22(Chem,Large), B23(Chem,Large) — top-level Chemistry ✓, Large→Oversized ✓, count 3 ≤ 3 ✓
+
+S6 (cap2, Normal, Special): B7(InorgChem), B14(OrgChem) — top-level Chemistry ✓, count 2 ≤ 2 ✓
+
+S7 (cap2, Oversized, General): B15(Chem), B24(OrgChem) — top-level Chemistry ✓, count 2 ≤ 2 ✓
+
+S8 (cap5, Normal, Special): B2(Mech,rare), B4(Opt), B10(Opt), B11(Opt), B30(Phys) — top-level Physics ✓, rare→Special ✓, count 5 ≤ 5 ✓
+
+S9 (cap5, Oversized, Special): B3(OrgChem,Large), B16(OrgChem,Large), B12(OrgChem,rare), B28(Chem,rare), B29(Chem,rare) — top-level Chemistry ✓, Large→Oversized ✓, rare→Special ✓, count 5 ≤ 5 ✓
+
+S10 (cap1, Oversized, General): B27(Chem) — count 1 ≤ 1 ✓
+
+All 30 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S1 .
+lib:B2 :storedOn lib:S8 .
+lib:B3 :storedOn lib:S9 .
+lib:B4 :storedOn lib:S8 .
+lib:B5 :storedOn lib:S2 .
+lib:B6 :storedOn lib:S3 .
+lib:B7 :storedOn lib:S6 .
+lib:B8 :storedOn lib:S2 .
+lib:B9 :storedOn lib:S1 .
+lib:B10 :storedOn lib:S8 .
+lib:B11 :storedOn lib:S8 .
+lib:B12 :storedOn lib:S9 .
+lib:B13 :storedOn lib:S4 .
+lib:B14 :storedOn lib:S6 .
+lib:B15 :storedOn lib:S7 .
+lib:B16 :storedOn lib:S9 .
+lib:B17 :storedOn lib:S4 .
+lib:B18 :storedOn lib:S2 .
+lib:B19 :storedOn lib:S1 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S5 .
+lib:B22 :storedOn lib:S5 .
+lib:B23 :storedOn lib:S5 .
+lib:B24 :storedOn lib:S7 .
+lib:B25 :storedOn lib:S2 .
+lib:B26 :storedOn lib:S2 .
+lib:B27 :storedOn lib:S10 .
+lib:B28 :storedOn lib:S9 .
+lib:B29 :storedOn lib:S9 .
+lib:B30 :storedOn lib:S8 .
+```

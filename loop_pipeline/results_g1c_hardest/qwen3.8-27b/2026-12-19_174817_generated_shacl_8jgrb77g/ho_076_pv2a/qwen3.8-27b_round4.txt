@@ -1,0 +1,101 @@
+The reported problem is a SHACL runtime error in the shape itself, not a violation of any rule by my answer graph.
+
+**SHACL revision request:**
+
+The `Rule4Shape` `sh:select` query is:
+```
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+pySHACL rejects it because the nested `SELECT ?shelf (COUNT(?b) AS ?count) ...` does not include the pre-bound variable `$this`, violating the rule that all pre-bound variables must be selected from a nested SELECT.
+
+Suggested fix — count directly per `$this` so `$this` is the only variable selected:
+```
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+
+My placements are logically valid; I re-verified them shelf by shelf:
+
+- S1 (cap4, Oversized, Special): B6(OrgChem), B12(OrgChem,rare), B28(Chem,rare), B29(Chem,rare) → 4/4, Chemistry, rare→Special ✓
+- S2 (cap5, Normal, Special): B5(Physics,S4), B8(Optics,rare,S4), B18(Mech,rare,S3), B25(Optics,S4), B26(Physics,S3) → 5/5, Physics, all series books, rare→Special ✓
+- S3 (cap1, Oversized, Special): B24(OrgChem) → 1/1, Chemistry ✓
+- S4 (cap2, Normal, Special): B1(MolBio,S1), B9(MolBio,S1) → 2/2, Biology, all series ✓
+- S5 (cap3, Oversized, General): B7(InorgChem), B14(OrgChem), B15(Chem) → 3/3, Chemistry, no rare, no series ✓
+- S6 (cap2, Normal, Special): B13(MolBio), B17(Genetics) → 2/2, Biology ✓
+- S7 (cap2, Oversized, General): B19(Genetics,Large,S2), B20(Biology,S2) → 2/2, Biology, all series, Large→Oversized ✓
+- S8 (cap5, Normal, Special): B2(Mech,rare), B4(Optics), B10(Optics), B11(Optics), B30(Physics) → 5/5, Physics, rare→Special ✓
+- S9 (cap5, Oversized, Special): B3(OrgChem,Large), B16(OrgChem,Large), B21(OrgChem,Large), B22(Chem,Large), B23(Chem,Large) → 5/5, Chemistry, Large→Oversized ✓
+- S10 (cap1, Oversized, General): B27(Chem) → 1/1, Chemistry ✓
+
+All books assigned exactly once; Rules 1–7 and 9 all satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1  ex:storedOn ex:S4 .
+ex:B2  ex:storedOn ex:S8 .
+ex:B3  ex:storedOn ex:S9 .
+ex:B4  ex:storedOn ex:S8 .
+ex:B5  ex:storedOn ex:S2 .
+ex:B6  ex:storedOn ex:S1 .
+ex:B7  ex:storedOn ex:S5 .
+ex:B8  ex:storedOn ex:S2 .
+ex:B9  ex:storedOn ex:S4 .
+ex:B10 ex:storedOn ex:S8 .
+ex:B11 ex:storedOn ex:S8 .
+ex:B12 ex:storedOn ex:S1 .
+ex:B13 ex:storedOn ex:S6 .
+ex:B14 ex:storedOn ex:S5 .
+ex:B15 ex:storedOn ex:S5 .
+ex:B16 ex:storedOn ex:S9 .
+ex:B17 ex:storedOn ex:S6 .
+ex:B18 ex:storedOn ex:S2 .
+ex:B19 ex:storedOn ex:S7 .
+ex:B20 ex:storedOn ex:S7 .
+ex:B21 ex:storedOn ex:S9 .
+ex:B22 ex:storedOn ex:S9 .
+ex:B23 ex:storedOn ex:S9 .
+ex:B24 ex:storedOn ex:S3 .
+ex:B25 ex:storedOn ex:S2 .
+ex:B26 ex:storedOn ex:S2 .
+ex:B27 ex:storedOn ex:S10 .
+ex:B28 ex:storedOn ex:S1 .
+ex:B29 ex:storedOn ex:S1 .
+ex:B30 ex:storedOn ex:S8 .
+```

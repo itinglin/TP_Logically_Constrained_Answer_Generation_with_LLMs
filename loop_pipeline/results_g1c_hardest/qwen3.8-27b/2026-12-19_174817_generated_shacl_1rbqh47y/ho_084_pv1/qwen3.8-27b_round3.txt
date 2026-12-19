@@ -1,0 +1,117 @@
+The SHACL error is in `Rule4Shape`. The query uses `$this` in a `FILTER` but does not include it in the `SELECT` clause of the nested query, or rather, the structure of the nested query prevents `$this` from being properly bound to the outer scope in the way pySHACL requires.
+
+Here is the revised SHACL shape for `Rule4Shape` that fixes the error:
+
+```turtle
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { 
+                    SELECT ?shelf (COUNT(?b) AS ?count) WHERE { 
+                        ?b ex:storedOn ?shelf 
+                    } GROUP BY ?shelf 
+                }
+                FILTER (?shelf = $this)
+                $this ex:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+```
+*Correction*: The error message says "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." This implies that `$this` needs to be in the SELECT of the nested query.
+
+Let's try this revision for `Rule4Shape`:
+
+```turtle
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { 
+                    SELECT $this (COUNT(?b) AS ?count) WHERE { 
+                        $this ex:capacity ?cap .
+                        ?b ex:storedOn $this 
+                    } GROUP BY $this 
+                }
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+This version binds `$this` directly in the nested SELECT and groups by it, which should satisfy pySHACL.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S12 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S2 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S12 .
+:B6 :storedOn :S11 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S10 .
+:B10 :storedOn :S8 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S2 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S12 .
+:B17 :storedOn :S10 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S4 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S11 .
+:B26 :storedOn :S1 .
+:B27 :storedOn :S3 .
+:B28 :storedOn :S4 .
+:B29 :storedOn :S3 .
+:B30 :storedOn :S5 .
+:B31 :storedOn :S7 .
+```

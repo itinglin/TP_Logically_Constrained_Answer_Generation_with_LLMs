@@ -1,0 +1,104 @@
+
+
+## SHACL Revision Request
+
+The error is in `bs:Rule4Shape`. The inner `SELECT` subquery does not include `$this` in its projection, so pySHACL rejects the shape. Here is the corrected SPARQL for that shape:
+
+```
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+                $this bs:capacity ?cap .
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+The fix: the subquery now selects `$this` directly (counting books stored on `$this`), making the variable available in the outer pattern.
+
+## Re-verification (shelf by shelf)
+
+| Shelf | Books | #/Cap | Size | Coll | Top-level topic check | Large→Oversized | Rare→Special | Series |
+|-------|-------|-------|------|------|-----------------------|-----------------|--------------|--------|
+| S1 | B18(Bio,L,S1), B22(Gen,L,S1), B1(Bio,L,S4), B21(Bio,S4) | 4/4 | Oversized | Special | Bio/Gen: Gen⊂Bio ✓ | B18,B22,B1 ✓ | B18 ✓ | S1:{B18,B22}✓ S4:{B1,B21}✓ all have series ✓ |
+| S2 | B13(Mech,L) | 1/1 | Oversized | — | single ✓ | B13 ✓ | — | — |
+| S3 | B10(Bio,S2), B12(MolBio,S2), B24(Gen,S2) | 3/3 | Normal | Special | MolBio⊂Bio, Gen⊂Bio ✓ | — | — | S2 all on S3 ✓ all have series ✓ |
+| S4 | B7(Phys,rare), B25(Opt,rare), B26(Mech,rare), B6(Phys) | 4/4 | Normal | Special | Opt⊂Phys, Mech⊂Phys ✓ | — | B7,B25,B26 ✓ | — |
+| S5 | B3(Gen), B14(Bio,L), B23(Gen,rare), B28(Gen,L) | 4/4 | Oversized | Special | Gen⊂Bio ✓ | B14,B28 ✓ | B23 ✓ | — |
+| S6 | B16(OrgChem), B19(InorgChem) | 2/3 | — | Special | OrgChem⊂Chem, InorgChem⊂Chem, same parent ✓ | — | — | — |
+| S7 | B2(Mech,S3), B20(Phys,L,S3) | 2/2 | Oversized | General | Mech⊂Phys ✓ | B20 ✓ | — | S3 both on S7 ✓ both have series ✓ |
+| S8 | B17(Chem,L), B9(Chem,rare), B5(OrgChem), B15(OrgChem) | 4/4 | Oversized | Special | OrgChem⊂Chem ✓ | B17 ✓ | B9 ✓ | — |
+| S9 | B27(Mech,rare), B8(Phys), B11(Phys) | 3/3 | Normal | Special | Mech⊂Phys ✓ | — | B27 ✓ | — |
+| S10 | B4(Phys,L,rare) | 1/1 | Oversized | Special | single ✓ | B4 ✓ | B4 ✓ | — |
+
+All 28 books placed exactly once. All rules 1–9 satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S8 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S8 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S2 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S6 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S4 .
+:B26 :storedOn :S4 .
+:B27 :storedOn :S9 .
+:B28 :storedOn :S5 .
+```

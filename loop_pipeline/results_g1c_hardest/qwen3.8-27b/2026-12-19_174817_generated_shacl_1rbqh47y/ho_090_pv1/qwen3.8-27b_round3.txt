@@ -1,0 +1,140 @@
+Looking at the error, this is a SHACL runtime error in the `Rule4Shape` SPARQL query itself. The query uses `$this` in a FILTER clause but doesn't select it in the nested SELECT.
+
+The problematic query is:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+
+The `$this` variable is used in the FILTER but the nested SELECT only selects `?shelf` and `?count`, not `$this`. This is a bug in the SHACL shape definition.
+
+**SHACL revision request:**
+
+The `Rule4Shape` SPARQL query needs to be fixed. The issue is that `$this` must be available in the outer scope, but the way the query is structured, the FILTER references `$this` which isn't properly bound.
+
+A corrected version would be:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    BIND (COUNT(DISTINCT ?b) AS ?count)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+Or alternatively, using a subquery properly:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+The key fix is to include `$this` in the GROUP BY and SELECT of the nested query.
+
+Now, let me verify my answer graph is correct by re-checking all rules:
+
+**S1** (cap 4, Oversized, Special): B18, B22, B1, B21
+- Topics: Biology, Genetics, Biology, Biology → all Biology top-level ✓
+- B18 Large, B22 Large, B1 Large → all on Oversized ✓
+- B18 rare → Special ✓
+- Series1: B18,B22 together; Series4: B1,B21 together ✓
+- 4/4 capacity ✓
+
+**S2** (cap 1, Oversized, no collection): B17
+- Chemistry ✓, B17 Large → Oversized ✓, not rare ✓, 1/1 ✓
+
+**S3** (cap 3, Normal, Special): B10, B12, B24
+- Biology, MolecularBiology, Genetics → all Biology ✓
+- All Normal size ✓, no rare ✓, all Series2 ✓, 3/3 ✓
+
+**S4** (cap 4, Normal, Special): B27, B6, B8, B11
+- Mechanics, Physics, Physics, Physics → all Physics ✓
+- All Normal ✓, B27 rare → Special ✓, no series ✓, 4/4 ✓
+
+**S5** (cap 4, Oversized, Special): B14, B28, B23, B3
+- Biology, Genetics, Genetics, Genetics → all Biology ✓
+- B14, B28 Large → Oversized ✓, B23 rare → Special ✓, 4/4 ✓
+
+**S6** (cap 3, no size, Special): B16, B19
+- OrganicChemistry, InorganicChemistry → both Chemistry ✓
+- B16 Normal, B19 Normal → OK on non-oversized ✓, no rare ✓, 2/3 ✓
+
+**S7** (cap 2, Oversized, General): B2, B20
+- Mechanics, Physics → both Physics ✓
+- B20 Large → Oversized ✓, no rare ✓, both Series3 ✓, 2/2 ✓
+
+**S8** (cap 4, Oversized, Special): B13, B7, B25, B26
+- Mechanics, Physics, Optics, Mechanics → all Physics ✓
+- B13 Large → Oversized ✓, B7/B25/B26 rare → Special ✓, 4/4 ✓
+
+**S9** (cap 3, Normal, Special): B9, B5, B15
+- Chemistry, OrganicChemistry, OrganicChemistry → all Chemistry ✓
+- All Normal ✓, B9 rare → Special ✓, 3/3 ✓
+
+**S10** (cap 1, Oversized, Special): B4
+- Physics ✓, B4 Large → Oversized ✓, B4 rare → Special ✓, 1/1 ✓
+
+All 28 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S9 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S9 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S9 .
+:B16 :storedOn :S6 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S8 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S4 .
+:B28 :storedOn :S5 .
+```

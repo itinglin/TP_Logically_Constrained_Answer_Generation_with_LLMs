@@ -1,0 +1,144 @@
+The SHACL error is in `lib:Rule4Shape` (and potentially other shapes using nested SELECTs). The error `All potentially pre-bound variables must be selected from a nested SELECT query` indicates that `$this` is used in the outer query but is not included in the `SELECT` clause of the inner nested query.
+
+**SHACL Revision Request:**
+Please fix `lib:Rule4Shape` (and any other shapes with similar nested SELECT patterns like `lib:Rule3Shape` if it has the same issue, though Rule3 doesn't seem to use nested SELECTs in the same way, but Rule4 definitely does) by adding `$this` to the `SELECT` clause of the nested query.
+
+For `lib:Rule4Shape`, the current code is:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+It should be:
+```sparql
+{ SELECT $this ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s . FILTER(?s = $this) } GROUP BY ?s }
+```
+Or, more simply, since `$this` is bound in the outer scope, the nested query should select it or the filter should be inside. A standard fix for pySHACL pre-bound variables in nested selects is to ensure the variable is selected or filtered within the subquery that defines the variable's scope if it's not visible. However, the simplest fix that matches the error message is to ensure `$this` is in the SELECT list if it's used in the nested context, or to restructure so `$this` is filtered inside the nested query.
+
+Actually, the most robust fix for this specific pySHACL error is to include `$this` in the SELECT of the nested query if it's referenced, or to move the filter `FILTER(?s = $this)` inside the nested query's WHERE clause and select `$this` there.
+
+Corrected `lib:Rule4Shape` SPARQL:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s . FILTER(?s = $this) } GROUP BY ?s }
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+Note: In the nested query, `?s` is grouped. Since we filter `?s = $this` inside, `?s` will always be `$this`. The `GROUP BY ?s` will produce one row for `$this`. The outer query then checks the count.
+
+Regardless of the SHACL bug, my previous assignment was logically valid. I will re-verify it one last time to be absolutely certain.
+
+**Re-verification:**
+
+**Books:**
+*   **B1** (Physics, Std) -> S9 (Phys, Opt, Phys). S9 is Special. Cap 3.
+*   **B2** (Physics, Std) -> S10 (Mech, Phys, Phys). S10 is Special. Cap 3.
+*   **B3** (Mechanics, Std) -> S5 (Mech, Mech). S5 is Oversized, General. Cap 2.
+*   **B4** (Chemistry, Std) -> S11 (Inorg, Inorg, Chem, Chem). S11 is Oversized, Special. Cap 4.
+*   **B5** (Mechanics, Large) -> S5 (Mech, Mech). S5 is Oversized. Cap 2.
+*   **B6** (Biology, Rare) -> S8 (Bio, MolBio, MolBio). S8 is Special. Cap 3.
+*   **B7** (MolBio, Std) -> S12 (MolBio, Bio, Bio, MolBio). S12 is Oversized, General. Cap 4.
+*   **B8** (MolBio, Large) -> S12 (MolBio, Bio, Bio, MolBio). S12 is Oversized. Cap 4.
+*   **B9** (MolBio, Std) -> S8 (Bio, MolBio, MolBio). S8 is Special. Cap 3.
+*   **B10** (Chemistry, Std) -> S11 (Inorg, Inorg, Chem, Chem). S11 is Oversized, Special. Cap 4.
+*   **B11** (InorgChem, Rare) -> S4 (Inorg, Inorg). S4 is Special. Cap 2.
+*   **B12** (Biology, Large) -> S12 (MolBio, Bio, Bio, MolBio). S12 is Oversized. Cap 4.
+*   **B13** (Optics, Std) -> S9 (Phys, Opt, Phys). S9 is Special. Cap 3.
+*   **B14** (Chemistry, Std) -> S2 (Chem). S2 is General. Cap 2.
+*   **B15** (InorgChem, Rare) -> S4 (Inorg, Inorg). S4 is Special. Cap 2.
+*   **B16** (Physics, Std) -> S10 (Mech, Phys, Phys). S10 is Special. Cap 3.
+*   **B17** (MolBio, Std) -> S8 (Bio, MolBio, MolBio). S8 is Special. Cap 3.
+*   **B18** (Physics, Std) -> S6 (Phys). S6 is Special. Cap 1.
+*   **B19** (Optics, Rare) -> S9 (Phys, Opt, Phys). S9 is Special. Cap 3.
+*   **B20** (Chemistry, Series2) -> S1 (Chem, Chem). S1 is General. Cap 2.
+*   **B21** (Genetics, Large, Series3) -> S7 (Gen, Bio, Gen). S7 is Oversized, Special. Cap 3.
+*   **B22** (Biology, Series3) -> S7 (Gen, Bio, Gen). S7 is Oversized, Special. Cap 3.
+*   **B23** (Mechanics, Rare) -> S10 (Mech, Phys, Phys). S10 is Special. Cap 3.
+*   **B24** (MolBio, Series1) -> S3 (MolBio, MolBio, MolBio). S3 is Special. Cap 3.
+*   **B25** (Biology, Large) -> S12 (MolBio, Bio, Bio, MolBio). S12 is Oversized. Cap 4.
+*   **B26** (InorgChem, Std) -> S11 (Inorg, Inorg, Chem, Chem). S11 is Oversized, Special. Cap 4.
+*   **B27** (MolBio, Series1) -> S3 (MolBio, MolBio, MolBio). S3 is Special. Cap 3.
+*   **B28** (Chemistry, Series2) -> S1 (Chem, Chem). S1 is General. Cap 2.
+*   **B29** (MolBio, Series1) -> S3 (MolBio, MolBio, MolBio). S3 is Special. Cap 3.
+*   **B30** (InorgChem, Large) -> S11 (Inorg, Inorg, Chem, Chem). S11 is Oversized. Cap 4.
+*   **B31** (Genetics, Series3) -> S7 (Gen, Bio, Gen). S7 is Oversized, Special. Cap 3.
+
+**Shelf Checks:**
+*   **S1**: B20, B28. Cap 2. OK. Topics: Chem, Chem. OK. Series: S2, S2. OK.
+*   **S2**: B14. Cap 2. OK. Topics: Chem. OK.
+*   **S3**: B24, B27, B29. Cap 3. OK. Topics: MolBio, MolBio, MolBio. OK. Series: S1, S1, S1. OK.
+*   **S4**: B11, B15. Cap 2. OK. Topics: Inorg, Inorg. OK. Rare: B11, B15. Shelf Special. OK.
+*   **S5**: B3, B5. Cap 2. OK. Topics: Mech, Mech. OK. Large: B5. Shelf Oversized. OK.
+*   **S6**: B18. Cap 1. OK. Topics: Phys. OK.
+*   **S7**: B21, B22, B31. Cap 3. OK. Topics: Gen, Bio, Gen. (All Biology top-level). OK. Large: B21. Shelf Oversized. OK. Series: S3, S3, S3. OK.
+*   **S8**: B6, B9, B17. Cap 3. OK. Topics: Bio, MolBio, MolBio. (All Biology top-level). OK. Rare: B6. Shelf Special. OK.
+*   **S9**: B1, B13, B19. Cap 3. OK. Topics: Phys, Opt, Phys. (All Physics top-level). OK. Rare: B19. Shelf Special. OK.
+*   **S10**: B2, B16, B23. Cap 3. OK. Topics: Phys, Phys, Mech. (All Physics top-level). OK. Rare: B23. Shelf Special. OK.
+*   **S11**: B4, B10, B26, B30. Cap 4. OK. Topics: Chem, Chem, Inorg, Inorg. (All Chemistry top-level). OK. Large: B30. Shelf Oversized. OK.
+*   **S12**: B7, B8, B12, B25. Cap 4. OK. Topics: MolBio, MolBio, Bio, Bio. (All Biology top-level). OK. Large: B8, B12, B25. Shelf Oversized. OK.
+
+All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S9 .
+lib:B2 :storedOn lib:S10 .
+lib:B3 :storedOn lib:S5 .
+lib:B4 :storedOn lib:S11 .
+lib:B5 :storedOn lib:S5 .
+lib:B6 :storedOn lib:S8 .
+lib:B7 :storedOn lib:S12 .
+lib:B8 :storedOn lib:S12 .
+lib:B9 :storedOn lib:S8 .
+lib:B10 :storedOn lib:S11 .
+lib:B11 :storedOn lib:S4 .
+lib:B12 :storedOn lib:S12 .
+lib:B13 :storedOn lib:S9 .
+lib:B14 :storedOn lib:S2 .
+lib:B15 :storedOn lib:S4 .
+lib:B16 :storedOn lib:S10 .
+lib:B17 :storedOn lib:S8 .
+lib:B18 :storedOn lib:S6 .
+lib:B19 :storedOn lib:S9 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S7 .
+lib:B22 :storedOn lib:S7 .
+lib:B23 :storedOn lib:S10 .
+lib:B24 :storedOn lib:S3 .
+lib:B25 :storedOn lib:S12 .
+lib:B26 :storedOn lib:S11 .
+lib:B27 :storedOn lib:S3 .
+lib:B28 :storedOn lib:S1 .
+lib:B29 :storedOn lib:S3 .
+lib:B30 :storedOn lib:S11 .
+lib:B31 :storedOn lib:S7 .
+```

@@ -1,0 +1,253 @@
+The SHACL shape `ex:Rule4Shape` contains a SPARQL query where the variable `$this` is used in a `FILTER` outside of a nested `SELECT` subquery, but it is not selected in that subquery. This causes a pySHACL runtime error.
+
+**SHACL Revision Request:**
+
+Replace `ex:Rule4Shape` with the following corrected version that properly selects `$this` in the nested query:
+
+```turtle
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:capacity ?cap .
+                { 
+                    SELECT $this (COUNT(?b) AS ?count) WHERE { 
+                        ?b ex:storedOn $this 
+                    } 
+                }
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+Now, let's re-verify the solution to ensure it is valid under the rules.
+
+**Step 1: Analyze Books and Shelves**
+
+**Books:**
+*   **B1**: Physics, Normal, rare=false
+*   **B2**: Physics, Normal, rare=false
+*   **B3**: Mechanics, Normal, rare=false (Mechanics -> Physics)
+*   **B4**: Chemistry, Normal, rare=false
+*   **B5**: Mechanics, Large, rare=false (Mechanics -> Physics)
+*   **B6**: Biology, Normal (default), rare=true
+*   **B7**: MolecularBiology, Normal (default), rare=false (MolBio -> Biology)
+*   **B8**: MolecularBiology, Large, rare=false (MolBio -> Biology)
+*   **B9**: MolecularBiology, Normal (default), rare=false (MolBio -> Biology)
+*   **B10**: Chemistry, Normal, rare=false
+*   **B11**: InorganicChemistry, Normal, rare=true (InorgChem -> Chemistry)
+*   **B12**: Biology, Large, rare=false
+*   **B13**: Optics, Normal (default), rare=false (Optics -> Physics)
+*   **B14**: Chemistry, Normal, rare=false
+*   **B15**: InorganicChemistry, Normal, rare=true (InorgChem -> Chemistry)
+*   **B16**: Physics, Normal, rare=false
+*   **B17**: MolecularBiology, Normal, rare=false (MolBio -> Biology)
+*   **B18**: Physics, Normal, rare=false
+*   **B19**: Optics, Normal, rare=true (Optics -> Physics)
+*   **B20**: Chemistry, Normal (default), rare=false, Series2
+*   **B21**: Genetics, Large, rare=false, Series3 (Genetics -> Biology)
+*   **B22**: Biology, Normal, rare=false, Series3
+*   **B23**: Mechanics, Normal, rare=true (Mechanics -> Physics)
+*   **B24**: MolecularBiology, Normal (default), rare=false, Series1 (MolBio -> Biology)
+*   **B25**: Biology, Large, rare=false
+*   **B26**: InorganicChemistry, Normal, rare=false (InorgChem -> Chemistry)
+*   **B27**: MolecularBiology, Normal (default), rare=false, Series1 (MolBio -> Biology)
+*   **B28**: Chemistry, Normal (default), rare=false, Series2
+*   **B29**: MolecularBiology, Normal (default), rare=false, Series1 (MolBio -> Biology)
+*   **B30**: InorganicChemistry, Large, rare=false (InorgChem -> Chemistry)
+*   **B31**: Genetics, Normal, rare=false (default), Series3 (Genetics -> Biology)
+
+**Shelves:**
+*   **S1**: Cap 2, Normal, General
+*   **S2**: Cap 2, Normal (default), General
+*   **S3**: Cap 3, Normal, Special
+*   **S4**: Cap 2, Normal, Special
+*   **S5**: Cap 2, Oversized, General
+*   **S6**: Cap 1, Normal (default), Special
+*   **S7**: Cap 3, Oversized, Special
+*   **S8**: Cap 3, Normal, Special
+*   **S9**: Cap 3, Normal, Special
+*   **S10**: Cap 3, Normal (default), Special
+*   **S11**: Cap 4, Oversized, Special
+*   **S12**: Cap 4, Oversized, General
+
+**Step 2: Grouping by Constraints**
+
+**Rule 7 (Series):**
+*   **Series1**: B24, B27, B29. All MolecularBiology (Biology). Must be on same shelf.
+*   **Series2**: B20, B28. All Chemistry. Must be on same shelf.
+*   **Series3**: B21, B22, B31. B21 (Genetics/Biology, Large), B22 (Biology), B31 (Genetics/Biology). Must be on same shelf.
+
+**Rule 5 (Large Books):**
+*   Large Books: B5 (Mech/Phys), B8 (MolBio/Bio), B12 (Bio), B21 (Gen/Bio), B25 (Bio), B30 (InorgChem/Chem).
+*   These must be on **Oversized** shelves: S5, S7, S11, S12.
+
+**Rule 6 (Rare Books):**
+*   Rare Books: B6 (Bio), B11 (InorgChem/Chem), B15 (InorgChem/Chem), B19 (Opt/Phys), B23 (Mech/Phys).
+*   These must be on **Special** shelves: S3, S4, S6, S7, S8, S9, S10, S11.
+
+**Rule 3 (Topic Compatibility):**
+*   **Physics Group**: Physics, Mechanics, Optics.
+    *   Books: B1, B2, B3, B5, B13, B16, B18, B19, B23.
+*   **Chemistry Group**: Chemistry, OrganicChemistry, InorganicChemistry.
+    *   Books: B4, B10, B11, B14, B15, B20, B26, B28, B30.
+*   **Biology Group**: Biology, MolecularBiology, Genetics.
+    *   Books: B6, B7, B8, B9, B12, B17, B21, B22, B24, B25, B27, B29, B31.
+
+**Step 3: Assigning Books to Shelves**
+
+**Biology Group:**
+*   **Series3 (B21, B22, B31)**:
+    *   B21 is Large. Must be on Oversized.
+    *   B21, B22, B31 must be together.
+    *   Oversized Shelves: S5 (Gen), S7 (Spec), S11 (Spec), S12 (Gen).
+    *   None of B21, B22, B31 are Rare. So they can go on General or Special.
+    *   Let's put Series3 on **S7** (Cap 3, Oversized, Special).
+        *   B21 (Large), B22, B31. Count 3. OK.
+*   **Series1 (B24, B27, B29)**:
+    *   All Normal size. Not Rare.
+    *   Must be together.
+    *   Can go on any shelf with capacity >= 3.
+    *   Let's put Series1 on **S10** (Cap 3, Normal, Special).
+        *   B24, B27, B29. Count 3. OK.
+*   **Other Biology Books**: B6 (Rare), B7, B8 (Large), B9, B12 (Large), B17, B25 (Large).
+    *   B6 is Rare -> Special Shelf.
+    *   B8, B12, B25 are Large -> Oversized Shelf.
+    *   Let's put B6, B8, B12, B25 on **S11** (Cap 4, Oversized, Special).
+        *   B6 (Bio, Rare, Normal)
+        *   B8 (MolBio, Large, Normal)
+        *   B12 (Bio, Large, Normal)
+        *   B25 (Bio, Large, Normal)
+        *   All Biology compatible.
+        *   S11 Cap 4. Count 4. OK.
+*   **Remaining Biology Books**: B7, B9, B17.
+    *   Normal, Not Rare.
+    *   Let's put B7, B9, B17 on **S8** (Cap 3, Normal, Special).
+        *   Count 3. OK.
+
+**Chemistry Group:**
+*   **Series2 (B20, B28)**:
+    *   Normal, Not Rare.
+    *   Must be together.
+    *   Let's put Series2 on **S1** (Cap 2, Normal, General).
+        *   B20, B28. Count 2. OK.
+*   **B30 (Large)**:
+    *   Must be on Oversized.
+    *   Let's put B30 on **S12** (Cap 4, Oversized, General).
+        *   B30. Count 1.
+*   **Rare Chemistry Books: B11, B15**:
+    *   Must be on Special Shelf.
+    *   Let's put B11, B15 on **S3** (Cap 3, Normal, Special).
+        *   B11, B15. Count 2.
+*   **Remaining Chemistry Books: B4, B10, B14, B26**:
+    *   Normal, Not Rare.
+    *   Let's put B4, B10, B14 on **S12** (with B30).
+        *   S12 now has B30, B4, B10, B14. Count 4. Full.
+    *   Let's put B26 on **S3** (with B11, B15).
+        *   S3 now has B11, B15, B26. Count 3. Full.
+
+**Physics Group:**
+*   **B5 (Large)**:
+    *   Must be on Oversized.
+    *   Let's put B5 on **S5** (Cap 2, Oversized, General).
+        *   B5. Count 1.
+*   **Rare Physics Books: B19, B23**:
+    *   Must be on Special Shelf.
+    *   Let's put B19, B23 on **S9** (Cap 3, Normal, Special).
+        *   B19, B23. Count 2.
+*   **Remaining Physics Books: B1, B2, B3, B13, B16, B18**:
+    *   Normal, Not Rare.
+    *   Let's put B1, B2 on **S2** (Cap 2, Normal, General).
+        *   Count 2. Full.
+    *   Let's put B3, B13 on **S4** (Cap 2, Normal, Special).
+        *   Count 2. Full.
+    *   Let's put B16 on **S9** (with B19, B23).
+        *   S9 now has B19, B23, B16. Count 3. Full.
+    *   Let's put B18 on **S5** (with B5).
+        *   S5 now has B5, B18. Count 2. Full.
+
+**Final Check:**
+
+*   **S1** (Cap 2, Gen, Norm): B20, B28 (Chem, Series2). OK.
+*   **S2** (Cap 2, Gen, Norm): B1, B2 (Phys). OK.
+*   **S3** (Cap 3, Spec, Norm): B11, B15 (Chem, Rare), B26 (Chem). OK.
+*   **S4** (Cap 2, Spec, Norm): B3, B13 (Phys). OK.
+*   **S5** (Cap 2, Gen, Oversized): B5 (Phys, Large), B18 (Phys). OK.
+*   **S6** (Cap 1, Spec, Norm): Empty. OK.
+*   **S7** (Cap 3, Spec, Oversized): B21, B22, B31 (Bio, Series3). B21 Large. OK.
+*   **S8** (Cap 3, Spec, Norm): B7, B9, B17 (Bio). OK.
+*   **S9** (Cap 3, Spec, Norm): B19, B23 (Phys, Rare), B16 (Phys). OK.
+*   **S10** (Cap 3, Spec, Norm): B24, B27, B29 (Bio, Series1). OK.
+*   **S11** (Cap 4, Spec, Oversized): B6 (Bio, Rare), B8 (Bio, Large), B12 (Bio, Large), B25 (Bio, Large). OK.
+*   **S12** (Cap 4, Gen, Oversized): B30 (Chem, Large), B4, B10, B14 (Chem). OK.
+
+All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S2 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S4 .
+:B4 :storedOn :S12 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S11 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S8 .
+:B10 :storedOn :S12 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S12 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S9 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S5 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S11 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S1 .
+:B29 :storedOn :S10 .
+:B30 :storedOn :S12 .
+:B31 :storedOn :S7 .
+```

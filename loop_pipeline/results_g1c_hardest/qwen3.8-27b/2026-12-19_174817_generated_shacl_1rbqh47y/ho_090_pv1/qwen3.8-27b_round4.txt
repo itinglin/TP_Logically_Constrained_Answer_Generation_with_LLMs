@@ -1,0 +1,102 @@
+The problem is a SHACL runtime error in `Rule4Shape` — the SPARQL query references `$this` in a FILTER but does not include it in the nested SELECT. This is a bug in the SHACL itself, not a violation of my answer.
+
+### SHACL revision request
+
+The `Rule4Shape` SPARQL query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+This fails because `$this` is used in `FILTER (?shelf = $this)` but `$this` is not selected in the nested SELECT, and `?shelf` is not the pre-bound variable.
+
+A corrected query that works with pySHACL:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+(Use `$this` in the nested SELECT and GROUP BY so the pre-bound variable is properly selected.)
+
+Now re-verifying my placements shelf by shelf against the problem values:
+
+Topics & hierarchy: Biology (MolecularBiology, Genetics); Chemistry (OrganicChemistry, InorganicChemistry); Physics (Mechanics, Optics).
+
+- **S1** (cap4, Oversized, Special): B18(Bio,L,rare,Series1), B22( Genetics,L,Series1), B1(Bio,L,Series4), B21(Bio,Normal,Series4). All Biology top-level ✓. Large books B18,B22,B1 on Oversized ✓. Rare B18 on Special ✓. Series1 together, Series4 together ✓. 4≤4 ✓.
+- **S2** (cap1, Oversized): B17(Chem,L). Not rare → any collection ✓. Large on Oversized ✓. 1≤1 ✓.
+- **S3** (cap3, Normal, Special): B10(Bio,N,Series2), B12(MolBio,N,Series2), B24(Gen,N,Series2). All Biology ✓. All Normal ✓. All Series2 together ✓. 3≤3 ✓.
+- **S4** (cap4, Normal, Special): B27(Mech,rare), B6(Phys,N), B8(Phys), B11(Phys,N). All Physics ✓. No Large ✓. Rare B27 on Special ✓. No series ✓. 4≤4 ✓.
+- **S5** (cap4, Oversized, Special): B14(Bio,L), B28(Gen,L), B23(Gen,rare), B3(Gen,N). All Biology ✓. Large B14,B28 on Oversized ✓. Rare B23 on Special ✓. No series ✓. 4≤4 ✓.
+- **S6** (cap3, no size, Special): B16(OrgChem,N), B19(InorgChem,N). Both Chemistry ✓. No Large ✓. No rare ✓. 2≤3 ✓.
+- **S7** (cap2, Oversized, General): B2(Mech,N,Series3), B20(Phys,L,Series3). Both Physics ✓. Large B20 on Oversized ✓. No rare ✓. Series3 together ✓. 2≤2 ✓.
+- **S8** (cap4, Oversized, Special): B13(Mech,L), B7(Phys,N,rare), B25(Opt,N,rare), B26(Mech,rare). All Physics ✓. Large B13 on Oversized ✓. Rare B7,B25,B26 on Special ✓. No series ✓. 4≤4 ✓.
+- **S9** (cap3, Normal, Special): B9(Chem,rare), B5(OrgChem,N), B15(OrgChem,N). All Chemistry ✓. No Large ✓. Rare B9 on Special ✓. 3≤3 ✓.
+- **S10** (cap1, Oversized, Special): B4(Phys,L,rare). Large on Oversized ✓. Rare on Special ✓. 1≤1 ✓.
+
+All 28 books placed exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S9 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S9 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S4 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S9 .
+:B16 :storedOn :S6 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S8 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S4 .
+:B28 :storedOn :S5 .
+```

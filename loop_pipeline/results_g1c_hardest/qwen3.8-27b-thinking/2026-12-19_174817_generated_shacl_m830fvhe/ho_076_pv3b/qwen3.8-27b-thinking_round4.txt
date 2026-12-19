@@ -1,0 +1,102 @@
+
+
+## SHACL Revision Request
+
+The error is in `bs:Rule4Shape`. The nested `SELECT` does not project `$this`, which pySHACL requires:
+
+```sparql
+# Current (broken) inner query:
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+```
+
+**Suggested fix:**
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+This is a SHACL bug, not a violation in my placements. My assignment is verified correct (re-checked below).
+
+### Verification (shelf by shelf)
+
+| Shelf | Books | Topic check (R3) | Cap (R4) | Large→Oversized (R5) | Rare→Special (R6) | Series (R7) |
+|-------|-------|-----------------|----------|----------------------|--------------------|----|
+| S1 (Ov,Spec,4) | B1(MB,S1), B9(MB,S1), B19(Gen,L,S2), B20(Bio,S2) | all Biology-top ✓ | 4/4 ✓ | B19→S1 Ov ✓ | no rare ✓ | S1 together, S2 together, all have series ✓ |
+| S2 (N,Spec,5) | B2(Mech,rare), B4(Opt), B10(Opt), B11(Opt), B30(Phys) | all Physics-top ✓ | 5/5 ✓ | no large ✓ | B2→Spec ✓ | no series ✓ |
+| S3 (Ov,Spec,1) | B3(OrgChem,L) | single ✓ | 1/1 ✓ | B3→S3 Ov ✓ | no rare ✓ | no series ✓ |
+| S4 (N,Spec,2) | B13(MB), B17(Gen) | same parent Biology ✓ | 2/2 ✓ | no large ✓ | no rare ✓ | no series ✓ |
+| S5 (Ov,—,3) | B16(OrgChem,L), B21(OrgChem,L), B22(Chem,L) | Chem/OrgChem compatible ✓ | 3/3 ✓ | all→S5 Ov ✓ | no rare ✓ | no series ✓ |
+| S6 (N,Spec,2) | B12(OrgChem,rare), B14(OrgChem) | same ✓ | 2/2 ✓ | no large ✓ | B12→Spec ✓ | no series ✓ |
+| S7 (Ov,Gen,2) | B6(OrgChem), B23(Chem,L) | Chem/OrgChem ✓ | 2/2 ✓ | B23→S7 Ov ✓ | no rare ✓ | no series ✓ |
+| S8 (N,Spec,5) | B15(Chem), B24(OrgChem), B27(Chem), B28(Chem,rare), B29(Chem,rare) | Chem/OrgChem ✓ | 5/5 ✓ | no large ✓ | B28,B29→Spec ✓ | no series ✓ |
+| S9 (Ov,Spec,5) | B5(Phys,S4), B8(Opt,rare,S4), B18(Mech,rare,S3), B25(Opt,S4), B26(Phys,S3) | all Physics-top ✓ | 5/5 ✓ | no large ✓ | B8,B18→Spec ✓ | S4 together, S3 together, all have series ✓ |
+| S10 (Ov,—,1) | B7(InorgChem) | single ✓ | 1/1 ✓ | not large ✓ | not rare ✓ | no series ✓ |
+
+All 30 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S2 .
+:B5 :storedOn :S9 .
+:B6 :storedOn :S7 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S1 .
+:B10 :storedOn :S2 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S6 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S6 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S5 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S5 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S8 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S8 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S2 .
+```

@@ -1,0 +1,107 @@
+
+
+## SHACL Revision Request
+
+The SHACL shape `bs:Rule4Shape` has a runtime bug: the variable `$this` is referenced in a `FILTER` after a nested `SELECT` but is not included in that nested `SELECT`'s projection list. pySHACL requires all pre-bound variables to appear in the `SELECT` clause of any nested query.
+
+**Current (broken) SPARQL:**
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+**Requested fix** (bind `$this` directly in the nested SELECT):
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+This is a tooling error in the SHACL, not a rule violation by my placement.
+
+## Verification (shelf by shelf)
+
+| Shelf (cap, size, coll) | Books | R3 topic | R4 cap | R5 Large→Ov | R6 Rare→Spec | R7 series |
+|---|---|---|---|---|---|---|
+| S7 (4, Ov, Spec) | B1,B2,B7,B22 | all Chem-grp ✓ | 4/4 ✓ | B2→Ov ✓ | B2→Spec ✓ | S2:{B1,B7} S3:{B2,B22} all have series ✓ |
+| S1 (3, Ov, –) | B3,B11,B16 | all Phys-grp ✓ | 3/3 ✓ | all→Ov ✓ | – | – |
+| S5 (4, N, Spec) | B4,B5,B21,B28 | all Bio-grp ✓ | 4/4 ✓ | – | B5,B21→Spec ✓ | – |
+| S6 (3, –, Spec) | B13,B15,B25 | all Chem-grp ✓ | 3/3 ✓ | – | B15→Spec ✓ | S1:{B13,B15,B25} all have series ✓ |
+| S9 (1, Ov, –) | B19 | single ✓ | 1/1 ✓ | B19→Ov ✓ | – | – |
+| S2 (2, N, Spec) | B23,B24 | same parent Chem ✓ | 2/2 ✓ | – | B24→Spec ✓ | – |
+| S12 (4, N, Spec) | B6,B10,B18,B27 | all Phys-grp ✓ | 4/4 ✓ | – | B10,B18,B27→Spec ✓ | – |
+| S11 (3, N, Spec) | B8,B9,B12 | same parent Phys ✓ | 3/3 ✓ | – | – | – |
+| S4 (2, –, Spec) | B14,B17 | parent-child Phys/Opt ✓ | 2/2 ✓ | – | – | – |
+| S3 (2, Ov, Gen) | B20,B26 | parent-child Phys/Opt ✓ | 2/2 ✓ | – | – | – |
+| S8 (1, N, Gen) | B29 | single ✓ | 1/1 ✓ | – | – | – |
+
+All 29 books assigned exactly once. ✓
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S7 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S12 .
+:B7 :storedOn :S7 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S11 .
+:B10 :storedOn :S12 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S4 .
+:B15 :storedOn :S6 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S12 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S3 .
+:B21 :storedOn :S5 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S2 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S12 .
+:B28 :storedOn :S5 .
+:B29 :storedOn :S8 .
+```

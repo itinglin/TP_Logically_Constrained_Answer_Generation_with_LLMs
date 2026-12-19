@@ -1,0 +1,110 @@
+
+
+## SHACL Revision Request
+
+The Rule4Shape has a pySHACL runtime error: **"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."**
+
+The problematic nested subquery is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+```
+It does not include `$this` in its SELECT list, but `$this` is used in the outer scope. Corrected shape:
+
+```
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:capacity ?cap .
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+## Verification of my assignment (unchanged, all rules pass)
+
+| Shelf | Cap | Size | Coll | Books | Rule 3 (topics) | Rule 5 | Rule 6 | Rule 7 |
+|-------|-----|------|------|-------|-----------------|--------|--------|--------|
+| S1 | 2/2 | Oversized | Special | B4(Mech,L,rare), B19(Opt,N,rare) | Mech→Phy, Opt→Phy ✓ | B4✓ | B4✓,B19✓ | — |
+| S2 | 3/3 | Normal | General | B14(Mech,S3), B18(Phy,S3), B21(Phy,S3) | Mech→Phy, Phy ✓ | — | — | S3 together ✓ |
+| S3 | 2/2 | Normal | — | B3(Phy), B10(Phy) | Phy ✓ | — | — | — |
+| S4 | 4/4 | Oversized | — | B1(Ch,L), B2(InCh,L), B5(Ch), B13(Ch,L) | all→Chem ✓ | all✓ | — | — |
+| S5 | 3/3 | Normal | Special | B9(Bio,rare,S1), B23(Bio,S1), B26(Bio,S1) | Bio ✓ | — | B9✓ | S1 together ✓ |
+| S6 | 1/1 | Normal | General | B15(Phy) | Phy ✓ | — | — | — |
+| S7 | 4/4 | Oversized | Special | B16(Bio,L), B24(Gen), B28(MB), B29(MB,rare) | all→Bio ✓ | B16✓ | B29✓ | — |
+| S8 | 3/3 | Normal | General | B6(Ch), B7(Ch), B8(InCh) | all→Chem ✓ | — | — | — |
+| S9 | 3/3 | Normal | Special | B11(OCh,rare,S2), B12(InCh,S2), B25(Ch,S2) | all→Chem ✓ | — | B11✓ | S2 together ✓ |
+| S10 | 3/4 | Normal | General | B20(Ch), B22(OCh), B27(OCh) | all→Chem ✓ | — | — | — |
+| S11 | 1/1 | Normal | — | B17(Phy) | Phy ✓ | — | — | — |
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S6 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S11 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S7 .
+```
