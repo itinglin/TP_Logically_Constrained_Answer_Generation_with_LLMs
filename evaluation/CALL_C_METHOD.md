@@ -4,6 +4,12 @@ Call C maps a generated ontology to the Sprint 1 reference vocabulary for
 independent evaluation. It is separate from Loop 1, Loop 2 and answering variant C.
 It does not generate a Gold answer or judge answer correctness.
 
+The [model selection report](results/call_c_sprint1_models_2026-12-19/REPORT.md)
+separates the initial pilots from the later six-model comparison. In the latter,
+122B had the lowest total tokens per exact mapping. The 36B Thinking model
+ranked first on mapping quality and 27B Short was fastest. The efficiency
+analysis was added after the comparison.
+
 The new J held-out runs use a separate legacy `namespace + terms` Call C
 protocol. Their logs identify qwen3.5-122b but do not record actual temperature,
 token limits or original input hashes. Do not apply the historical v2 settings

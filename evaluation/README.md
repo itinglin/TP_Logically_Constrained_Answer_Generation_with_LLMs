@@ -24,6 +24,7 @@ saved answer ──► Call C mapping (model's terms -> reference terms) ──�
 
 | Report | What it shows |
 |---|---|
+| [Call C model selection](results/call_c_sprint1_models_2026-12-19/REPORT.md) | Early pilots, six-model comparison, token efficiency and why Sprint 2 kept 122B |
 | [Held-out audit](results/heldout_audit_2026-12-17/REPORT.md) | Scores, failures and Gold rules across 6,516 held-out runs, with historical results separate |
 | [evaluation_2026-12-13_latest](results/evaluation_2026-12-13_latest/REPORT.md) | Earlier 1,731 Loop 2 problem-runs, incl. owl2shacl and cross-validator ([reproduce](results/evaluation_2026-12-13_latest/REPRODUCE.md)) |
 | [evaluation_2026-12-11_17e5621b_pv2c](results/evaluation_2026-12-11_17e5621b_pv2c/README.md) | Q1–Q5 analysis: fixed vs free naming, A vs C, C+R |
