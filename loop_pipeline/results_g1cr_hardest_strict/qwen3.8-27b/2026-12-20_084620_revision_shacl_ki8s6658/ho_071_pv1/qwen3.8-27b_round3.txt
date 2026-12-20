@@ -1,0 +1,119 @@
+The SHACL error is a runtime bug in the SHACL shapes (the `Rule4Shape` SPARQL constraint uses `$this` in a `FILTER` outside a nested `SELECT` that does not select it). This is not a problem with my answer graph; it is a problem with the SHACL itself. I will request a revision.
+
+Let me re-verify my assignment is correct against the rules text while I wait.
+
+### Re-verification of my assignment
+
+**Shelf contents:**
+- S1 (cap 2, Normal, General): B3(Genetics), B15(MolBio) → both Biology. 2/2 ✓
+- S2 (cap 2, Oversized, General): B16(MolBio, Large), B27(Genetics, Large) → both Biology. 2/2 ✓
+- S3 (cap 3, Oversized, General): B5(OrgChem, S1), B25(OrgChem, S1), B28(InorgChem, Large, S1) → all Chemistry, all Series1. 3/3 ✓
+- S4 (cap 3, Oversized, Special): B6(OrgChem, S2), B13(OrgChem, S2), B23(Chem, Rare, S2) → all Chemistry, all Series2. 3/3 ✓
+- S5 (cap 5, Normal, General): B2(Optics), B7(Optics), B20(Optics), B24(Mechanics), B29(Optics) → all Physics. 5/5 ✓
+- S6 (cap 2, Oversized, Special): B18(Genetics), B19(Genetics) → both Biology. 2/2 ✓
+- S7 (cap 1, Normal, Special): B8(Biology, Rare). 1/1 ✓
+- S8 (cap 3, Normal, Special): B4(OrgChem, Rare), B1(Chem), B10(OrgChem) → all Chemistry. 3/3 ✓
+- S9 (cap 3, Oversized, General): B14(Physics, Large), B17(Physics, Large), B22(Physics, Large) → all Physics. 3/3 ✓
+- S10 (cap 2, Oversized, General): B21(Physics, S3), B26(Optics, S3) → both Physics, both Series3. 2/2 ✓
+- S11 (cap 3, Normal, Special): B9(Optics, Rare), B11(Optics, Rare), B12(Mechanics) → all Physics. 3/3 ✓
+
+**Rule checks:**
+- R1: each book has its given topic ✓
+- R2: each book on exactly one shelf ✓ (all 29 books assigned once)
+- R3: topic-compatible per shelf ✓ (verified above)
+- R4: no shelf exceeds capacity ✓ (all exactly full)
+- R5: Large books (B16,B27→S2 Ov; B28→S3 Ov; B14,B17,B22→S9 Ov) all on Oversized ✓
+- R6: Rare books (B4→S8 Spec; B8→S7 Spec; B9,B11→S11 Spec; B23→S4 Spec) all on Special ✓
+- R7: 
+  - Series1 (B5,B25,B28) all on S3 ✓
+  - Series2 (B6,B13,B23) all on S4 ✓
+  - Series3 (B21,B26) all on S10 ✓
+  - S3, S4, S10 only contain series books ✓
+  - S5, S9, S11, S1, S2, S6, S7, S8 contain no series books ✓
+- R9: topic hierarchy respected via top-level grouping ✓
+
+All rules satisfied. The only issue is the SHACL runtime error, which is a bug in the SHACL.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: `ex:Rule4Shape` uses a `sh:SPARQLConstraint` whose SPARQL query is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+$this ex:capacity ?cap .
+FILTER (?count > ?cap)
+```
+pySHACL fails with: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The pre-bound variable `$this` is referenced in a `FILTER` outside the nested `SELECT`, and the nested `SELECT` does not select `$this`.
+What the shape should check instead: the nested SELECT should select `$this` (e.g. `SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } `), or the constraint should be rewritten so that `$this` is properly bound. A correct form:
+```
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+
+My answer graph is valid against the rules; the failure is purely the SHACL runtime bug. I keep my placements unchanged.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S8 .
+:B2 :storedOn :S5 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S8 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S7 .
+:B9 :storedOn :S11 .
+:B10 :storedOn :S8 .
+:B11 :storedOn :S11 .
+:B12 :storedOn :S11 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S1 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S6 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S5 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S4 .
+:B24 :storedOn :S5 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S2 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S5 .
+```

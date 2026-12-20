@@ -1,0 +1,147 @@
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+
+What is wrong: The `lib:Rule4Shape` SPARQL constraint produces a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+The problematic shape is:
+```
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+                FILTER (?s = $this)
+                $this lib:capacity ?cap .
+                FILTER (?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+The issue is that `$this` is used in the outer pattern but is not included in the nested `SELECT` query. In pySHACL, pre-bound variables like `$this` must either appear in the SELECT clause of a nested query or be handled differently. The shape should be rewritten to avoid this pattern, for example:
+
+```
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:capacity ?cap .
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } GROUP BY $this }
+                FILTER (?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+Or alternatively, use a simpler approach that doesn't use a nested SELECT:
+
+```
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:capacity ?cap .
+                ?b1 lib:storedOn $this .
+                ?b2 lib:storedOn $this .
+                ?b3 lib:storedOn $this .
+                ?b4 lib:storedOn $this .
+                ?b5 lib:storedOn $this .
+                ?b6 lib:storedOn $this .
+                ?b7 lib:storedOn $this .
+                ?b8 lib:storedOn $this .
+                ?b9 lib:storedOn $this .
+                ?b10 lib:storedOn $this .
+                FILTER (?b1 != ?b2 && ?b1 != ?b3 && ?b1 != ?b4 && ?b1 != ?b5 && ?b1 != ?b6 && ?b1 != ?b7 && ?b1 != ?b8 && ?b1 != ?b9 && ?b1 != ?b10 && ?b2 != ?b3 && ?b2 != ?b4 && ?b2 != ?b5 && ?b2 != ?b6 && ?b2 != ?b7 && ?b2 != ?b8 && ?b2 != ?b9 && ?b2 != ?b10 && ?b3 != ?b4 && ?b3 != ?b5 && ?b3 != ?b6 && ?b3 != ?b7 && ?b3 != ?b8 && ?b3 != ?b9 && ?b3 != ?b10 && ?b4 != ?b5 && ?b4 != ?b6 && ?b4 != ?b7 && ?b4 != ?b8 && ?b4 != ?b9 && ?b4 != ?b10 && ?b5 != ?b6 && ?b5 != ?b7 && ?b5 != ?b8 && ?b5 != ?b9 && ?b5 != ?b10 && ?b6 != ?b7 && ?b6 != ?b8 && ?b6 != ?b9 && ?b6 != ?b10 && ?b7 != ?b8 && ?b7 != ?b9 && ?b7 != ?b10 && ?b8 != ?b9 && ?b8 != ?b10 && ?b9 != ?b10)
+                FILTER (?cap < 10)
+            }
+        """ ;
+    ] .
+```
+
+Actually, the simplest fix is to include `$this` in the nested SELECT:
+
+```
+lib:Rule4Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:sparql [
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } GROUP BY $this }
+                $this lib:capacity ?cap .
+                FILTER (?n > ?cap)
+            }
+        """ ;
+    ] .
+```
+
+My answer graph is correct; the SHACL shape for Rule 4 has a syntax issue with pySHACL's handling of pre-bound variables in nested queries.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S1 .
+lib:B2 :storedOn lib:S8 .
+lib:B3 :storedOn lib:S5 .
+lib:B4 :storedOn lib:S8 .
+lib:B5 :storedOn lib:S2 .
+lib:B6 :storedOn lib:S5 .
+lib:B7 :storedOn lib:S6 .
+lib:B8 :storedOn lib:S2 .
+lib:B9 :storedOn lib:S1 .
+lib:B10 :storedOn lib:S8 .
+lib:B11 :storedOn lib:S8 .
+lib:B12 :storedOn lib:S3 .
+lib:B13 :storedOn lib:S7 .
+lib:B14 :storedOn lib:S6 .
+lib:B15 :storedOn lib:S9 .
+lib:B16 :storedOn lib:S5 .
+lib:B17 :storedOn lib:S7 .
+lib:B18 :storedOn lib:S2 .
+lib:B19 :storedOn lib:S1 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S9 .
+lib:B22 :storedOn lib:S10 .
+lib:B23 :storedOn lib:S9 .
+lib:B24 :storedOn lib:S9 .
+lib:B25 :storedOn lib:S2 .
+lib:B26 :storedOn lib:S2 .
+lib:B27 :storedOn lib:S9 .
+lib:B28 :storedOn lib:S4 .
+lib:B29 :storedOn lib:S4 .
+lib:B30 :storedOn lib:S8 .
+```

@@ -1,0 +1,80 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.)
+
+What is wrong: The shape `ex:Rule4Shape` contains a SPARQL query where the variable `$this` is used in a `FILTER` clause but is not selected in the inner `SELECT` query of the subquery. Specifically, the inner query `SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf` does not select `$this`. Although `$this` is a pre-bound variable, pySHACL requires that if a nested SELECT is used, the outer context variables used in filters associated with that subquery's results must be handled correctly, or the subquery must be structured to allow the filter to apply to the result of the subquery in a way that pySHACL accepts. More simply, the standard pattern for counting in SPARQL constraints in pySHACL often requires selecting the target node or using a different structure. The error explicitly states that `$this` must be selected from a nested SELECT if it's used in a context that pySHACL interprets as requiring it. However, looking closely at the error message "All potentially pre-bound variables must be selected from a nested SELECT query", it seems pySHACL is complaining about the interaction between the subquery and the outer scope. A common fix is to move the `FILTER` inside the subquery or to ensure the subquery doesn't break the variable scope. Actually, the issue is that `?shelf` is bound in the subquery, and we filter `?shelf = $this`. The error message is a bit generic but points to the nested SELECT. Let's look at `ex:Rule3Shape` as well, it uses `$this` in the outer SELECT, which is fine. The problem is specifically `ex:Rule4Shape`.
+
+The shape `ex:Rule4Shape` should be revised to a valid SPARQL constraint. A robust way to check capacity is:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        }
+    }
+    FILTER (?count > ?cap)
+}
+```
+Or, since pySHACL supports `sh:count` with `sh:path`, a simpler non-SPARQL constraint might be better, but the request asks to fix the SPARQL. The error suggests that `$this` needs to be in the SELECT of the nested query if it's a "potentially pre-bound variable" in that context. Let's try to include `$this` in the nested SELECT.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S4 .
+ex:B2 :storedOn ex:S5 .
+ex:B3 :storedOn ex:S4 .
+ex:B4 :storedOn ex:S6 .
+ex:B5 :storedOn ex:S9 .
+ex:B6 :storedOn ex:S1 .
+ex:B7 :storedOn ex:S1 .
+ex:B8 :storedOn ex:S5 .
+ex:B9 :storedOn ex:S4 .
+ex:B10 :storedOn ex:S10 .
+ex:B11 :storedOn ex:S7 .
+ex:B12 :storedOn ex:S3 .
+ex:B13 :storedOn ex:S12 .
+ex:B14 :storedOn ex:S11 .
+ex:B15 :storedOn ex:S9 .
+ex:B16 :storedOn ex:S2 .
+ex:B17 :storedOn ex:S7 .
+ex:B18 :storedOn ex:S4 .
+ex:B19 :storedOn ex:S2 .
+ex:B20 :storedOn ex:S2 .
+ex:B21 :storedOn ex:S7 .
+ex:B22 :storedOn ex:S8 .
+ex:B23 :storedOn ex:S3 .
+ex:B24 :storedOn ex:S5 .
+ex:B25 :storedOn ex:S8 .
+ex:B26 :storedOn ex:S11 .
+ex:B27 :storedOn ex:S9 .
+ex:B28 :storedOn ex:S3 .
+ex:B29 :storedOn ex:S12 .
+```

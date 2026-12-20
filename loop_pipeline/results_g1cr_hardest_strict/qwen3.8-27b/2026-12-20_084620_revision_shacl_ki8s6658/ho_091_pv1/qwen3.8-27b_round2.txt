@@ -1,0 +1,101 @@
+The SHACL error is a runtime bug in `Rule4Shape` (the SPARQL query does not select `$this` in the nested query, which pySHACL requires for pre-bound variables). This is not an issue with my assignment; it is a bug in the provided SHACL shape.
+
+I will request a revision for `Rule4Shape`.
+
+### SHACL REVISION REQUEST
+> The shape `ex:Rule4Shape` uses a nested SELECT query to count books on the shelf.
+What is wrong: The nested query `SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf` does not include `$this` in its SELECT clause. However, the outer query filters with `FILTER (?shelf = $this)`. In pySHACL, pre-bound variables like `$this` must be selected in nested queries if they are to be used in the outer scope after the nested query, or the variable used in the filter (`?shelf`) must be bound correctly. The error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that the implementation tries to propagate `$this` but fails because the structure is tricky.
+Actually, the standard pattern for "count items in $this" in SPARQL is:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+}
+```
+But we need the count.
+The current query:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The variable `?shelf` is bound in the subquery. The outer query uses `$this`. The error message specifically complains about pre-bound variables. It seems `pySHACL` requires `$this` to be in the SELECT of the subquery if it's referenced, or perhaps the issue is that `$this` is not available inside the subquery to constrain it, so it counts *all* shelves, and then the filter `?shelf = $this` works, but the error is about the *pre-bound* variable mechanism.
+
+A safer way to write this that avoids nested SELECTs and pre-bound variable issues in some engines is to use `COUNT` directly with `$this`:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        }
+        GROUP BY $this
+    }
+    FILTER (?count > ?cap)
+}
+```
+Or even simpler, avoiding subqueries if possible, but `COUNT` requires a group or a subquery in standard SPARQL 1.1 for complex cases. However, `SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this }` is valid.
+
+Let's request the revision to fix the SPARQL query to be compliant with pySHACL's pre-bound variable rules.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S1 .
+:B3 :storedOn :S4 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S12 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S4 .
+:B19 :storedOn :S2 .
+:B20 :storedOn :S2 .
+:B21 :storedOn :S5 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S3 .
+:B24 :storedOn :S1 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S11 .
+:B27 :storedOn :S12 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S9 .
+```

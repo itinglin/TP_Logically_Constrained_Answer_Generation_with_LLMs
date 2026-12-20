@@ -1,0 +1,111 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.)
+
+What is wrong: The Rule 4 SHACL shape (`lib:Rule4Shape`) has a SPARQL query that uses a nested SELECT but does not include `$this` in the outer SELECT clause. The query is:
+
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+
+The issue is that `$this` is a pre-bound variable (bound by SHACL to the target node), and pySHACL requires that pre-bound variables appearing in the WHERE clause must also be selected in any nested SELECT sub-query if they are referenced in the outer scope. However, the actual problem here is that `$this` is used in the outer WHERE but the nested SELECT doesn't project it. The fix is to restructure the query to avoid the nested SELECT pattern that confuses pySHACL, or to include `$this` properly.
+
+A corrected query would be:
+
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    ?b lib:storedOn $this .  # not needed, just count
+    {
+        SELECT $this (COUNT(?b) AS ?n) WHERE {
+            ?b lib:storedOn $this .
+        } GROUP BY $this
+    }
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+
+Or more simply, avoiding the nested SELECT entirely:
+
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b2) AS ?n) WHERE {
+            ?b2 lib:storedOn $this .
+        } GROUP BY $this
+    }
+    FILTER (?n > ?cap)
+}
+```
+
+The shape should check: for each shelf, count the number of books stored on it, and verify that count does not exceed the shelf's capacity.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S1 .
+lib:B2 :storedOn lib:S2 .
+lib:B3 :storedOn lib:S5 .
+lib:B4 :storedOn lib:S2 .
+lib:B5 :storedOn lib:S9 .
+lib:B6 :storedOn lib:S8 .
+lib:B7 :storedOn lib:S8 .
+lib:B8 :storedOn lib:S9 .
+lib:B9 :storedOn lib:S1 .
+lib:B10 :storedOn lib:S2 .
+lib:B11 :storedOn lib:S2 .
+lib:B12 :storedOn lib:S3 .
+lib:B13 :storedOn lib:S4 .
+lib:B14 :storedOn lib:S8 .
+lib:B15 :storedOn lib:S10 .
+lib:B16 :storedOn lib:S5 .
+lib:B17 :storedOn lib:S4 .
+lib:B18 :storedOn lib:S9 .
+lib:B19 :storedOn lib:S1 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S5 .
+lib:B22 :storedOn lib:S7 .
+lib:B23 :storedOn lib:S7 .
+lib:B24 :storedOn lib:S8 .
+lib:B25 :storedOn lib:S9 .
+lib:B26 :storedOn lib:S9 .
+lib:B27 :storedOn lib:S8 .
+lib:B28 :storedOn lib:S6 .
+lib:B29 :storedOn lib:S6 .
+lib:B30 :storedOn lib:S2 .
+```

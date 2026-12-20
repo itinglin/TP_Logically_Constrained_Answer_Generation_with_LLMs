@@ -1,0 +1,380 @@
+### PLAN
+| rule / clause | focus class | constraint | default |
+|---|---|---|---|
+| Rule 1, clause 1 | lib:Book | sh:minCount 1, sh:maxCount 1, sh:class lib:Topic | N/A |
+| Rule 2, clause 1 | lib:Book | sh:minCount 1, sh:maxCount 1, sh:class lib:Shelf | N/A |
+| Rule 3, clause 1 | lib:Shelf | SPARQL: pairwise topic compatibility check | N/A |
+| Rule 4, clause 1 | lib:Shelf | sh:minCount 1, sh:maxCount 1, sh:datatype xsd:integer, sh:minInclusive 0 | N/A |
+| Rule 4, clause 2 | lib:Shelf | SPARQL: count books ≤ capacity | N/A |
+| Rule 5, clause 1 | lib:Book | sh:maxCount 1, sh:class lib:BookSize, sh:in (lib:Normal lib:Large) | Normal |
+| Rule 5, clause 2 | lib:Shelf | sh:maxCount 1, sh:class lib:ShelfSize, sh:in (lib:Normal lib:Oversized) | Not Oversized |
+| Rule 5, clause 3 | lib:Book | SPARQL: if Large → shelf must be Oversized | N/A |
+| Rule 6, clause 1 | lib:Book | sh:maxCount 1, sh:datatype xsd:boolean | Not Rare |
+| Rule 6, clause 2 | lib:Shelf | sh:maxCount 1, sh:class lib:Collection, sh:in (lib:General lib:Special) | Not Special |
+| Rule 6, clause 3 | lib:Book | SPARQL: if Rare → shelf must be Special | N/A |
+| Rule 7, clause 1 | lib:Book | sh:maxCount 1, sh:class lib:Series | N/A |
+| Rule 7, clause 2 | lib:Book | SPARQL: same-series books on same shelf | N/A |
+| Rule 7, clause 3 | lib:Shelf | SPARQL: shelf with series book → all books have series | N/A |
+| Rule 9, clause 1 | lib:Topic | sh:class lib:Topic for parentTopic | N/A |
+
+### ONTOLOGY
+```turtle
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+lib:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+lib:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that holds books." .
+
+lib:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+lib:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+lib:BookSize a owl:Class ;
+    rdfs:label "Book Size" ;
+    rdfs:comment "The size of a book." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:Normal lib:Large ) ] .
+
+lib:ShelfSize a owl:Class ;
+    rdfs:label "Shelf Size" ;
+    rdfs:comment "The size of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:Normal lib:Oversized ) ] .
+
+lib:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( lib:General lib:Special ) ] .
+
+lib:Normal a lib:BookSize , lib:ShelfSize ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+lib:Large a lib:BookSize ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+lib:Oversized a lib:ShelfSize ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+lib:General a lib:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+lib:Special a lib:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+
+lib:bookTopic a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Topic ;
+    rdfs:label "book topic" ;
+    rdfs:comment "Rule 1: the topic of a book." .
+
+lib:storedOn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Shelf ;
+    rdfs:label "stored on" ;
+    rdfs:comment "Rule 2: the shelf a book is stored on." .
+
+lib:capacity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range xsd:integer ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Rule 4: the capacity of a shelf." .
+
+lib:bookSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:BookSize ;
+    rdfs:label "book size" ;
+    rdfs:comment "Rule 5: the size of a book." .
+
+lib:isRare a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Rule 6: whether a book is rare." .
+
+lib:series a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Book ;
+    rdfs:range lib:Series ;
+    rdfs:label "series" ;
+    rdfs:comment "Rule 7: the series a book belongs to." .
+
+lib:shelfSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range lib:ShelfSize ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Rule 5: the size of a shelf." .
+
+lib:collection a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain lib:Shelf ;
+    rdfs:range lib:Collection ;
+    rdfs:label "collection" ;
+    rdfs:comment "Rule 6: the collection of a shelf." .
+
+lib:parentTopic a owl:ObjectProperty ;
+    rdfs:domain lib:Topic ;
+    rdfs:range lib:Topic ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Rule 9: the parent topic of a topic." .
+```
+### SHACL
+```turtle
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix lib: <http://example.org/library#> .
+
+# Rule 1: Every book has exactly one topic
+lib:Rule1Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 1, clause 1" ;
+    sh:property [
+        sh:path lib:bookTopic ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class lib:Topic ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 1, clause 1" ;
+    ] .
+
+# Rule 2: Every book stored exactly once on a shelf
+lib:Rule2Shape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 2, clause 1" ;
+    sh:property [
+        sh:path lib:storedOn ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:class lib:Shelf ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 2, clause 1" ;
+    ] .
+
+# Rule 3: Books on same shelf must have compatible topics
+lib:Rule3Shape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 3, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3, clause 1" ;
+        sh:message "Books on the same shelf must have compatible topics." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                ?b1 lib:storedOn $this .
+                ?b2 lib:storedOn $this .
+                ?b1 lib:bookTopic ?t1 .
+                ?b2 lib:bookTopic ?t2 .
+                FILTER (?b1 != ?b2)
+                # Determine if t1 and t2 are NOT compatible
+                # Compatible means: same topic, one is ancestor of other, or share a parent
+                # NOT compatible means none of those hold
+                FILTER NOT EXISTS {
+                    # same topic
+                    FILTER (?t1 = ?t2)
+                }
+                FILTER NOT EXISTS {
+                    # t1 is ancestor of t2 (t2 is descendant of t1)
+                    ?t2 lib:parentTopic* ?t1 .
+                }
+                FILTER NOT EXISTS {
+                    # t2 is ancestor of t1
+                    ?t1 lib:parentTopic* ?t2 .
+                }
+                FILTER NOT EXISTS {
+                    # share a parent
+                    ?t1 lib:parentTopic ?p .
+                    ?t2 lib:parentTopic ?p .
+                }
+            }
+        """ ;
+    ] .
+
+# Rule 4: Shelf capacity
+lib:Rule4PropShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:property [
+        sh:path lib:capacity ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:description "Rule 4, clause 1" ;
+    ] .
+
+lib:Rule4CountShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 4, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 2" ;
+        sh:message "The number of books on a shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b lib:storedOn ?shelf } GROUP BY ?shelf }
+                FILTER (?shelf = $this)
+                $this lib:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+# Rule 5: Large books on oversized shelves
+lib:Rule5BookPropShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 5, clause 1" ;
+    sh:property [
+        sh:path lib:bookSize ;
+        sh:maxCount 1 ;
+        sh:class lib:BookSize ;
+        sh:nodeKind sh:IRI ;
+        sh:in ( lib:Normal lib:Large ) ;
+        sh:description "Rule 5, clause 1" ;
+    ] .
+
+lib:Rule5ShelfPropShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 5, clause 2" ;
+    sh:property [
+        sh:path lib:shelfSize ;
+        sh:maxCount 1 ;
+        sh:class lib:ShelfSize ;
+        sh:nodeKind sh:IRI ;
+        sh:in ( lib:Normal lib:Oversized ) ;
+        sh:description "Rule 5, clause 2" ;
+    ] .
+
+lib:Rule5ConstraintShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 5, clause 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5, clause 3" ;
+        sh:message "A large book must be stored on an oversized shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:bookSize lib:Large .
+                $this lib:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf lib:shelfSize lib:Oversized }
+            }
+        """ ;
+    ] .
+
+# Rule 6: Rare books in special collection
+lib:Rule6BookPropShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 6, clause 1" ;
+    sh:property [
+        sh:path lib:isRare ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:boolean ;
+        sh:description "Rule 6, clause 1" ;
+    ] .
+
+lib:Rule6ShelfPropShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 6, clause 2" ;
+    sh:property [
+        sh:path lib:collection ;
+        sh:maxCount 1 ;
+        sh:class lib:Collection ;
+        sh:nodeKind sh:IRI ;
+        sh:in ( lib:General lib:Special ) ;
+        sh:description "Rule 6, clause 2" ;
+    ] .
+
+lib:Rule6ConstraintShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 6, clause 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6, clause 3" ;
+        sh:message "A rare book must be stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:isRare true .
+                $this lib:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf lib:collection lib:Special }
+            }
+        """ ;
+    ] .
+
+# Rule 7: Series books shelved together
+lib:Rule7PropShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:property [
+        sh:path lib:series ;
+        sh:maxCount 1 ;
+        sh:class lib:Series ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 7, clause 1" ;
+    ] .
+
+lib:Rule7SameShelfShape a sh:NodeShape ;
+    sh:targetClass lib:Book ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "Books of the same series must be stored on the same shelf." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                $this lib:series ?s .
+                $this lib:storedOn ?shelf1 .
+                ?other lib:series ?s .
+                ?other lib:storedOn ?shelf2 .
+                FILTER (?this != ?other)
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+lib:Rule7AllSeriesShape a sh:NodeShape ;
+    sh:targetClass lib:Shelf ;
+    sh:description "Rule 7, clause 3" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 3" ;
+        sh:message "A shelf holding a series book may only hold books that belong to a series." ;
+        sh:select """
+            PREFIX lib: <http://example.org/library#>
+            SELECT $this WHERE {
+                ?b1 lib:storedOn $this .
+                ?b1 lib:series ?s1 .
+                ?b2 lib:storedOn $this .
+                FILTER NOT EXISTS { ?b2 lib:series ?s2 }
+            }
+        """ ;
+    ] .
+
+# Rule 9: parentTopic property constraints
+lib:Rule9Shape a sh:NodeShape ;
+    sh:targetClass lib:Topic ;
+    sh:description "Rule 9, clause 1" ;
+    sh:property [
+        sh:path lib:parentTopic ;
+        sh:class lib:Topic ;
+        sh:nodeKind sh:IRI ;
+        sh:description "Rule 9, clause 1" ;
+    ] .
+```

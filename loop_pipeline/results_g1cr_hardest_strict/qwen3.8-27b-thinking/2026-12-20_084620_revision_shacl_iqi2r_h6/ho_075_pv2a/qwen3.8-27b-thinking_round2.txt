@@ -1,0 +1,108 @@
+
+
+Looking at the SHACL error, the issue is in the Rule 4 shape's SPARQL query. The pre-bound variable `$this` is used in a `FILTER` outside a nested `SELECT`, but pySHACL requires it to be included in the nested SELECT's arguments.
+
+Let me verify my assignment is correct by re-checking every rule:
+
+**Shelf-by-shelf verification:**
+
+- **S1** (cap 3): B11(Chem,S2), B12(OrgChem,S2), B16(InorgChem,S2) → 3/3, all Chemistry-parent, all Series2 ✓
+- **S2** (cap 1, Oversized, General): B18(Genetics, Large) → 1/1, Large on Oversized ✓
+- **S3** (cap 4, Special): B1(Mech), B5(Optics), B7(Mech), B21(Mech, rare) → 4/4, all Physics-parent, rare on Special ✓
+- **S4** (cap 3, Oversized): B4(Gen,S1), B8(MolBio, Large, S1), B17(MolBio, S1) → 3/3, all Biology-parent, all Series1, Large on Oversized ✓
+- **S5** (cap 3, General): B19(Physics), B26(Optics), B32(Physics) → 3/3, all Physics-parent ✓
+- **S6** (cap 4, General): B10(Gen), B13(MolBio), B20(Gen), B25(Gen) → 4/4, all Biology-parent ✓
+- **S7** (cap 4, General): B23(InorgChem), B27(OrgChem), B28(OrgChem), B30(Chem) → 4/4, all Chemistry-parent ✓
+- **S8** (cap 2, Oversized, Special): B22(Optics, Large), B29(Mech, Large, rare) → 2/2, all Physics-parent, Large on Oversized, rare on Special ✓
+- **S9** (cap 2, Special): B2(OrgChem, rare), B14(OrgChem, rare) → 2/2, Chemistry-parent, rare on Special ✓
+- **S10** (cap 2, Oversized, General): B6(OrgChem, Large), B24(InorgChem, Large) → 2/2, Chemistry-parent, Large on Oversized ✓
+- **S11** (cap 3, Special): B3(Mech,S3), B15(Mech, rare, S3), B31(Optics, S3) → 3/3, Physics-parent, all Series3, rare on Special ✓
+- **S12** (cap 1, Special): B9(Chem) → 1/1, Chemistry-parent ✓
+
+All 32 books assigned exactly once. All rules satisfied.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `bs:Rule4Shape`, the SPARQL query uses `$this` in `FILTER(?shelf = $this)` outside the nested `SELECT`, but pySHACL requires all pre-bound variables to be selected from within the nested SELECT. The query:
+```
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+should be restructured to:
+```
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S9 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S12 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S7 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S5 .
+```

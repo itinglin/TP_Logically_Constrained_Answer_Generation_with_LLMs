@@ -1,0 +1,86 @@
+The SHACL shapes use `$this` inside a `FILTER` that references a nested `SELECT` subquery. In SPARQL, variables used in a `FILTER` after a `SELECT` subquery must be bound in the outer query scope, but `$this` is a pre-bound SHACL variable that is not selected from the nested subquery. This is a SHACL bug.
+
+### SHACL REVISION REQUEST
+> The SHACL shapes for Rule 3, Rule 4, Rule 5, Rule 6, Rule 7 clause 1, and Rule 7 clause 2 use `$this` in a `FILTER` clause where `$this` is not available in scope due to nested `SELECT` queries or `OPTIONAL` bindings that don't properly propagate the pre-bound variable.
+
+What is wrong: The SHACL shapes use SPARQL queries where `$this` (the pre-bound shelf/book variable) is referenced in `FILTER` expressions, but the query structure doesn't properly maintain `$this` in scope. Specifically:
+- `Rule3Shape`: Uses `$this` in the main query but the `FILTER NOT EXISTS` subquery doesn't reference it (this one is actually OK since `$this` is in the main pattern)
+- `Rule4Shape`: Uses a nested `SELECT` with `GROUP BY` and then `FILTER (?shelf = $this)` - this should work since `$this` is in the outer scope
+- `Rule5Shape`: Uses `OPTIONAL` patterns and `BIND` with `$this` - the issue is that `$this` is used in `FILTER` after `OPTIONAL` blocks
+- `Rule6Shape`: Same pattern as Rule5Shape
+- `Rule7Clause1Shape` and `Rule7Clause2Shape`: Use `$this` directly
+
+The pySHACL error "All potentially pre-bound variables must be selected from a nested SELECT query" suggests that in some shapes, there's a nested `SELECT` that doesn't include `$this` in its `SELECT` clause but uses it later.
+
+Looking more carefully at `Rule4Shape`:
+```sparql
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+Here, `$this` is used in a `FILTER` after a nested `SELECT`. The nested `SELECT` only selects `?shelf` and `?count`, not `$this`. This is the cause of the error.
+
+The fix is to either restructure the query to avoid nested SELECTs or to ensure `$this` is properly scoped.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S11 .
+ex:B2 :storedOn ex:S8 .
+ex:B3 :storedOn ex:S8 .
+ex:B4 :storedOn ex:S10 .
+ex:B5 :storedOn ex:S11 .
+ex:B6 :storedOn ex:S6 .
+ex:B7 :storedOn ex:S12 .
+ex:B8 :storedOn ex:S12 .
+ex:B9 :storedOn ex:S2 .
+ex:B10 :storedOn ex:S10 .
+ex:B11 :storedOn ex:S9 .
+ex:B12 :storedOn ex:S12 .
+ex:B13 :storedOn ex:S8 .
+ex:B14 :storedOn ex:S10 .
+ex:B15 :storedOn ex:S9 .
+ex:B16 :storedOn ex:S1 .
+ex:B17 :storedOn ex:S2 .
+ex:B18 :storedOn ex:S1 .
+ex:B19 :storedOn ex:S11 .
+ex:B20 :storedOn ex:S4 .
+ex:B21 :storedOn ex:S7 .
+ex:B22 :storedOn ex:S7 .
+ex:B23 :storedOn ex:S11 .
+ex:B24 :storedOn ex:S3 .
+ex:B25 :storedOn ex:S12 .
+ex:B26 :storedOn ex:S5 .
+ex:B27 :storedOn ex:S3 .
+ex:B28 :storedOn ex:S4 .
+ex:B29 :storedOn ex:S3 .
+ex:B30 :storedOn ex:S5 .
+ex:B31 :storedOn ex:S7 .
+```

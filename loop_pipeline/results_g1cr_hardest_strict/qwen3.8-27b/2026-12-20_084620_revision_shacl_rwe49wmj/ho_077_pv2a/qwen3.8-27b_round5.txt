@@ -1,0 +1,85 @@
+### SHACL REVISION REQUEST
+> The SHACL shape `ex:Rule4Shape` contains a SPARQL query that causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+What is wrong: The SPARQL query in `ex:Rule4Shape` uses a nested `SELECT` to count books on shelves. The error indicates that pySHACL requires `$this` to be included in the `SELECT` clause of the nested query if it is used in the outer scope in a way that pySHACL interprets as requiring it to be bound from the nested query, or simply that the syntax is incompatible with pySHACL's strict mode for nested selects involving pre-bound variables.
+
+The current query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+A more compatible formulation that avoids the scope issue is to filter the nested query directly by `$this`:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+This directly counts the books on the specific shelf `$this` without needing to group by all shelves and then filter, which is both more efficient and syntactically safer for pySHACL.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S9 .
+:B2 :storedOn :S2 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S8 .
+:B5 :storedOn :S10 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S6 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S5 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S9 .
+:B16 :storedOn :S9 .
+:B17 :storedOn :S1 .
+:B18 :storedOn :S10 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S9 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S4 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S8 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S3 .
+:B28 :storedOn :S2 .
+```

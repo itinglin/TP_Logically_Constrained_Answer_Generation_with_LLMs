@@ -1,0 +1,103 @@
+### SHACL REVISION REQUEST
+> The SHACL constraint for Rule 4 (`ex:Rule4Shape`) contains a SPARQL query where the variable `$this` is not selected in the nested `SELECT` query.
+What is wrong: The shape `ex:Rule4Shape` uses a `sh:select` with a nested query `{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }`. In SPARQL, when using a nested query in a `WHERE` clause, any variables from the outer query (like `$this`) that are used in `FILTER` inside that nested block or that need to be bound to the outer context must be handled correctly. However, the specific error "All potentially pre-bound variables must be selected from a nested SELECT query" usually arises when the engine tries to pass `$this` into the subquery or when the subquery result is joined with the outer graph in a way that requires `$this` to be present in the subquery's projection if it's being filtered against. 
+Actually, the standard pattern for counting in SPARQL against a pre-bound variable is:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        }
+        GROUP BY $this
+    }
+    FILTER (?count > ?cap)
+}
+```
+Or simply avoid the nested SELECT and use a subquery that groups by the shelf, then join:
+The current query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The issue is that `$this` is a pre-bound variable. In some SHACL implementations (like pySHACL), pre-bound variables must be explicitly selected in any nested subquery if they are intended to be part of that subquery's result or if the subquery is expected to interact with them in a specific way. However, the more likely issue is that `?shelf` is not `$this` in the subquery, so the join `FILTER (?shelf = $this)` works, but the error message suggests the engine is confused about the scope of `$this`. 
+A safer formulation that avoids nested SELECT issues with pre-bound variables is to count the books directly in the main query body using a subquery that projects the count for the specific shelf, or to ensure `$this` is in the SELECT of the subquery if it's used there. 
+Let's request a revision to fix the SPARQL in `ex:Rule4Shape` to be:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        }
+        GROUP BY $this
+    }
+    FILTER (?count > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S2 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S6 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S10 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S2 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S3 .
+:B18 :storedOn :S8 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S8 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S11 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S7 .
+```

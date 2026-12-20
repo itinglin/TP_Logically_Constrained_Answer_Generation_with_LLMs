@@ -1,0 +1,102 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: The SPARQL in `bs:Rule4Shape` uses a nested subquery:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+```
+but then references the pre-bound variable `$this` in the outer pattern (`FILTER(?shelf = $this)`). pySHACL raises: *"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."*
+
+The shape should instead use a query that keeps `$this` in scope, e.g.:
+```sparql
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+This avoids the subquery scoping issue while checking the same constraint.
+
+---
+
+**Re-verification of my assignment (shelf by shelf):**
+
+| Shelf | Books | Cap | Size | Coll | Topic check | Rule 5 (Large→Oversized) | Rule 6 (Rare→Special) | Rule 7 (Series) |
+|-------|-------|-----|------|------|-------------|--------------------------|------------------------|-----------------|
+| S1 | B10,B18,B20 | 3 | Oversized | General | all Chemistry ✓ | B10 Large→Oversized ✓ | none rare ✓ | Series4 all here ✓ |
+| S2 | B21 | 1 | Normal | Special | Genetics ✓ | — | B21 rare→Special ✓ | no series ✓ |
+| S3 | B26 | 1 | Normal | Special | Biology ✓ | — | — | no series ✓ |
+| S4 | B12,B16 | 2 | Normal | Special | MolBio ✓ | — | both rare→Special ✓ | Series3 all here ✓ |
+| S5 | B22 | 1 | Oversized | Special | Mechanics ✓ | B22 Large→Oversized ✓ | — | no series ✓ |
+| S6 | B5,B11,B19,B25 | 4 | — | — | Bio, Bio, Genetics, MolBio (all Biology-group) ✓ | — | — | no series ✓ |
+| S7 | B3,B15 | 2 | Normal | Special | MolBio, Biology (parent) ✓ | — | both rare→Special ✓ | no series ✓ |
+| S8 | B8,B17,B23 | 3 | Oversized | Special | all Genetics ✓ | all Large→Oversized ✓ | — | no series ✓ |
+| S9 | B9,B28 | 2 | Normal | Special | all Chemistry ✓ | — | — | no series ✓ |
+| S10 | B13,B24,B27 | 3 | — | Special | all Physics ✓ | — | B13,B24 rare→Special ✓ | Series1 all here ✓ |
+| S11 | B1,B6,B14 | 3 | Oversized | Special | Chem, InorgChem, OrgChem (all Chemistry-group) ✓ | B6,B14 Large→Oversized ✓ | — | no series ✓ |
+| S12 | B2,B4,B7 | 3 | Normal | Special | Chem, OrgChem, Chem (all Chemistry-group) ✓ | — | — | Series2 all here ✓ |
+
+All 28 books assigned exactly once. Total capacity = 3+1+1+2+1+4+2+3+2+3+3+3 = 28. ✓
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S11 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S7 .
+:B4 :storedOn :S12 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S11 .
+:B7 :storedOn :S12 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S9 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S7 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S9 .
+```

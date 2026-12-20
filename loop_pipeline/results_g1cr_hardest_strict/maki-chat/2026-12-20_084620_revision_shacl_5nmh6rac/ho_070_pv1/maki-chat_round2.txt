@@ -1,0 +1,93 @@
+The SHACL error is a runtime error in the provided SHACL shapes, specifically in `lib:Rule4Shape`. The SPARQL query used for the constraint does not correctly bind the pre-bound variable `$this` in the outer SELECT clause when using a nested subquery.
+
+Here is the revision request for the SHACL:
+
+### SHACL REVISION REQUEST
+> The SHACL shape `lib:Rule4Shape` fails with a runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+What is wrong: The `sh:select` query in `lib:Rule4Shape` is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+In SPARQL, when using a subquery, the variables projected by the subquery must be available in the outer scope. However, the error message suggests that the binding of `$this` might be problematic in this specific structure or pySHACL version interpretation. A more robust way to write this constraint that avoids potential scoping issues with pre-bound variables in subqueries is to join the count directly or ensure the variable is properly handled.
+Actually, looking at standard SPARQL, `SELECT $this WHERE { ... }` with a subquery `{ SELECT ... }` usually works if the variables are correctly filtered. The issue might be that `$this` is not being selected *from* the nested query, but rather used in the outer pattern. The error "All potentially pre-bound variables must be selected from a nested SELECT query" is a specific pySHACL constraint. It requires that if you use a nested SELECT, any pre-bound variable used in the *outer* query that is also used in the *inner* query or needs to be correlated must be handled carefully.
+However, a simpler and more standard approach for counting in SHACL SPARQL constraints is to avoid the subquery if possible, or structure it so that `$this` is explicitly part of the group by if we were doing it differently.
+Let's propose a corrected query that is standard and avoids this specific pySHACL strictness:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    {
+        SELECT $this (COUNT(?b) AS ?n) WHERE {
+            ?b lib:storedOn $this .
+        }
+        GROUP BY $this
+    }
+    FILTER (?n > ?cap)
+}
+```
+This version includes `$this` in the nested SELECT's GROUP BY and SELECT, which satisfies the requirement that pre-bound variables involved in the aggregation be properly bound.
+
+What the shape should check instead: The number of books stored on the shelf `$this` must not exceed its capacity.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S7 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S12 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S12 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S2 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S11 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S11 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S8 .
+```

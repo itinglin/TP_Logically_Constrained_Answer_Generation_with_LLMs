@@ -1,0 +1,99 @@
+The listed problem is a SHACL runtime error (pySHACL cannot run because a SPARQL constraint's outer SELECT does not include `$this`), not a violation of a rule by my answer. My placements are correct; I re-verified them shelf by shelf (see below). I request a revision of the SHACL so it can actually run.
+
+### SHACL REVISION REQUEST
+> "Rule 4, clause 1" — the SPARQL constraint in `ex:Rule4Shape`
+What is wrong: The shape's `sh:select` query is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+$this ex:capacity ?cap .
+FILTER (?count > ?cap)
+```
+pySHACL raises: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The pre-bound variable `$this` is used in the outer pattern (`FILTER (?shelf = $this)` and `$this ex:capacity ?cap`) but is not bound by any SELECT in the query, so pySHACL refuses to run the constraint at all.
+What the shape should check instead: bind the shelf via `$this` and count books on `$this` in a nested SELECT, e.g.:
+```
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+This keeps the intended semantics (flag a shelf only when the number of books stored on it exceeds its capacity) while satisfying pySHACL's requirement that `$this` be selected from a nested SELECT.
+
+My answer graph is unchanged and remains valid against the rules text. Verification shelf by shelf (using the problem's given facts):
+
+- S1 (cap2, Oversized, Special): B4(Physics, Large, rare), B19(Optics, rare). Physics & Optics share parent Physics → Rule3 ✓. B4 Large on Oversized → Rule5 ✓. B4,B19 rare on Special → Rule6 ✓. 2≤2 → Rule4 ✓.
+- S2 (cap3, General, Normal): B14(Mechanics, Series3), B18(Physics, Series3), B21(Physics, Series3). All Physics group → Rule3 ✓. All series books, same series Series3 → Rule7 ✓. 3≤3 → Rule4 ✓.
+- S3 (cap2, General, Normal): B3(Physics), B10(Physics). ✓ 2≤2.
+- S4 (cap4, Oversized, General): B1(Chem, Large), B2(Inorg, Large), B13(Chem, Large), B5(Chem). All Chemistry group → Rule3 ✓. Large on Oversized → Rule5 ✓. No rare, no series. 4≤4.
+- S5 (cap3, Special, Normal): B11(OrgChem, rare, Series2), B12(Inorg, Series2), B25(Chem, Series2). All Chemistry group → Rule3 ✓. Rare B11 on Special → Rule6 ✓. All series books, same series Series2 → Rule7 ✓. 3≤3.
+- S6 (cap1, General, Normal): B15(Physics). 1≤1.
+- S7 (cap4, Oversized, Special): B16(Bio, Large), B29(MolBio, rare), B24(Genetics), B28(MolBio). All Biology group → Rule3 ✓. Large B16 on Oversized → Rule5 ✓. Rare B29 on Special → Rule6 ✓. No series. 4≤4.
+- S8 (cap3, General, Normal): B20(Chem), B22(OrgChem). Chemistry group ✓. 2≤3.
+- S9 (cap3, Special, Normal): B9(Bio, rare, Series1), B23(Bio, Series1), B26(Bio, Series1). Biology ✓. Rare B9 on Special → Rule6 ✓. All series books, same series Series1 → Rule7 ✓. 3≤3.
+- S10 (cap4, General, Normal): B6(Chem), B7(Chem), B8(Inorg), B27(OrgChem). Chemistry group ✓. 4≤4.
+- S11 (cap1, General, Normal): B17(Physics). 1≤1.
+
+Every given book B1..B29 appears exactly once on a given shelf S1..S11; no invented IDs. No series is split across shelves; no shelf mixes series and non-series books; no capacity exceeded; every Large book is on an Oversized shelf; every rare book is on a Special shelf; topics on each shelf are compatible.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S4 .
+ex:B2 :storedOn ex:S4 .
+ex:B3 :storedOn ex:S3 .
+ex:B4 :storedOn ex:S1 .
+ex:B5 :storedOn ex:S4 .
+ex:B6 :storedOn ex:S10 .
+ex:B7 :storedOn ex:S10 .
+ex:B8 :storedOn ex:S10 .
+ex:B9 :storedOn ex:S9 .
+ex:B10 :storedOn ex:S3 .
+ex:B11 :storedOn ex:S5 .
+ex:B12 :storedOn ex:S5 .
+ex:B13 :storedOn ex:S4 .
+ex:B14 :storedOn ex:S2 .
+ex:B15 :storedOn ex:S6 .
+ex:B16 :storedOn ex:S7 .
+ex:B17 :storedOn ex:S11 .
+ex:B18 :storedOn ex:S2 .
+ex:B19 :storedOn ex:S1 .
+ex:B20 :storedOn ex:S8 .
+ex:B21 :storedOn ex:S2 .
+ex:B22 :storedOn ex:S8 .
+ex:B23 :storedOn ex:S9 .
+ex:B24 :storedOn ex:S7 .
+ex:B25 :storedOn ex:S5 .
+ex:B26 :storedOn ex:S9 .
+ex:B27 :storedOn ex:S10 .
+ex:B28 :storedOn ex:S7 .
+ex:B29 :storedOn ex:S7 .
+```

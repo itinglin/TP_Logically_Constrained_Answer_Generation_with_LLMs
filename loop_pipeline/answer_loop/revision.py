@@ -43,6 +43,10 @@ from .checking import AnswerChecker
 from .problems import ROOT
 from .vocabulary import Vocabulary, loop1_source_dir, ontology_namespace
 
+# REVISION_STRICT_GATE: 0 = off (original behaviour), 1 = revised SHACL must run on the triggering answer,
+# 2 = additionally it must accept that answer (the author may reply KEEP instead).
+STRICT_GATE_LEVEL = int(os.environ.get("REVISION_STRICT_GATE", "0") or 0)
+
 SHAPES_DIR = ROOT / "Shape synthesis loop"
 TESTS_FILE = "Tests.md"
 BASE_URL = "https://maki.uni-mannheim.de/v1"
@@ -356,6 +360,42 @@ class RevisionChecker:
 
     # ---------------------------------------------------------------- re-running Loop 1 (call A')
 
+    def _strict_check(self, directory, answer, has_answer):
+        """Extra gate for a revision that passed the bundle's own Loop 1 gate (env REVISION_STRICT_GATE).
+
+        Level 1: the revised SHACL must run on the answer that triggered the request (no pySHACL crash).
+        Level 2: additionally the revised SHACL must accept it (the requester holds the answer to be correct;
+        the author may still reply KEEP if the violations are genuine).
+        Only the loop's own check is used - no gold. Returns (ok, feedback, info)."""
+        level = STRICT_GATE_LEVEL
+        if level <= 0 or not has_answer:
+            return True, "", {"level": level, "skipped": True}
+        vocabulary = (Vocabulary(ontology_namespace(directory / "Ontology.ttl"), {})
+                      if self.bundle.mapping_source in ("call_b", "own") else self.bundle.vocabulary)
+        candidate = replace(self.bundle, ontology=directory / "Ontology.ttl", shacl=directory / "SHACL.ttl",
+                            vocabulary=vocabulary)
+        try:
+            result = AnswerChecker(candidate, self.case, score_vocabulary=self.score_vocabulary,
+                                   defer_gold=self.defer_gold).generated(answer)
+        except Exception as exc:   # cannot even be applied: counts as not running
+            msg = f"The revised SHACL could not be applied to the answer ({type(exc).__name__}: {str(exc)[:400]})."
+            return False, msg + " Fix the SHACL so that it runs, or reply KEEP.", {"level": level, "runs": False}
+        violations = result.get("violations") or []
+        crashed = [v for v in violations if v.get("rule") == "SHACL runtime error"]
+        info = {"level": level, "runs": not crashed, "conforms": bool(result.get("conforms")),
+                "n_violations": len(violations)}
+        if crashed:
+            return False, ("Your revised SHACL does not run: " + str(crashed[0].get("message", ""))[:600] +
+                           "\nFix the SHACL so that it runs, then reply again with both files.") , info
+        if level >= 2 and not result.get("conforms"):
+            lines = [f"- {v.get('rule')}: {str(v.get('message', ''))[:200]}" for v in violations[:10]]
+            return False, ("Your revised SHACL runs, but it still REJECTS the answer that the model asking for the revision holds to be correct. "
+                           "Its violations:\n" + "\n".join(lines) +
+                           "\nIf these violations are genuine breaches of the rules as written, reply KEEP "
+                           "(the answer is wrong). Otherwise fix the SHACL so that a correct answer is accepted, "
+                           "and reply with both files."), info
+        return True, "", info
+
     def _revise(self, request, answer, before, gold):
         number = sum(r["decision"] != "ignored" for r in self.revisions) + 1
         directory = self.work_dir / f"rev{number}"
@@ -433,10 +473,16 @@ class RevisionChecker:
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]
                 if report["passed"]:
-                    accepted = (sections, tests)
-                    break
-                entry["failed_stages"].append(report["failed_stage"])
-                feedback = report["feedback"]
+                    ok, strict_feedback, info = self._strict_check(directory, answer, before is not None)
+                    entry["strict_gate"] = info
+                    if ok:
+                        accepted = (sections, tests)
+                        break
+                    entry["failed_stages"].append("strict_gate")
+                    feedback = strict_feedback
+                else:
+                    entry["failed_stages"].append(report["failed_stage"])
+                    feedback = report["feedback"]
             messages += [{"role": "assistant", "content": reply}, {"role": "user", "content": feedback}]
 
         if accepted is not None:

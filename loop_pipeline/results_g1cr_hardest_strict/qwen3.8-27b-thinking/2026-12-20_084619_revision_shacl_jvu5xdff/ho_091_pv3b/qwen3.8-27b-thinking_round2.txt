@@ -1,0 +1,100 @@
+
+
+Looking at the error, this is a SHACL runtime issue in the Rule 4 shape. The nested `SELECT` query doesn't include `$this` in its SELECT clause, but `$this` is referenced in the outer query scope. Let me verify my answer is correct, then request the revision.
+
+**Verification of my assignment (shelf by shelf):**
+
+| Shelf | Books | Topics (top-level) | Cap | Rare→Special | Large→Oversized | Series |
+|-------|-------|--------------------|----|--------------|-----------------|--------|
+| S1 (Spec, cap3) | B2, B8, B24 | Biology | 3≤3 ✓ | B8,B24 ✓ | — | All S3 ✓ |
+| S2 (Ov,Spec,cap3) | B16, B19, B20 | Biology | 3≤3 ✓ | B16 ✓ | B16,B19 ✓ | All S1 ✓ |
+| S3 (Spec, cap3) | B21, B23, B28 | Biology | 3≤3 ✓ | B21 ✓ | — | — |
+| S4 (Spec, cap4) | B1, B3, B9, B18 | Chemistry | 4≤4 ✓ | B1,B18 ✓ | — | — |
+| S5 (Ov,Spec,cap3) | B17, B11, B12 | Biology | 3≤3 ✓ | B11 ✓ | B17 ✓ | — |
+| S6 (Ov,Gen,cap1) | B10 | Chemistry | 1≤1 ✓ | — | — | — |
+| S7 (Ov,Spec,cap3) | B4, B22, B25 | Chemistry | 3≤3 ✓ | — | All ✓ | — |
+| S8 (Ov,cap2) | B6, B7 | Physics | 2≤2 ✓ | — | — | All S2 ✓ |
+| S9 (Ov,Spec,cap3) | B5, B14, B27 | Physics | 3≤3 ✓ | B14 ✓ | B5,B27 ✓ | — |
+| S10 (cap1) | B13 | Chemistry | 1≤1 ✓ | — | — | — |
+| S11 (Ov,Spec,cap2) | B26, B15 | Physics | 2≤2 ✓ | B26 ✓ | — | — |
+| S12 (Ov,Gen,cap2) | B29 | Chemistry | 1≤2 ✓ | — | B29 ✓ | — |
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### SHACL REVISION REQUEST
+> "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: The `bs:Rule4Shape` SPARQL query uses a nested `SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf` and then references `$this` in the outer scope with `FILTER(?shelf = $this)` and `$this bs:capacity ?cap`. However, `$this` is not selected from the nested query, causing pySHACL to throw: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+The shape should instead use `$this` directly in the main query body and use a nested SELECT only for the count:
+
+```sparql
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S1 .
+:B3 :storedOn :S4 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S9 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S1 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S2 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S4 .
+:B19 :storedOn :S2 .
+:B20 :storedOn :S2 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S3 .
+:B24 :storedOn :S1 .
+:B25 :storedOn :S7 .
+:B26 :storedOn :S11 .
+:B27 :storedOn :S9 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S12 .
+```

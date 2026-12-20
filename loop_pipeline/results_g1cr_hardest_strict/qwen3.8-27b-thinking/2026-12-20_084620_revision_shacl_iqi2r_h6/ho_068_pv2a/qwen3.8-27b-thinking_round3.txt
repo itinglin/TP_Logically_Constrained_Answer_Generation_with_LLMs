@@ -1,0 +1,147 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+
+What is wrong: In `bs:Rule4Shape`, the SPARQL query is:
+
+```
+{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+FILTER(?shelf = $this)
+$this bs:capacity ?cap .
+FILTER(?n > ?cap)
+```
+
+pySHACL requires that `$this` (a pre-bound variable) be selected from any nested SELECT. Here the nested SELECT only projects `?shelf` and `?n`, so `$this` is not available in the outer scope, causing: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+The shape should be rewritten so `$this` appears only in the outer pattern, e.g.:
+
+```
+sh:select """
+    PREFIX bs: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        $this bs:capacity ?cap .
+        { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+        FILTER(?n > ?cap)
+    }
+"""
+```
+
+This avoids the nested SELECT projecting `?shelf` and instead binds `$this` directly in the outer WHERE clause.
+
+---
+
+Now let me re-verify my assignment shelf by shelf:
+
+**S1** (cap 3, Oversized, Special): B6 (InorganicChemistry, Series3), B10 (InorganicChemistry, Large, Series3), B27 (OrganicChemistry, Large, rare, Series3)
+- R3: InorganicChemistry & OrganicChemistry share parent Chemistry ✓
+- R4: 3 ≤ 3 ✓
+- R5: B10 Large → Oversized ✓, B27 Large → Oversized ✓
+- R6: B27 rare → Special ✓
+- R7: All Series3, all have series ✓
+
+**S2** (cap 3, Special): B8 (Biology, rare), B11 (Biology, rare), B21 (Biology)
+- R3: All Biology ✓
+- R4: 3 ≤ 3 ✓
+- R6: B8, B11 rare → Special ✓
+
+**S3** (cap 4): B1 (MolecularBiology), B3 (Genetics), B5 (Genetics), B14 (Genetics)
+- R3: MolecularBiology & Genetics share parent Biology ✓
+- R4: 4 ≤ 4 ✓
+
+**S4** (cap 2, Oversized, General): B19 (InorganicChemistry), B28 (Chemistry)
+- R3: InorganicChemistry's parent is Chemistry ✓
+- R4: 2 ≤ 2 ✓
+
+**S5** (cap 1, Oversized, Special): B17 (Physics, rare)
+- R4: 1 ≤ 1 ✓
+- R6: rare → Special ✓
+
+**S6** (cap 1, Oversized, Special): B24 (Genetics, Large)
+- R4: 1 ≤ 1 ✓
+- R5: Large → Oversized ✓
+
+**S7** (cap 3, Oversized): B4 (Physics, Large, Series4), B9 (Mechanics, Series4), B15 (Mechanics, Series4)
+- R3: Physics & Mechanics (parent Physics) ✓
+- R4: 3 ≤ 3 ✓
+- R5: B4 Large → Oversized ✓
+- R7: All Series4, all have series ✓
+
+**S8** (cap 5, General): B2 (OrganicChemistry), B7 (OrganicChemistry), B13 (OrganicChemistry), B16 (InorganicChemistry), B18 (InorganicChemistry)
+- R3: All share parent Chemistry ✓
+- R4: 5 ≤ 5 ✓
+
+**S9** (cap 2, Special): B22 (Chemistry, rare), B23 (InorganicChemistry, rare)
+- R3: InorganicChemistry's parent is Chemistry ✓
+- R4: 2 ≤ 2 ✓
+- R6: Both rare → Special ✓
+
+**S10** (cap 4, Oversized): B12 (Optics, Large, Series1), B20 (Physics, Series2), B25 (Optics, Series1), B26 (Physics, Series2)
+- R3: Optics & Physics (parent Physics) ✓
+- R4: 4 ≤ 4 ✓
+- R5: B12 Large → Oversized ✓
+- R7: Series1 (B12,B25) together ✓, Series2 (B20,B26) together ✓, all books have a series ✓
+
+All 28 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S8 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S1 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S2 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S3 .
+:B15 :storedOn :S7 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S5 .
+:B18 :storedOn :S8 .
+:B19 :storedOn :S4 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S6 .
+:B25 :storedOn :S10 .
+:B26 :storedOn :S10 .
+:B27 :storedOn :S1 .
+:B28 :storedOn :S4 .
+```

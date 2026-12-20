@@ -1,0 +1,112 @@
+Looking at the error again, this is a SHACL bug in Rule 4 where `$this` is not properly selected in the nested query. Let me verify my assignment is correct and request the SHACL revision properly.
+
+My assignment verification:
+- S1 (Cap 1, Oversized, General): B24 (Physics, Large) - wait, B24 is not Large. Let me recheck.
+
+Looking at the problem: B24: topic Physics (no size mentioned, so Normal). S1 is Oversized, which is fine for Normal books.
+
+Let me re-verify all Large books:
+- B3: Large → S9 (Oversized) ✓
+- B4: Large → S7 (Oversized) ✓
+- B5: Large → S9 (Oversized) ✓
+- B8: Large → S2 (Oversized) ✓
+- B10: Large → S5 (Oversized) ✓
+- B18: Large → S5 (Oversized) ✓
+- B23: Large → S2 (Oversized) ✓
+- B28: Large → S5 (Oversized) ✓
+
+All Large books are on Oversized shelves. ✓
+
+Rare books:
+- B9: rare → S3 (Special) ✓
+- B10: rare → S5 (Special) ✓
+
+Series:
+- Series1: B8, B17, B23 → all on S2 ✓
+- Series2: B4, B14, B15 → all on S7 ✓
+- Series3: B16, B19, B27 → all on S8 ✓
+- Series4: B1, B5, B26 → all on S9 ✓
+
+Topic compatibility per shelf:
+- S2: B8(OrgChem), B17(Chem), B23(OrgChem) - all Chemistry family ✓
+- S8: B16(InorgChem), B19(Chem), B27(OrgChem) - all Chemistry family ✓
+- S9: B1(OrgChem), B3(InorgChem), B5(Chem), B26(OrgChem) - all Chemistry family ✓
+- S10: B12(Mechanics), B20(Mechanics), B21(Optics), B22(Mechanics) - all Physics family ✓
+
+All rules satisfied. The only issue is the SHACL bug.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `lib:Rule4Shape`, the SPARQL query has a nested SELECT that does not include `$this`, but `$this` is used in a FILTER after the nested SELECT. pySHACL requires all pre-bound variables to be selected from nested SELECT queries.
+
+The current query:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+
+Should be:
+```sparql
+{ SELECT $this (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } GROUP BY $this }
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S9 .
+:B2 :storedOn :S6 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S9 .
+:B6 :storedOn :S4 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S10 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S7 .
+:B15 :storedOn :S7 .
+:B16 :storedOn :S8 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S5 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S10 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S2 .
+:B24 :storedOn :S1 .
+:B25 :storedOn :S3 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S5 .
+:B29 :storedOn :S4 .
+```

@@ -1,0 +1,89 @@
+### SHACL REVISION REQUEST
+> The SHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+What is wrong: The SPARQL queries in `ex:Rule4Shape` and `ex:Rule7Clause2Shape` (and potentially others using nested SELECTs) do not include `$this` in the SELECT clause of the nested query or the outer query structure is invalid for pySHACL's pre-binding handling. Specifically, `ex:Rule4Shape` has a nested `SELECT ?shelf (COUNT(?b) AS ?count)` which does not select `$this`, and the outer query filters on it. In pySHACL, `$this` must be available in the scope where it is used. The standard pattern for counting with a pre-bound variable in SHACL-SPARQL is often tricky. A safer approach for Rule 4 is to simply select the books and count them in the outer query if possible, or ensure `$this` is in the nested select. However, the error message specifically points to the nested SELECT not selecting the pre-bound variable.
+
+Actually, looking at `ex:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The nested query `{ SELECT ?shelf ... }` does not know about `$this`. It calculates counts for ALL shelves. Then the outer query filters. This *should* work in standard SPARQL, but pySHACL might be strict about `$this` being in the SELECT of *any* query block if it's pre-bound, or it might be failing because `$this` is not in the nested SELECT and thus not "visible" in the same way pySHACL expects for pre-bound variables in nested contexts.
+
+For `ex:Rule7Clause2Shape`:
+```sparql
+SELECT $this WHERE {
+    ?b1 ex:storedOn $this .
+    ?b1 ex:series ?s1 .
+    ?b2 ex:storedOn $this .
+    FILTER NOT EXISTS { ?b2 ex:series ?s2 }
+}
+```
+This one looks simpler and doesn't use a nested SELECT, so the error likely stems from `ex:Rule4Shape`.
+
+I will request a revision for `ex:Rule4Shape` to ensure compatibility.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S1 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S6 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S2 .
+:B9 :storedOn :S1 .
+:B10 :storedOn :S5 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S9 .
+:B23 :storedOn :S9 .
+:B24 :storedOn :S8 .
+:B25 :storedOn :S2 .
+:B26 :storedOn :S2 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S9 .
+:B29 :storedOn :S6 .
+:B30 :storedOn :S10 .
+```

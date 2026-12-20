@@ -1,0 +1,95 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+What is wrong: In `ex:Rule4Shape`, the SPARQL query
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+produces a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The nested SELECT binds `?shelf`, which is then compared to the pre-bound `$this`, but `$this` itself is not selected from the nested query.
+What the shape should check instead: Select `$this` directly, computing the count in a nested SELECT that also selects `$this`:
+```
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+This selects `$this` from the nested GROUP BY and compares the count to the capacity without referencing a pre-bound variable inside the nested SELECT.
+
+My placement is already rule-correct (all 30 books placed exactly once; verified shelf by shelf against Rules 3–7 with the problem's topics, sizes, rarity, series, capacities, and collections). The only reported issue is the SHACL runtime error in Rule4Shape, which is a checker bug, not a violation of any rule by my answer. I re-verify my assignment below:
+
+- S1 (Cap4, Oversized, Special): B23(L), B6, B7, B14 — all Chemistry, 4≤4 ✓
+- S2 (Cap5, Normal, Special): B12(R), B29(R), B15, B24, B27 — all Chemistry, 5≤5 ✓
+- S3 (Cap1, Oversized, Special): B28(R) — Chemistry, 1≤1 ✓
+- S4 (Cap2, Normal, Special): B13, B17 — Biology, 2≤2 ✓
+- S5 (Cap3, Oversized, General): B3(L), B16(L), B21(L) — Chemistry, Large→Oversized ✓, 3≤3 ✓
+- S6 (Cap2, Normal, Special): B1(S1), B9(S1) — Biology, series S1 together, 2≤2 ✓
+- S7 (Cap2, Oversized, General): B19(L,S2), B20(S2) — Biology, Large→Oversized ✓, series S2 together, 2≤2 ✓
+- S8 (Cap5, Normal, Special): B2(R), B4, B10, B11, B30 — Physics, 5≤5 ✓
+- S9 (Cap5, Oversized, Special): B5(S4), B8(R,S4), B25(S4), B18(R,S3), B26(S3) — Physics, series S4 & S3 each together, 5≤5 ✓
+- S10 (Cap1, Oversized, General): B22(L) — Chemistry, Large→Oversized ✓, 1≤1 ✓
+
+All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S6 .
+ex:B2 :storedOn ex:S8 .
+ex:B3 :storedOn ex:S5 .
+ex:B4 :storedOn ex:S8 .
+ex:B5 :storedOn ex:S9 .
+ex:B6 :storedOn ex:S1 .
+ex:B7 :storedOn ex:S1 .
+ex:B8 :storedOn ex:S9 .
+ex:B9 :storedOn ex:S6 .
+ex:B10 :storedOn ex:S8 .
+ex:B11 :storedOn ex:S8 .
+ex:B12 :storedOn ex:S2 .
+ex:B13 :storedOn ex:S4 .
+ex:B14 :storedOn ex:S1 .
+ex:B15 :storedOn ex:S2 .
+ex:B16 :storedOn ex:S5 .
+ex:B17 :storedOn ex:S4 .
+ex:B18 :storedOn ex:S9 .
+ex:B19 :storedOn ex:S7 .
+ex:B20 :storedOn ex:S7 .
+ex:B21 :storedOn ex:S5 .
+ex:B22 :storedOn ex:S10 .
+ex:B23 :storedOn ex:S1 .
+ex:B24 :storedOn ex:S2 .
+ex:B25 :storedOn ex:S9 .
+ex:B26 :storedOn ex:S9 .
+ex:B27 :storedOn ex:S2 .
+ex:B28 :storedOn ex:S3 .
+ex:B29 :storedOn ex:S2 .
+ex:B30 :storedOn ex:S8 .
+```

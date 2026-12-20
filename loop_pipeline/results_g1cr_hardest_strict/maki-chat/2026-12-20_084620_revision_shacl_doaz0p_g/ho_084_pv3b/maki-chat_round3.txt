@@ -1,0 +1,76 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.).
+What is wrong: The SPARQL queries in `lib:Rule3Shape`, `lib:Rule4Shape`, `lib:Rule5Shape`, `lib:Rule6Shape`, `lib:Rule7Clause1Shape`, and `lib:Rule7Clause2Shape` all fail to execute because they do not include the pre-bound variable `$this` in the `SELECT` clause of the inner query where it is used, or they structure the query such that `$this` is not properly available in the outer scope when referenced in the `WHERE` block of the main query in a way pySHACL accepts for pre-bound variables in complex subqueries. Specifically, `lib:Rule4Shape` uses `{ SELECT ... } FILTER (?s = $this)`, which is a common pattern but can be fragile; however, the error message specifically points to "All potentially pre-bound variables must be selected from a nested SELECT query". This usually happens when a variable bound in an outer scope (like `$this`) is used inside a subquery `{ SELECT ... }` without being part of that subquery's projection, or when the structure doesn't allow pySHACL to resolve the binding. In `Rule4`, `$this` is used in the outer `FILTER` after the subquery, which should be fine, but `Rule3` uses `$this` directly in the main `WHERE` alongside subqueries. The error is likely due to `Rule3` or `Rule4` where the interaction between the pre-bound variable and the subquery/outer context confuses pySHACL's parser/executor. The most likely culprit is `Rule4` where `$this` is used in a `FILTER` that depends on a variable `?s` from a subquery, but the subquery doesn't select `$this`. However, the standard pattern is to bind `$this` to a variable in the main query first.
+A safer revision for `Rule4` would be:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+    FILTER (?n > ?cap)
+}
+```
+Similarly for `Rule3`, `Rule5`, `Rule6`, `Rule7Clause1`, `Rule7Clause2`, ensuring `$this` is used directly in the main `WHERE` clause or properly bound.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:B1 :storedOn :S10 .
+:B2 :storedOn :S10 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S6 .
+:B5 :storedOn :S5 .
+:B6 :storedOn :S9 .
+:B7 :storedOn :S12 .
+:B8 :storedOn :S12 .
+:B9 :storedOn :S9 .
+:B10 :storedOn :S2 .
+:B11 :storedOn :S11 .
+:B12 :storedOn :S12 .
+:B13 :storedOn :S8 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S10 .
+:B17 :storedOn :S9 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S8 .
+:B20 :storedOn :S4 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S12 .
+:B26 :storedOn :S11 .
+:B27 :storedOn :S3 .
+:B28 :storedOn :S4 .
+:B29 :storedOn :S3 .
+:B30 :storedOn :S11 .
+:B31 :storedOn :S7 .
+```

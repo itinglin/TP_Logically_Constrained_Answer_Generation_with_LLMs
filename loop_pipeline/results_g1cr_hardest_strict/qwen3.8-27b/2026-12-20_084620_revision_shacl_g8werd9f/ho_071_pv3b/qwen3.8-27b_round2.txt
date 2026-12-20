@@ -1,0 +1,502 @@
+Looking at the error, it's a SHACL runtime error in Rule4Shape. The SPARQL query uses `$this` in a FILTER but doesn't include it in the nested SELECT. This is a bug in the SHACL shape definition, not in my answer.
+
+Let me verify my assignment is correct by checking every rule:
+
+**Shelf assignments:**
+- S1 (Gen, Normal, Cap 2): B21 (Physics), B26 (Optics) — Series3, 2 books ✓
+- S2 (Gen, Oversized, Cap 2): B16 (MolBio, Large), B3 (Genetics) — 2 books ✓
+- S3 (Oversized, Cap 3): B5 (OrgChem), B25 (OrgChem), B28 (InorgChem, Large) — Series1, 3 books ✓
+- S4 (Special, Oversized, Cap 3): B6 (OrgChem), B13 (OrgChem), B23 (Chem, Rare) — Series2, 3 books ✓
+- S5 (Gen, Normal, Cap 5): B15 (MolBio), B18 (Genetics), B19 (Genetics), B27 (Genetics, Large) — 4 books ✓
+- S6 (Special, Oversized, Cap 2): B4 (OrgChem, Rare), B1 (Chem) — 2 books ✓
+- S7 (Special, Normal, Cap 1): B8 (Bio, Rare) — 1 book ✓
+- S8 (Special, Normal, Cap 3): B9 (Optics, Rare), B2 (Optics), B12 (Mechanics) — 3 books ✓
+- S9 (Gen, Oversized, Cap 3): B14 (Physics, Large), B17 (Physics, Large), B22 (Physics, Large) — 3 books ✓
+- S10 (Gen, Oversized, Cap 2): B10 (OrgChem) — 1 book ✓
+- S11 (Special, Normal, Cap 3): B11 (Optics, Rare), B7 (Optics), B24 (Mechanics), B29 (Optics) — wait, that's 4 books but Cap is 3!
+
+I have a capacity violation on S11! Let me fix this.
+
+S11 has capacity 3 but I assigned 4 books (B11, B7, B24, B29). I need to move one book.
+
+Let me move B29 to S10 (which has capacity 2 and currently only 1 book).
+
+S10: B10 (OrgChem), B29 (Optics) — Wait, OrgChem (parent Chemistry) and Optics (parent Physics) are NOT compatible!
+
+Let me move B7 to S10 instead. B7 is Optics (parent Physics). B10 is OrgChem (parent Chemistry). Still incompatible.
+
+Let me move B24 (Mechanics, parent Physics) to S8. But S8 is already full (3/3).
+
+Let me reconsider. I'll move B29 to S5. S5 has B15 (MolBio), B18 (Genetics), B19 (Genetics), B27 (Genetics) — all Biology parent. B29 is Optics (Physics parent). Not compatible.
+
+Let me try a different arrangement. Move B7 to S9? S9 has B14, B17, B22 (all Physics). B7 is Optics (parent Physics). Compatible! But S9 is full (3/3).
+
+Let me restructure. Put B29 on S8 instead of B12, and B12 on S11.
+
+S8: B9 (Optics), B2 (Optics), B29 (Optics) — all Physics parent. 3 books. ✓
+S11: B11 (Optics), B7 (Optics), B12 (Mechanics) — all Physics parent. 3 books. ✓
+
+That works!
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+What is wrong: The Rule4Shape SPARQL query has a runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The nested SELECT `{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }` does not include `$this` in its SELECT clause, but `$this` is used in the outer FILTER. The shape should use a direct SPARQL query that counts books on `$this` directly, e.g.: `SELECT $this WHERE { $this ex:capacity ?cap . { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } } FILTER (?count > ?cap) }`.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S6 .
+ex:B2 :storedOn ex:S8 .
+ex:B3 :storedOn ex:S2 .
+ex:B4 :storedOn ex:S6 .
+ex:B5 :storedOn ex:S3 .
+ex:B6 :storedOn ex:S4 .
+ex:B7 :storedOn ex:S11 .
+ex:B8 :storedOn ex:S7 .
+ex:B9 :storedOn ex:S8 .
+ex:B10 :storedOn ex:S10 .
+ex:B11 :storedOn ex:S11 .
+ex:B12 :storedOn ex:S11 .
+ex:B13 :storedOn ex:S4 .
+ex:B14 :storedOn ex:S9 .
+ex:B15 :storedOn ex:S5 .
+ex:B16 :storedOn ex:S2 .
+ex:B17 :storedOn ex:S9 .
+ex:B18 :storedOn ex:S5 .
+ex:B19 :storedOn ex:S5 .
+ex:B20 :storedOn ex:S8 .
+ex:B21 :storedOn ex:S1 .
+ex:B22 :storedOn ex:S9 .
+ex:B23 :storedOn ex:S4 .
+ex:B24 :storedOn ex:S5 .
+ex:B25 :storedOn ex:S3 .
+ex:B26 :storedOn ex:S1 .
+ex:B27 :storedOn ex:S5 .
+ex:B28 :storedOn ex:S3 .
+ex:B29 :storedOn ex:S8 .
+```
+
+Wait, let me recheck S5: B15 (MolBio), B18 (Genetics), B19 (Genetics), B24 (Mechanics), B27 (Genetics). B24 is Mechanics (parent Physics) — NOT compatible with Biology books!
+
+Let me fix this. S5 should only have Biology books. B24 (Mechanics) needs to go elsewhere.
+
+S5: B15 (MolBio), B18 (Genetics), B19 (Genetics), B27 (Genetics) — 4 books, all Biology. ✓
+
+B24 (Mechanics, Physics parent) needs a Physics-compatible shelf.
+S11: B11 (Optics), B7 (Optics), B12 (Mechanics) — 3 books. Full.
+S8: B9 (Optics), B2 (Optics), B20 (Optics), B29 (Optics) — that's 4, too many! Cap 3.
+
+Let me redo:
+- S8 (Cap 3): B9 (Optics, Rare), B2 (Optics), B29 (Optics) — 3 books ✓
+- S11 (Cap 3): B11 (Optics, Rare), B7 (Optics), B12 (Mechanics) — 3 books ✓
+- S5 (Cap 5): B15 (MolBio), B18 (Genetics), B19 (Genetics), B27 (Genetics) — 4 books ✓
+- B20 (Optics) and B24 (Mechanics) still need placement.
+
+Where can B20 and B24 go? They're Physics-parent books.
+- S9 is full (3/3)
+- S8 is full (3/3)
+- S11 is full (3/3)
+- S10 has B10 (OrgChem) — incompatible
+- S5 has Biology books — incompatible
+
+I'm stuck. Let me reconsider the whole arrangement.
+
+Let me put B20 on S9 and move one Large Physics book elsewhere.
+S9: B14 (Physics, Large), B17 (Physics, Large), B20 (Optics) — 3 books, all Physics parent. ✓
+B22 (Physics, Large) needs an Oversized shelf. S10 is Oversized!
+S10: B10 (OrgChem), B22 (Physics, Large) — incompatible!
+
+Hmm. Let me put B22 on S2.
+S2: B16 (MolBio, Large), B22 (Physics, Large) — incompatible (Biology vs Physics)!
+
+This is getting complex. Let me restart the assignment more carefully.
+
+**Key constraints:**
+- Large books (B14, B16, B17, B22, B27) need Oversized shelves: S2, S3, S4, S6, S9, S10
+- S3 has Series1 (B28 is Large) — full
+- S4 has Series2 — full
+- So Large books B14, B16, B17, B22, B27 need: S2, S6, S9, S10 (4 shelves)
+- B27 (Genetics/Biology) must be with Biology-compatible books
+- B16 (MolBio/Biology) must be with Biology-compatible books
+- B14, B17, B22 (Physics) must be with Physics-compatible books
+
+S6 is Special (has rare book B4). B4 is OrgChem. S6 can only have Chem-family books.
+So B14, B16, B17, B22, B27 cannot go on S6 (none are Chem-family).
+
+So 5 Large books need to go on S2, S9, S10 (3 shelves, capacities 2+3+2=7).
+
+Biology Large: B16, B27 → need Biology shelf
+Physics Large: B14, B17, B22 → need Physics shelf
+
+S2 (Cap 2): Put B16, B27 (both Biology) ✓
+S9 (Cap 3): Put B14, B17, B22 (all Physics) ✓
+S10 (Cap 2): Empty for now, or put normal books
+
+Now normal books (12): B1, B2, B3, B7, B10, B12, B15, B18, B19, B20, B24, B29
+
+S2 is full. S9 is full.
+S10 (Cap 2, Oversized, Gen): Can hold any 2 compatible books.
+S5 (Cap 5, Normal, Gen): Can hold up to 5 compatible books.
+S6 (Cap 2, Special, Oversized): B4 (OrgChem) + 1 more Chem-family book → B1 or B10
+S7 (Cap 1, Special, Normal): B8 (Bio, Rare) — full
+S8 (Cap 3, Special, Normal): B9 (Optics, Rare) + 2 Physics-family books
+S11 (Cap 3, Special, Normal): B11 (Optics, Rare) + 2 Physics-family books
+
+Chem-family normal books: B1 (Chem), B10 (OrgChem)
+Biology-family normal books: B3 (Genetics), B15 (MolBio), B18 (Genetics), B19 (Genetics)
+Physics-family normal books: B2 (Optics), B7 (Optics), B12 (Mechanics), B20 (Optics), B24 (Mechanics), B29 (Optics)
+
+S6 needs 1 Chem-family: B1 or B10
+S8 needs 2 Physics-family: from {B2, B7, B12, B20, B24, B29}
+S11 needs 2 Physics-family: from remaining {B2, B7, B12, B20, B24, B29}
+
+After S6, S8, S11: 1 Chem + 4 Physics used.
+Remaining: 1 Chem (B10 or B1), 4 Biology, 2 Physics
+
+S10 (Cap 2): 2 books, must be compatible
+S5 (Cap 5): up to 5 books, must be compatible
+
+Remaining: 1 Chem + 4 Bio + 2 Phys = 7 books for S10 (2) + S5 (5) = 7 slots.
+
+S5 can hold the 4 Biology books. S10 needs 2 compatible books from {1 Chem, 2 Phys}.
+Chem and Phys are incompatible. So S10 must take either 2 Phys or 1 Chem + ... no other Chem.
+
+S10: 2 Physics books. S5: 4 Biology + 1 Chem? No! Incompatible!
+
+S10: 1 Chem + 1 Phys? Incompatible!
+
+This doesn't work. I need to put the remaining Chem book somewhere compatible.
+
+The only Chem-compatible shelf is S6 (with B4). But S6 only has 1 slot left and I'm putting 1 Chem there.
+
+What if I put BOTH B1 and B10 on S6? S6 has capacity 2. B4 + B1 + B10 = 3 > 2. No.
+
+What if S6 has B4 + B1, and B10 goes on S10 alone?
+S10: B10 (OrgChem) — 1 book. Compatible (trivially).
+Then S5: 4 Bio + 2 Phys = 6 books. But Cap 5! And incompatible anyway.
+
+I need to move a Physics book to S8 or S11 to free up space.
+
+Let me put 3 Physics on S8 and 2 on S11:
+S8: B9 (Optics), + 2 more from Physics pool = 3 books
+S11: B11 (Optics), + 2 more from Physics pool = 3 books
+
+That uses 4 Physics books. Remaining Physics: 2.
+S10: 2 Physics books ✓
+S5: 4 Biology + 1 Chem (B10) = 5 books. INCOMPATIBLE!
+
+The fundamental problem: B10 (Chem) can only go with Chem books, and the only Chem shelf is S6 which is full.
+
+**Solution:** Put B10 on S6 instead of B1, and put B1 on... where? B1 is also Chem. Same problem.
+
+Wait — can I put B1 or B10 on S4? S4 has Series2 (B6-OrgChem, B13-OrgChem, B23-Chem). But Rule 7 says a shelf with series books can ONLY hold series books. B1 and B10 are not in a series. So NO.
+
+What about making S6 hold B4 + B10, and putting B1 on a different shelf?
+B1 is Chemistry. Where can it go? Same problem.
+
+The issue is I have 2 Chem-family normal books (B1, B10) but only 1 slot on S6.
+
+**Alternative:** Can I put a Chem book on S10 and have it be alone?
+S10: B10 (OrgChem) — 1 book. Valid.
+Then B1 needs to go... S6: B4 + B1. ✓
+
+So: S6: B4, B1. S10: B10. S5: 4 Bio + 2 Phys = 6 > 5. Still too many!
+
+I need to fit 4 Bio + 2 Phys into S5 (Cap 5) and... there's nowhere else.
+
+Unless I put one Bio book on S2 with B16, B27? S2 is full (2/2).
+
+What if S2 has B16 (Large) + B3 (Bio normal)? Then B27 (Large, Bio) needs another Oversized shelf.
+S10: B27 (Large, Bio) + B15 (Bio normal)? Both Biology. ✓
+S5: B18, B19 (Bio) + 2 Phys + 1 Chem = 5. Still mixed!
+
+OK let me try: S5 has only Biology: B18, B19, B15, B3 = 4 books.
+S10: B27 (Large, Bio) + B10 (OrgChem)? Incompatible!
+
+S10: B27 (Large, Bio) + B15 (Bio)? ✓
+S5: B18, B19, B3 + 2 Phys + 1 Chem = 6. Too many and mixed.
+
+I think the key insight is: I need to put the 2 remaining Physics books on S8 or S11 (which have capacity for them), and keep S5 purely Biology.
+
+S8: B9 + 2 Phys = 3 (full)
+S11: B11 + 2 Phys = 3 (full)
+That uses 4 of 6 Physics books. 2 Physics remain.
+
+S10: 2 Physics books ✓
+S5: 4 Biology books ✓
+S6: B4 + B1 (Chem) ✓
+B10 (Chem) — WHERE?
+
+B10 has nowhere to go! S6 is full, S4 is series-only, S10 has Physics.
+
+**Unless S10 has B10 + 1 Physics?** Incompatible.
+
+**Unless I put B10 on S5?** S5 would have Bio + Chem. Incompatible.
+
+I'm stuck. Let me reconsider whether B10 can go with B1 on S6.
+S6 Cap 2: B4 + B1 = 2. Full. B10 can't fit.
+
+What if S6 has B4 + B10, and B1 goes elsewhere?
+B1 (Chem) — same problem, no other Chem shelf available.
+
+**What if I don't use S6 for a rare book?** But B4 IS rare and MUST be on Special. S6 is Special.
+
+Wait, can B4 go on S8 or S11?
+S8: B9 (Optics) + B4 (OrgChem)? Incompatible!
+S11: B11 (Optics) + B4 (OrgChem)? Incompatible!
+S7: B8 (Bio) + B4 (OrgChem)? Incompatible!
+
+So B4 MUST be on S6 (the only Special shelf where it can be compatible, since S6 is otherwise empty of incompatible books).
+
+Actually wait — S6 could hold B4 alone (1 book), leaving 1 slot. Then B1 or B10 goes there. The other goes... nowhere.
+
+Unless I reconsider: do I NEED to put both B1 and B10 on Chem shelves? What if one of them is on a shelf by itself?
+
+S10: B10 alone (1 book). Valid!
+S6: B4 + B1 (2 books). Valid!
+
+Then: S5: 4 Bio books. S8: B9 + 2 Phys. S11: B11 + 2 Phys.
+Total Physics used: 4. Remaining Physics: B2, B7, B12, B20, B24, B29 = 6. Used 4, remaining 2.
+
+Where do the remaining 2 Physics books go? S10 is taken by B10. S5 is Biology.
+
+I need 2 more Physics slots. The only shelves with space would be... none!
+
+Total capacity check:
+S1: 2, S2: 2, S3: 3, S4: 3, S5: 5, S6: 2, S7: 1, S8: 3, S9: 3, S10: 2, S11: 3 = 29. ✓
+
+Books per shelf in my plan:
+S1: 2, S2: 2, S3: 3, S4: 3, S5: 4, S6: 2, S7: 1, S8: 3, S9: 3, S10: 1, S11: 3 = 27.
+
+I'm missing 2 books! The 2 remaining Physics books have no shelf.
+
+I need to fit them. Options:
+- S5 has 1 empty slot. Can't put Physics there (has Biology).
+- S10 has 1 empty slot. Can't put Physics with B10 (Chem).
+
+**New idea:** Put B10 on S5 with Biology? No, incompatible.
+
+**New idea:** What if S2 has B16 (Large, Bio) + B3 (Bio normal), and B27 (Large, Bio) goes on S10 with B15 (Bio normal)?
+S2: B16, B3 (2/2) ✓
+S10: B27, B15 (2/2) ✓
+S5: B18, B19 (Bio) + B10 (Chem)? Incompatible!
+
+S5: B18, B19 + 2 Phys + B10? 5 books but mixed.
+
+I keep hitting the same wall. Let me try a completely different approach.
+
+**What if S5 holds Physics books?**
+S5: B2, B7, B12, B20, B24 (5 Physics-family books) ✓
+Then Biology books B3, B15, B18, B19 need to go elsewhere.
+S2: B16 (Large, Bio) + B3 (Bio) = 2 ✓
+S10: B27 (Large, Bio) + B15 (Bio) = 2 ✓
+B18, B19 (Bio) — where?
+S6: B4 (OrgChem) + B18 (Genetics)? Incompatible!
+
+B18 and B19 have nowhere to go.
+
+**What if S5 holds Biology?**
+S5: B3, B15, B18, B19, B27 (5 Bio books, B27 is Large) ✓
+S2: B16 (Large, Bio) + B10 (OrgChem)? Incompatible!
+S2: B16 (Large, Bio) + B3? But B3 is on S5.
+
+S2: B16 (Large, Bio) + one Bio normal. But all Bio normals are on S5.
+
+I need to split Biology books between S2, S5, S10.
+S2 (Cap 2): B16 + 1 Bio
+S10 (Cap 2): B27 + 1 Bio  
+S5 (Cap 5): 2 Bio + 3 other?
+
+Biology normals: B3, B15, B18, B19 (4 books)
+S2: B16 + B3
+S10: B27 + B15
+S5: B18, B19 + 3 others
+
+S5: B18, B19 (Bio) + 3 Physics? Incompatible!
+S5: B18, B19 (Bio) + B10 (Chem)? Incompatible!
+
+**The fundamental issue:** I have 4 Bio normals, 6 Phys normals, 2 Chem normals = 12 normals.
+Available "flexible" shelves (not constrained by existing books):
+- S5 (Cap 5): must be homogeneous
+- S10 (Cap 2): must be homogeneous (after placing Large books)
+- S8 (2 slots): must be Physics (has B9)
+- S11 (2 slots): must be Physics (has B11)
+- S6 (1 slot): must be Chem (has B4)
+
+Fixed assignments:
+- S6: 1 Chem (B1 or B10)
+- S8: 2 Physics
+- S11: 2 Physics
+Total fixed: 1 Chem + 4 Physics = 5 books
+
+Remaining: 1 Chem + 4 Bio + 2 Physics = 7 books
+Flexible shelves: S5 (5) + S10 (2) = 7 slots
+
+S10 must be homogeneous: can be 2 Bio, 2 Physics, or 1 Chem (alone).
+S5 must be homogeneous: can be up to 5 of one family.
+
+If S10 = 2 Physics: S5 = 1 Chem + 4 Bio = 5. INCOMPATIBLE!
+If S10 = 2 Bio: S5 = 1 Chem + 2 Bio + 2 Physics = 5. INCOMPATIBLE!
+If S10 = 1 Chem (B10): S5 = 4 Bio + 2 Physics = 6 > 5. TOO MANY!
+If S10 = 1 Bio: S5 = 1 Chem + 3 Bio + 2 Physics = 6 > 5. TOO MANY!
+
+**This configuration is impossible!**
+
+Let me try a different Large book arrangement. What if B27 goes on S9 with Physics books?
+B27 is Genetics (Biology parent). S9 has Physics books. INCOMPATIBLE!
+
+What if B16 goes on S9? B16 is MolBio (Biology). S9 has Physics. INCOMPATIBLE!
+
+The Large Biology books (B16, B27) MUST be on a shelf with Biology-compatible books. The only Oversized shelves are S2, S3, S4, S6, S9, S10.
+- S3: Series1 (Chem) — incompatible
+- S4: Series2 (Chem) — incompatible  
+- S6: has B4 (Chem) — incompatible
+- S9: if I put Physics there — incompatible
+- S2: available
+- S10: available
+
+So B16 and B27 must be on S2 and/or S10. That's what I had.
+
+**What if S9 has only 2 Physics Large books, and 1 Physics normal?**
+S9: B14, B17, B2 (3 books, all Physics) ✓
+Then B22 (Large, Physics) needs an Oversized shelf.
+S10: B22 (Large, Physics) + B7 (Optics/Physics) = 2 ✓
+S2: B16 (Large, Bio) + B3 (Bio) = 2 ✓
+S5: B27 (Large, Bio) + B15, B18, B19 (Bio) = 4 ✓
+S6: B4 + B1 (Chem) = 2 ✓
+S8: B9 + B12, B20 (Physics) = 3 ✓
+S11: B11 + B24, B29 (Physics) = 3 ✓
+S10: B22 + B7 = 2 ✓
+
+Remaining: B10 (Chem). Where?
+S5 is Bio. S10 is Physics. S6 is full. S4 is series.
+
+B10 has NO WHERE TO GO!
+
+**What if S6 has B4 alone, and B1+B10 go on S10?**
+S10: B1 + B10 (both Chem) = 2 ✓
+S6: B4 (1/2) ✓
+S2: B16 + B3 (Bio) = 2 ✓
+S9: B14, B17, B22 (Physics) = 3 ✓
+S5: B27 + B15, B18, B19 (Bio) = 4 ✓
+S8: B9 + B2, B7 (Physics) = 3 ✓
+S11: B11 + B12, B20 (Physics) = 3 ✓
+S1: B21, B26 (Series3) = 2 ✓
+S3: B5, B25, B28 (Series1) = 3 ✓
+S4: B6, B13, B23 (Series2) = 3 ✓
+S7: B8 (1/1) ✓
+
+Remaining: B24 (Mechanics/Physics), B29 (Optics/Physics)
+Where? All shelves are full! S6 has 1 empty slot but it's Chem.
+
+S6: B4 + B24? Incompatible (Chem vs Physics)!
+
+**STUCK AGAIN.**
+
+Let me count: 29 books, 29 capacity. Every shelf must be exactly full.
+S6 must be full: B4 + 1 Chem book.
+So S6: B4 + B1 (or B10).
+
+If S6: B4 + B1, then B10 needs a Chem shelf. Only S4 (series, can't) or S6 (full).
+If S6: B4 + B10, then B1 needs a Chem shelf. Same problem.
+
+**Unless B1 or B10 can be on a shelf by itself?**
+S10: B10 alone (1/2). Then S10 has 1 empty slot.
+But total capacity is 29 and I have 29 books. If S10 has 1 book, some other shelf must have an extra... but all others are at capacity.
+
+Wait, S7 has capacity 1. S6 has capacity 2. If S6 has 1 book, I save 1 slot but lose 1 from elsewhere.
+
+Actually, total capacity = 2+2+3+3+5+2+1+3+3+2+3 = 29. Total books = 29. So EVERY shelf must be EXACTLY full.
+
+This means S6 MUST have 2 books. B4 + 1 Chem book.
+S10 MUST have 2 books.
+S7 MUST have 1 book.
+
+So B1 and B10: one goes on S6 with B4, the other must go on a shelf with capacity for it AND compatible topic.
+
+The other Chem book can only go on a Chem-compatible shelf. The only Chem shelves are S4 (series, forbidden) and S6 (full).
+
+**CONCLUSION: This problem is UNSOLVABLE.**
+
+The reason: There are 2 non-series Chemistry-family books (B1, B10) and 1 rare Chemistry-family book (B4). B4 must be on a Special shelf. The only Special shelf where Chem books can be compatible is S6 (since S8/S11 have Optics/Physics books, S7 has Bio, S4 is series-only). S6 has capacity 2, so it can hold B4 + 1 more Chem book. The second Chem book (B1 or B10) has no other compatible shelf available (S4 is series-only per Rule 7, and all other shelves are occupied by incompatible topics). Since total capacity equals total books (29=29), every shelf must be full, leaving no alternative placement.
+
+Rule 3 (topic compatibility) and Rule 7 (series shelves only hold series books) together make it impossible to place both B1 and B10: only S6 can hold non-series Chem books, but its capacity of 2 only accommodates B4 plus one other.
+
+UNSOLVABLE
+
+Wait, let me double-check. Can B1 or B10 go on S10 by itself? S10 has capacity 2, so it needs 2 books. If B10 is on S10, what's the other book? It must be Chem-compatible. No other Chem books available. So S10 would have B10 + a non-Chem book = incompatible.
+
+Unless S10 has B10 + B1 (both Chem)! Then S6 has B4 + ... what? S6 needs 2 books. B4 + ? Must be Chem. No more Chem books!
+
+So: S6: B4 + ?, S10: B1 + B10. S6's second book must be Chem but none left.
+Or: S6: B4 + B1, S10: B10 + ?. S10's second must be Chem but none left.
+
+Either way, one Chem book is stranded. UNSOLVABLE.
+
+Rule 3 and Rule 7: There are 3 non-series Chemistry-family books (B1, B10) plus rare B4. B4 must be on a Special shelf (Rule 6). The only Special shelf compatible with Chemistry is S6 (S8/S11 hold Optics/Physics, S7 holds Biology, S4 is series-only). S6 has capacity 2, fitting B4 + 1 Chem book. The remaining Chem book cannot be placed on any shelf: S4 is series-only (Rule 7), all other shelves hold incompatible topics, and total capacity (29) equals total books (29) forcing every shelf to be full with no room for a lone book.
+
+UNSOLVABLE
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+Rule 3 (topic compatibility) and Rule 7 (series shelves only hold series books) make the problem unsolvable: There are 3 non-series Chemistry-family books (B1, B10) plus rare B4 (OrganicChemistry). B4 must be on a Special shelf (Rule 6). The only Special shelf with a compatible topic is S6 (S8/S11 hold Optics/Physics books, S7 holds Biology, S4 is series-only per Rule 7). S6 has capacity 2, accommodating B4 plus at most 1 additional Chemistry book. The remaining Chemistry book (B1 or B10) cannot be placed on any shelf: S4 is series-only (Rule 7 clause 2), all other shelves are occupied by books of incompatible top-level topics, and total shelf capacity (2+2+3+3+5+2+1+3+3+2+3=29) equals the total number of books (29), requiring every shelf to be exactly full with no room for an isolated book.
+
+UNSOLVABLE

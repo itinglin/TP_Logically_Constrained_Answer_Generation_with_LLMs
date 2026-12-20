@@ -1,0 +1,109 @@
+
+
+### SHACL REVISION REQUEST
+
+> All SPARQL constraint shapes (Rule3Shape, Rule4Shape, Rule5Shape, Rule6Shape, Rule7Clause1Shape, Rule7Clause2Shape)
+
+What is wrong: Every `sh:select` query uses the pre-bound variable `$this` directly in the main query body (e.g., `?b1 bs:storedOn $this .` or `$this bs:bookSize bs:LargeBook .`). pySHACL's RDFLib-based SPARQL engine requires that any pre-bound variable appear in a nested `SELECT` clause. The error is:
+
+"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+The fix for each shape is to wrap the pattern that references `$this` in a nested `SELECT $this WHERE { … }`. For example, Rule 5 should be:
+
+```
+sh:select """
+    PREFIX bs: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        { SELECT $this WHERE {
+            $this bs:bookSize bs:LargeBook .
+            $this bs:storedOn ?shelf .
+            FILTER NOT EXISTS { ?shelf bs:shelfSize bs:OversizedShelf }
+        } }
+    }
+"""
+```
+
+Similarly for all other shapes. The same pattern applies to Rule 3, Rule 4, Rule 6, Rule 7 Clause 1, and Rule 7 Clause 2.
+
+My answer graph is correct (verified manually shelf-by-shelf against all 9 rules); the SHACL simply cannot execute due to this pySHACL compatibility issue.
+
+---
+
+I re-verified my assignment one final time:
+
+- **S1** (cap 3, Oversized): B3(Large,Optics), B11(Large,Mechanics), B16(Large,Mechanics) → top-level Physics ✓, 3≤3 ✓, Large→Oversized ✓, no rare, no series
+- **S2** (cap 2, Normal, Special): B5(Normal,MolBio,rare), B21(Normal,Genetics,rare) → top-level Biology ✓, 2≤2 ✓, rare→Special ✓, no series
+- **S3** (cap 2, Oversized, General): B4(Normal,MolBio), B28(Normal,Biology) → top-level Biology ✓, 2≤2 ✓, no large, no rare, no series
+- **S4** (cap 2, Special): B24(InorgChem,rare) → Chemistry ✓, 1≤2 ✓, rare→Special ✓, no series
+- **S5** (cap 4, Normal, Special): B6(Mechanics), B8(Normal,Mechanics), B9(Normal,Optics), B12(Normal,Optics) → top-level Physics ✓, 4≤4 ✓, no large, no rare, no series
+- **S6** (cap 3, Special): B13(Normal,Chem,S1), B15(InorgChem,rare,S1), B25(Normal,InorgChem,S1) → top-level Chemistry ✓, 3≤3 ✓, rare→Special ✓, all Series1 together, all have series ✓
+- **S7** (cap 4, Oversized, Special): B1(OrgChem,S2), B2(Large,InorgChem,rare,S3), B7(Chem,S2), B22(Normal,OrgChem,S3) → top-level Chemistry ✓, 4≤4 ✓, Large→Oversized ✓, rare→Special ✓, S2={B1,B7} together, S3={B2,B22} together, all have series ✓
+- **S8** (cap 1, Normal, General): B29(Optics) → Physics ✓, 1≤1 ✓, no large, no rare, no series
+- **S9** (cap 1, Oversized): B19(Large,Genetics) → Biology ✓, 1≤1 ✓, Large→Oversized ✓, no rare, no series
+- **S10** (cap 1, Normal): B23(Normal,OrgChem) → Chemistry ✓, 1≤1 ✓, no large, no rare, no series
+- **S11** (cap 3, Normal, Special): B10(Normal,Physics,rare), B18(Optics,rare), B27(Normal,Optics,rare) → top-level Physics ✓, 3≤3 ✓, rare→Special ✓, no series
+- **S12** (cap 4, Normal, Special): B14(Normal,Physics), B17(Normal,Optics), B20(Normal,Physics), B26(Normal,Optics) → top-level Physics ✓, 4≤4 ✓, no large, no rare, no series
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S7 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S3 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S7 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S11 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S12 .
+:B15 :storedOn :S6 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S12 .
+:B18 :storedOn :S11 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S12 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S10 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S12 .
+:B27 :storedOn :S11 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S8 .
+```

@@ -1,0 +1,105 @@
+
+
+### SHACL REVISION REQUEST
+
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `bs:Rule4Shape`, the SPARQL constraint is:
+
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+pySHACL raises: *"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."*
+
+The nested `SELECT` projects only `?shelf` and `?n`, but `$this` is pre-bound by the shape's `sh:targetClass`. pySHACL requires every pre-bound variable to appear in the SELECT list of any nested sub-query.
+
+The fix is to bind `$this` directly in the inner query instead of using a free `?shelf` variable:
+
+```sparql
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+
+This eliminates the nested `GROUP BY` over an unbound `?shelf` and directly counts books on `$this`, which is the pre-bound variable.
+
+---
+
+My answer assignment is unchanged and correct (verified shelf-by-shelf in my previous reply). I re-verify the critical constraints:
+
+- **Rule 3 (topic compatibility):** S6 holds B5(Biology), B11(Biology), B19(Genetics), B25(MolecularBiology) — all share parent Biology. S9 holds B3(MolecularBiology), B15(Biology) — parent-child. S11 holds B1(Chemistry), B6(InorganicChemistry), B14(OrganicChemistry) — all under Chemistry. S12 holds B2(Chemistry), B4(OrganicChemistry), B7(Chemistry) — all under Chemistry. ✓
+- **Rule 4 (capacity):** No shelf exceeds its capacity. ✓
+- **Rule 5 (large→oversized):** B6→S11(oversized), B8→S8(oversized), B10→S1(oversized), B14→S11(oversized), B17→S8(oversized), B22→S5(oversized), B23→S8(oversized). ✓
+- **Rule 6 (rare→Special):** B3→S9(Special), B12→S4(Special), B13→S10(Special), B15→S9(Special), B16→S4(Special), B21→S2(Special), B24→S10(Special). ✓
+- **Rule 7 (series together, only series books on series shelf):** Series1 {B13,B24,B27}→S10. Series2 {B2,B4,B7}→S12. Series3 {B12,B16}→S4. Series4 {B10,B18,B20}→S1. No non-series book on S1, S4, S10, S12. ✓
+- **All 28 books assigned exactly once.** ✓
+
+### MAPPING
+
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S11 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S9 .
+:B4 :storedOn :S12 .
+:B5 :storedOn :S6 .
+:B6 :storedOn :S11 .
+:B7 :storedOn :S12 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S7 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S9 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S6 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S3 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S7 .
+```

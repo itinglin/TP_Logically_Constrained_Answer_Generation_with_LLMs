@@ -1,0 +1,126 @@
+The SHACL error reported is a runtime error in the SHACL shapes themselves, specifically in `ex:Rule4Shape`. The error message "All potentially pre-bound variables must be selected from a nested SELECT query" indicates that the SPARQL query inside the shape is malformed for pySHACL when using `$this`.
+
+I will request a revision for `ex:Rule4Shape`.
+
+### SHACL REVISION REQUEST
+> Rule 4: The number of books stored on a shelf must not exceed its `:capacity`.
+What is wrong: The shape `ex:Rule4Shape` uses a SPARQL query that fails in pySHACL with the error "All potentially pre-bound variables must be selected from a nested SELECT query". The current query structure:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+is invalid because `$this` is not in the outer SELECT of the sub-query, or rather, the pre-bound variable `$this` is used in a way that pySHACL requires it to be selected in the nested query context if it's part of the grouping or filtering logic in a specific manner. A more standard and robust way to check capacity in SHACL SPARQL is to count the books on `$this` directly.
+
+Proposed fix for `ex:Rule4Shape`:
+```turtle
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+                $this ex:capacity ?cap .
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+```
+Or even simpler, without the subquery if pySHACL supports aggregation directly on the bound variable (which it usually does in recent versions, but the subquery is safer):
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    # We need to count ?b for this specific $this
+    # Standard SHACL pattern:
+    # { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    # FILTER (?count > ?cap)
+}
+```
+Actually, the most compatible pySHACL pattern for counting is:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    FILTER EXISTS { 
+        # This approach is hard to do with count in a single triple pattern without subquery
+    }
+}
+```
+Let's stick to the standard subquery pattern that works:
+```sparql
+SELECT $this WHERE {
+    { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+This ensures `$this` is selected in the subquery, which satisfies the pySHACL requirement for pre-bound variables in nested selects.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S10 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S8 .
+:B7 :storedOn :S8 .
+:B8 :storedOn :S3 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S10 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S10 .
+:B16 :storedOn :S7 .
+:B17 :storedOn :S10 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S8 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S3 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S7 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S6 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S7 .
+```

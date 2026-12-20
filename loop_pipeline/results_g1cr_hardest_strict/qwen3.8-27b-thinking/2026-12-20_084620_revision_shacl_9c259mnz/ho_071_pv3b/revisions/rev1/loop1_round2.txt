@@ -1,0 +1,383 @@
+
+
+### PLAN
+| rule / clause | focus class | constraint | default |
+|---|---|---|---|
+| Rule 1, bookTopic required | Book | minCount 1, maxCount 1, class Topic, nodeKind IRI | — |
+| Rule 2, storedOn required | Book | minCount 1, maxCount 1, class Shelf, nodeKind IRI | — |
+| Rule 3, compatible topics | Shelf | SPARQL: no two books on shelf have incompatible topics | — |
+| Rule 4, capacity required | Shelf | minCount 1, maxCount 1, datatype integer, minInclusive 0 | — |
+| Rule 4, capacity not exceeded | Shelf | SPARQL: COUNT(books on shelf) ≤ capacity | — |
+| Rule 5, bookSize optional | Book | maxCount 1, class BookSize, nodeKind IRI, in (NormalBook LargeBook) | missing → Normal |
+| Rule 5, shelfSize optional | Shelf | maxCount 1, class ShelfSize, nodeKind IRI, in (NormalShelf OversizedShelf) | missing → not Oversized |
+| Rule 5, large → oversized | Book | SPARQL: if bookSize=LargeBook then shelf has shelfSize=OversizedShelf | — |
+| Rule 6, isRare optional | Book | maxCount 1, datatype boolean | missing → not rare |
+| Rule 6, collection optional | Shelf | maxCount 1, class Collection, nodeKind IRI, in (General Special) | missing → not Special |
+| Rule 6, rare → special | Book | SPARQL: if isRare=true then shelf has collection=Special | — |
+| Rule 7, series optional | Book | maxCount 1, class Series, nodeKind IRI | — |
+| Rule 7, clause 1: same shelf | Shelf | SPARQL: no two books of same series on different shelves | — |
+| Rule 7, clause 2: only series books | Shelf | SPARQL: if shelf has a series book, all books on it have a series | — |
+| Rule 9, hasParent | Topic | maxCount 1, class Topic, nodeKind IRI | — |
+
+### ONTOLOGY
+```turtle
+@prefix bs: <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# ── Classes ────────────────────────────────────────────────────────────────────
+
+bs:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be assigned to a shelf." .
+
+bs:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf that holds books." .
+
+bs:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+bs:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series that a book may belong to." .
+
+bs:BookSize a owl:Class ;
+    rdfs:label "Book Size" ;
+    rdfs:comment "The size of a book." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( bs:NormalBook bs:LargeBook ) ] .
+
+bs:ShelfSize a owl:Class ;
+    rdfs:label "Shelf Size" ;
+    rdfs:comment "The size of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( bs:NormalShelf bs:OversizedShelf ) ] .
+
+bs:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( bs:General bs:Special ) ] .
+
+# ── Object Properties ──────────────────────────────────────────────────────────
+
+bs:bookTopic a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Book ;
+    rdfs:range bs:Topic ;
+    rdfs:label "book topic" ;
+    rdfs:comment "Rule 1: the topic of a book." .
+
+bs:storedOn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Book ;
+    rdfs:range bs:Shelf ;
+    rdfs:label "stored on" ;
+    rdfs:comment "Rule 2: the shelf a book is stored on." .
+
+bs:bookSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Book ;
+    rdfs:range bs:BookSize ;
+    rdfs:label "book size" ;
+    rdfs:comment "Rule 5: the size of a book." .
+
+bs:series a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Book ;
+    rdfs:range bs:Series ;
+    rdfs:label "series" ;
+    rdfs:comment "Rule 7: the series a book belongs to." .
+
+bs:shelfSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Shelf ;
+    rdfs:range bs:ShelfSize ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Rule 5: the size of a shelf." .
+
+bs:collection a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Shelf ;
+    rdfs:range bs:Collection ;
+    rdfs:label "collection" ;
+    rdfs:comment "Rule 6: the collection type of a shelf." .
+
+bs:hasParent a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Topic ;
+    rdfs:range bs:Topic ;
+    rdfs:label "has parent" ;
+    rdfs:comment "Rule 9: the parent topic of a topic." .
+
+# ── Datatype Properties ────────────────────────────────────────────────────────
+
+bs:capacity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Shelf ;
+    rdfs:range xsd:integer ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Rule 4: the maximum number of books a shelf can hold." .
+
+bs:isRare a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain bs:Book ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Rule 6: whether a book is rare." .
+
+# ── OWL Restrictions (Properties constraints) ─────────────────────────────────
+
+# Rule 1: every book has at least one topic
+bs:Book rdfs:subClassOf [ a owl:Restriction ;
+    owl:onProperty bs:bookTopic ;
+    owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+
+# Rule 2: every book has at least one storedOn
+bs:Book rdfs:subClassOf [ a owl:Restriction ;
+    owl:onProperty bs:storedOn ;
+    owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+
+# Rule 4: every shelf has at least one capacity
+bs:Shelf rdfs:subClassOf [ a owl:Restriction ;
+    owl:onProperty bs:capacity ;
+    owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+
+# Rule 4: capacity is a non-negative integer
+bs:Shelf rdfs:subClassOf [ a owl:Restriction ;
+    owl:onProperty bs:capacity ;
+    owl:allValuesFrom [ a rdfs:Datatype ;
+        owl:onDatatype xsd:integer ;
+        owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+
+# ── Named Individuals ──────────────────────────────────────────────────────────
+
+bs:NormalBook a bs:BookSize ;
+    rdfs:label "Normal (book)" ;
+    rdfs:comment "A normal-sized book." .
+
+bs:LargeBook a bs:BookSize ;
+    rdfs:label "Large (book)" ;
+    rdfs:comment "A large book." .
+
+bs:NormalShelf a bs:ShelfSize ;
+    rdfs:label "Normal (shelf)" ;
+    rdfs:comment "A normal-sized shelf." .
+
+bs:OversizedShelf a bs:ShelfSize ;
+    rdfs:label "Oversized (shelf)" ;
+    rdfs:comment "An oversized shelf." .
+
+bs:General a bs:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+bs:Special a bs:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+```
+### SHACL
+```turtle
+@prefix bs: <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# ── Rule 3: compatible topics on a shelf ──────────────────────────────────────
+
+bs:Rule3Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 3, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3, clause 1" ;
+        sh:message "Two books on this shelf have incompatible topics." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 bs:storedOn $this .
+                ?b1 bs:bookTopic ?t1 .
+                ?b2 bs:storedOn $this .
+                ?b2 bs:bookTopic ?t2 .
+                FILTER(?b1 != ?b2)
+                FILTER(?t1 != ?t2)
+                FILTER NOT EXISTS { ?t2 bs:hasParent ?t1 }
+                FILTER NOT EXISTS { ?t1 bs:hasParent ?t2 }
+                FILTER NOT EXISTS { ?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p }
+            }
+        """ ;
+    ] .
+
+# ── Rule 4: shelf capacity ────────────────────────────────────────────────────
+
+bs:Rule4Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The number of books on this shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                { SELECT $this ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+                FILTER(?shelf = $this)
+                $this bs:capacity ?cap .
+                FILTER(?n > ?cap)
+            }
+        """ ;
+    ] .
+
+# ── Rule 5: large books on oversized shelves ──────────────────────────────────
+
+bs:Rule5Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 5, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5, clause 1" ;
+        sh:message "A large book is not stored on an oversized shelf." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:bookSize bs:LargeBook .
+                $this bs:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf bs:shelfSize bs:OversizedShelf }
+            }
+        """ ;
+    ] .
+
+# ── Rule 6: rare books in special collection ──────────────────────────────────
+
+bs:Rule6Shape a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 6, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6, clause 1" ;
+        sh:message "A rare book is not stored on a shelf in the special collection." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this bs:isRare true .
+                $this bs:storedOn ?shelf .
+                FILTER NOT EXISTS { ?shelf bs:collection bs:Special }
+            }
+        """ ;
+    ] .
+
+# ── Rule 7, clause 1: same-series books on the same shelf ─────────────────────
+
+bs:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series are stored on different shelves." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 bs:storedOn $this .
+                ?b1 bs:series ?s .
+                ?b2 bs:storedOn ?otherShelf .
+                ?b2 bs:series ?s .
+                FILTER(?otherShelf != $this)
+                FILTER(?b1 != ?b2)
+            }
+        """ ;
+    ] .
+
+# ── Rule 7, clause 2: series shelf holds only series books ────────────────────
+
+bs:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf holding a series book also holds a book without a series." ;
+        sh:select """
+            PREFIX bs: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 bs:storedOn $this .
+                ?b1 bs:series ?s .
+                ?b2 bs:storedOn $this .
+                FILTER(?b1 != ?b2)
+                FILTER NOT EXISTS { ?b2 bs:series ?s2 }
+            }
+        """ ;
+    ] .
+
+# ==========================================================================
+# Property shapes
+# ==========================================================================
+
+# Rule 1: bookTopic
+[] a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 1" ;
+    sh:property [ sh:path bs:bookTopic ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:Topic ;
+                  sh:description "Rule 1" ] .
+
+# Rule 2: storedOn
+[] a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 2" ;
+    sh:property [ sh:path bs:storedOn ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:Shelf ;
+                  sh:description "Rule 2" ] .
+
+# Rule 4: capacity
+[] a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 4" ;
+    sh:property [ sh:path bs:capacity ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:datatype xsd:integer ; sh:minInclusive 0 ;
+                  sh:description "Rule 4" ] .
+
+# Rule 5: bookSize
+[] a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path bs:bookSize ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:BookSize ;
+                  sh:in ( bs:NormalBook bs:LargeBook ) ;
+                  sh:description "Rule 5" ] .
+
+# Rule 5: shelfSize
+[] a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path bs:shelfSize ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:ShelfSize ;
+                  sh:in ( bs:NormalShelf bs:OversizedShelf ) ;
+                  sh:description "Rule 5" ] .
+
+# Rule 6: isRare
+[] a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path bs:isRare ; sh:maxCount 1 ;
+                  sh:datatype xsd:boolean ;
+                  sh:description "Rule 6" ] .
+
+# Rule 6: collection
+[] a sh:NodeShape ;
+    sh:targetClass bs:Shelf ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path bs:collection ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:Collection ;
+                  sh:in ( bs:General bs:Special ) ;
+                  sh:description "Rule 6" ] .
+
+# Rule 7: series
+[] a sh:NodeShape ;
+    sh:targetClass bs:Book ;
+    sh:description "Rule 7" ;
+    sh:property [ sh:path bs:series ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:Series ;
+                  sh:description "Rule 7" ] .
+
+# Rule 9: hasParent
+[] a sh:NodeShape ;
+    sh:targetClass bs:Topic ;
+    sh:description "Rule 9" ;
+    sh:property [ sh:path bs:hasParent ; sh:maxCount 1 ;
+                  sh:nodeKind sh:IRI ; sh:class bs:Topic ;
+                  sh:description "Rule 9" ] .
+```

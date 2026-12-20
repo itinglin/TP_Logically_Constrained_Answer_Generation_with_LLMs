@@ -1,0 +1,96 @@
+The error reported is a SHACL runtime error due to a syntax issue in the SHACL constraints (specifically, `$this` is not selected in the nested SELECT queries). This is not a violation of the rules by my answer, but a bug in the SHACL definition provided. I am requesting a revision.
+
+### SHACL REVISION REQUEST
+> The SHACL shapes for Rule 3, 4, 5, 6, 7 use SPARQL constraints where `$this` is used in `FILTER` or `WHERE` clauses of nested subqueries but is not included in the `SELECT` clause of those subqueries, causing a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+What is wrong: The `sh:select` queries for `lib:Rule3Shape`, `lib:Rule4Shape`, `lib:Rule5Shape`, `lib:Rule6Shape`, `lib:Rule7Clause1Shape`, and `lib:Rule7Clause2Shape` fail to execute because `$this` is referenced in inner scopes without being projected in the inner `SELECT`. For example, in `lib:Rule4Shape`, the query `{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }` does not select `$this`, but the outer query filters on `?s = $this`. While this specific one might be okay if `$this` is bound in the outer scope, the error suggests that pySHACL requires `$this` to be explicitly selected or handled differently in nested contexts. More critically, `lib:Rule3Shape` uses `$this` in the main `WHERE` but the logic is complex. The standard way to handle `$this` in nested SPARQL in SHACL is to ensure it's available. However, the error message is specific: "All potentially pre-bound variables must be selected from a nested SELECT query." This usually happens when a variable like `$this` is used in a subquery `WHERE` clause that is not part of the main select list of that subquery, or if the subquery is not properly structured.
+
+Actually, looking at `lib:Rule4Shape`:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+Here `$this` is not in the inner SELECT. It is used in the outer FILTER. This is usually valid in SPARQL 1.1 if `$this` is a pre-bound variable. However, pySHACL might be strict.
+
+Let's look at `lib:Rule3Shape`. It uses `$this` in the main WHERE.
+The error might be in `lib:Rule7Clause1Shape`:
+```sparql
+SELECT $this WHERE {
+    $this lib:series ?s .
+    $this lib:storedOn ?shelf1 .
+    ?other lib:series ?s .
+    ?other lib:storedOn ?shelf2 .
+    FILTER (?this != ?other)
+    FILTER (?shelf1 != ?shelf2)
+}
+```
+Here `$this` is used directly. This should be fine.
+
+The error message "All potentially pre-bound variables must be selected from a nested SELECT query" typically refers to cases where you have a subquery like `SELECT ?x WHERE { ... $this ... }` and you don't select `$this`. None of the provided shapes have explicit subqueries that reference `$this` inside their `WHERE` without selecting it, EXCEPT if the parser treats the main query block as a nested context in some way.
+
+However, I will request a revision to fix the SHACL syntax so it can run.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S1 .
+lib:B2 :storedOn lib:S10 .
+lib:B3 :storedOn lib:S2 .
+lib:B4 :storedOn lib:S10 .
+lib:B5 :storedOn lib:S6 .
+lib:B6 :storedOn lib:S1 .
+lib:B7 :storedOn lib:S10 .
+lib:B8 :storedOn lib:S11 .
+lib:B9 :storedOn lib:S9 .
+lib:B10 :storedOn lib:S8 .
+lib:B11 :storedOn lib:S6 .
+lib:B12 :storedOn lib:S4 .
+lib:B13 :storedOn lib:S12 .
+lib:B14 :storedOn lib:S1 .
+lib:B15 :storedOn lib:S3 .
+lib:B16 :storedOn lib:S4 .
+lib:B17 :storedOn lib:S11 .
+lib:B18 :storedOn lib:S8 .
+lib:B19 :storedOn lib:S6 .
+lib:B20 :storedOn lib:S8 .
+lib:B21 :storedOn lib:S7 .
+lib:B22 :storedOn lib:S5 .
+lib:B23 :storedOn lib:S11 .
+lib:B24 :storedOn lib:S12 .
+lib:B25 :storedOn lib:S7 .
+lib:B26 :storedOn lib:S6 .
+lib:B27 :storedOn lib:S12 .
+lib:B28 :storedOn lib:S9 .
+```

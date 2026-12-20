@@ -1,0 +1,107 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: `bs:Rule4Shape` has a SPARQL syntax error that prevents pySHACL from running at all. The error is: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+The current broken query uses `$this` in a FILTER outside the nested SELECT but does not include it in the nested SELECT's SELECT clause:
+```
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+The fix: include `$this` in the nested SELECT and GROUP BY:
+```
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    $this bs:capacity ?cap .
+    { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } GROUP BY $this }
+    FILTER(?n > ?cap)
+}
+```
+
+My answer graph is correct (verified manually below). The SHACL simply cannot execute due to this syntax error.
+
+**Manual verification of my assignment:**
+
+- **S1** (cap 3, Oversized): B4 (MolBio), B19 (Genetics, Large), B28 (Biology) — 3≤3 ✓, all Biology-topics ✓, Large→Oversized ✓
+- **S2** (cap 2, Special): B5 (MolBio, rare), B21 (Genetics, rare) — 2≤2 ✓, all Biology-topics ✓, rare→Special ✓
+- **S3** (cap 2, Oversized, General): B3 (Optics, Large), B11 (Mechanics, Large) — 2≤2 ✓, both Physics-parent ✓, Large→Oversized ✓
+- **S4** (cap 2, Special): B23 (OrgChem), B24 (InorgChem, rare) — 2≤2 ✓, both Chemistry-parent ✓, rare→Special ✓
+- **S5** (cap 4, Special): B13 (Chem, S1), B15 (InorgChem, rare, S1), B25 (InorgChem, S1) — 3≤4 ✓, all Chemistry-topics ✓, Series1 together ✓, all have series ✓, rare→Special ✓
+- **S6** (cap 3, Special): B6 (Mech), B10 (Physics, rare), B18 (Optics, rare) — 3≤3 ✓, all Physics-topics ✓, rare→Special ✓
+- **S7** (cap 4, Oversized, Special): B1 (OrgChem, S2), B2 (InorgChem, Large, rare, S3), B7 (Chem, S2), B22 (OrgChem, S3) — 4≤4 ✓, all Chemistry-topics ✓, Series2 together ✓, Series3 together ✓, all have series ✓, Large→Oversized ✓, rare→Special ✓
+- **S8** (cap 1, General): B26 (Optics) — 1≤1 ✓
+- **S9** (cap 1, Oversized): B16 (Mech, Large) — 1≤1 ✓, Large→Oversized ✓
+- **S10** (cap 1): B29 (Optics) — 1≤1 ✓
+- **S11** (cap 3, Special): B8 (Mech), B9 (Optics), B27 (Optics, rare) — 3≤3 ✓, all Physics-topics ✓, rare→Special ✓
+- **S12** (cap 4, Special): B12 (Optics), B14 (Physics), B17 (Optics), B20 (Physics) — 4≤4 ✓, all Physics-topics ✓
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S7 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S3 .
+:B4 :storedOn :S1 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S6 .
+:B7 :storedOn :S7 .
+:B8 :storedOn :S11 .
+:B9 :storedOn :S11 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S3 .
+:B12 :storedOn :S12 .
+:B13 :storedOn :S5 .
+:B14 :storedOn :S12 .
+:B15 :storedOn :S5 .
+:B16 :storedOn :S9 .
+:B17 :storedOn :S12 .
+:B18 :storedOn :S6 .
+:B19 :storedOn :S1 .
+:B20 :storedOn :S12 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S4 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S5 .
+:B26 :storedOn :S8 .
+:B27 :storedOn :S11 .
+:B28 :storedOn :S1 .
+:B29 :storedOn :S10 .
+```

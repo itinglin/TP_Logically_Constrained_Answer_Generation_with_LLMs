@@ -1,0 +1,93 @@
+### SHACL REVISION REQUEST
+> The SHACL could not be run on your answer graph (pySHACL error: All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments.)
+
+What is wrong: The SPARQL queries in `lib:Rule4Shape` (and potentially others like `lib:Rule3Shape` if it uses similar nested SELECT patterns without binding `$this` correctly in the outer scope relative to the nested query) are causing runtime errors in pySHACL. Specifically, `lib:Rule4Shape` has a nested `SELECT` block that counts books, and then filters for `$this`. The error indicates that `$this` is not properly handled in the context of the nested query or the outer query structure.
+
+The `lib:Rule4Shape` SPARQL query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+    FILTER (?s = $this)
+    $this lib:capacity ?cap .
+    FILTER (?n > ?cap)
+}
+```
+This structure is often problematic in pySHACL. A more robust way to write this is to avoid the nested SELECT for aggregation if possible, or to ensure the variable binding is explicit. However, since I cannot rewrite the SHACL, I am requesting a revision to fix the syntax so the validator can run.
+
+A standard correct SPARQL for Rule 4 that works in pySHACL is often:
+```sparql
+SELECT $this WHERE {
+    ?b lib:storedOn $this .
+    $this lib:capacity ?cap .
+    {
+        SELECT (COUNT(?b2) AS ?count) WHERE { ?b2 lib:storedOn $this }
+    }
+    FILTER (?count > ?cap)
+}
+```
+Or simply checking if there are more books than capacity by listing them is hard in SPARQL without aggregation.
+
+Given the error message specifically mentions "All potentially pre-bound variables must be selected from a nested SELECT query", it implies that `$this` is not being carried over correctly or the nested query is isolating it.
+
+I request the SHACL author to revise `lib:Rule4Shape` (and check `lib:Rule3Shape` for similar issues) to use a syntax compatible with pySHACL.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/library#> .
+
+:B1 :storedOn :S5 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S5 .
+:B4 :storedOn :S10 .
+:B5 :storedOn :S8 .
+:B6 :storedOn :S6 .
+:B7 :storedOn :S4 .
+:B8 :storedOn :S6 .
+:B9 :storedOn :S8 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S2 .
+:B14 :storedOn :S1 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S9 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S5 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S1 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S4 .
+:B26 :storedOn :S4 .
+:B27 :storedOn :S4 .
+:B28 :storedOn :S5 .
+```

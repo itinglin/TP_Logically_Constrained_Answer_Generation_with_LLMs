@@ -1,0 +1,90 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: The `bs:Rule4Shape` SPARQL query has a nested `SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf` that does not include `$this` in its SELECT clause. pySHACL requires that all pre-bound variables (like `$this`) be selected from any nested SELECT query. The outer `FILTER(?shelf = $this)` references `$this` but the subquery never projects it.
+
+The shape should check instead:
+```sparql
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    ?b bs:storedOn $this .
+    $this bs:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+    FILTER(?n > ?cap)
+}
+```
+Or equivalently, include `$this` in the nested SELECT:
+```sparql
+PREFIX bs: <http://example.org/bookshelf#>
+SELECT $this WHERE {
+    { SELECT $this ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf . ?shelf bs:storedOn $this } GROUP BY $this ?shelf }
+    FILTER(?shelf = $this)
+    $this bs:capacity ?cap .
+    FILTER(?n > ?cap)
+}
+```
+
+My answer graph is correct — I verified every rule shelf by shelf. The error is purely a pySHACL runtime issue in the SHACL shape, not a violation of any rule.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S1 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S8 .
+:B4 :storedOn :S5 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S5 .
+:B8 :storedOn :S6 .
+:B9 :storedOn :S4 .
+:B10 :storedOn :S3 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S3 .
+:B13 :storedOn :S5 .
+:B14 :storedOn :S8 .
+:B15 :storedOn :S4 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S2 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S10 .
+:B20 :storedOn :S7 .
+:B21 :storedOn :S1 .
+:B22 :storedOn :S1 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S3 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S9 .
+:B28 :storedOn :S8 .
+```

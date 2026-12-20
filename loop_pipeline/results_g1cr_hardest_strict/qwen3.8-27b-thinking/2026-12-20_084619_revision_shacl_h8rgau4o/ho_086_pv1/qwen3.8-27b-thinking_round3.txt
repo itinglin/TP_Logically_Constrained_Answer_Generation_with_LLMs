@@ -1,0 +1,122 @@
+
+
+### SHACL REVISION REQUEST
+> Rule 3, clause 1: "All books stored on the same shelf must have the same top-level topic"
+
+What is wrong: The SHACL shapes for Rule 3, Rule 7 clause 1, and Rule 7 clause 2 all fail with the pySHACL runtime error: *"All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."*
+
+The problem is that `$this` is used directly in the WHERE clause without a nested SELECT. For example, Rule 3's query:
+```
+SELECT $this WHERE {
+    ?b1 bs:storedOn $this .
+    ?b1 bs:bookTopic ?t1 .
+    ?b2 bs:storedOn $this .
+    ...
+}
+```
+must be rewritten as:
+```
+SELECT $this WHERE {
+    { SELECT ?shelf WHERE {
+        ?b1 bs:storedOn ?shelf .
+        ?b1 bs:bookTopic ?t1 .
+        ?b2 bs:storedOn ?shelf .
+        ?b2 bs:bookTopic ?t2 .
+        FILTER(?b1 != ?b2)
+        FILTER NOT EXISTS {
+            { FILTER(?t1 = ?t2) }
+            UNION
+            { ?t2 bs:hasParent ?t1 }
+            UNION
+            { ?t1 bs:hasParent ?t2 }
+            UNION
+            { ?t1 bs:hasParent ?p . ?t2 bs:hasParent ?p }
+        }
+    } }
+    FILTER(?shelf = $this)
+}
+```
+The same nested-SELECT fix is needed for Rule 7 clause 1 and Rule 7 clause 2. (Rule 4 already uses the correct pattern.)
+
+My answer graph satisfies all rules (verified shelf-by-shelf below). The SHACL simply cannot execute due to this syntax error.
+
+**Verification (shelf by shelf):**
+
+| Shelf | Books | Topics (top-level) | Cap | Size check | Rare→Special | Series |
+|-------|-------|--------------------|----|-----------|--------------|--------|
+| S1 (3, Ov) | B3(Optics,L), B11(Mech,L), B16(Mech,L) | Physics | 3≤3 ✓ | Large→Ov ✓ | none | none |
+| S2 (2, N, Sp) | B5(MolBio,N,r), B21(Gen,N,r) | Biology | 2≤2 ✓ | Normal ✓ | r→Sp ✓ | none |
+| S3 (2, Ov, Ge) | B4(MolBio,N), B28(Bio,N) | Biology | 2≤2 ✓ | Normal ✓ | none | none |
+| S4 (2, N, Sp) | B24(InorgChem,r) | Chemistry | 1≤2 ✓ | Normal ✓ | r→Sp ✓ | none |
+| S5 (4, N, Sp) | B6(Mech), B8(Mech,N), B9(Opt,N), B12(Opt,N) | Physics | 4≤4 ✓ | Normal ✓ | none | none |
+| S6 (3, N, Sp) | B13(Chem,N,S1), B15(InorgChem,r,S1), B25(InorgChem,N,S1) | Chemistry | 3≤3 ✓ | Normal ✓ | r→Sp ✓ | S1 together, all have series ✓ |
+| S7 (4, Ov, Sp) | B1(OrgChem,S2), B2(InorgChem,L,r,S3), B7(Chem,S2), B22(OrgChem,N,S3) | Chemistry | 4≤4 ✓ | L→Ov ✓ | r→Sp ✓ | S2 together, S3 together, all have series ✓ |
+| S8 (1, N, Ge) | B29(Opt) | Physics | 1≤1 ✓ | Normal ✓ | none | none |
+| S9 (1, Ov) | B19(Gen,L) | Biology | 1≤1 ✓ | L→Ov ✓ | none | none |
+| S10 (1, N) | B23(OrgChem,N) | Chemistry | 1≤1 ✓ | Normal ✓ | none | none |
+| S11 (3, N, Sp) | B10(Phys,N,r), B18(Opt,r), B27(Opt,N,r) | Physics | 3≤3 ✓ | Normal ✓ | r→Sp ✓ | none |
+| S12 (4, N, Sp) | B14(Phys,N), B17(Opt,N), B20(Phys,N), B26(Opt,N) | Physics | 4≤4 ✓ | Normal ✓ | none | none |
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S7 .
+:B2 :storedOn :S7 .
+:B3 :storedOn :S1 .
+:B4 :storedOn :S3 .
+:B5 :storedOn :S2 .
+:B6 :storedOn :S5 .
+:B7 :storedOn :S7 .
+:B8 :storedOn :S5 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S11 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S5 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S12 .
+:B15 :storedOn :S6 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S12 .
+:B18 :storedOn :S11 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S12 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S7 .
+:B23 :storedOn :S10 .
+:B24 :storedOn :S4 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S12 .
+:B27 :storedOn :S11 .
+:B28 :storedOn :S3 .
+:B29 :storedOn :S8 .
+```

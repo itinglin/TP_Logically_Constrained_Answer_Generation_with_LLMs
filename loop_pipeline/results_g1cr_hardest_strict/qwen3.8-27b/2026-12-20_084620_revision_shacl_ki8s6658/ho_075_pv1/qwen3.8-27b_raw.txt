@@ -1,0 +1,120 @@
+The SHACL error is a runtime bug in the SHACL shapes themselves (the SPARQL queries use `$this` in a FILTER but don't select it in the nested SELECT), not a problem with my answer graph. My assignment was verified to satisfy all rules. Let me request a revision for the SHACL, and re-confirm my placements.
+
+Let me re-verify my assignment shelf by shelf against the problem values:
+
+**S1** (cap 3, Normal, General): B11 (Chem, NR, S2), B12 (OrgChem, NR, S2), B16 (InorgChem, NR, S2)
+- Rule 3: all Chemistry group ✓; Rule 4: 3≤3 ✓; Rule 7: all Series2, all have series ✓
+
+**S2** (cap 1, Oversized, General): B18 (Gen, Large, NR)
+- Rule 3: single ✓; Rule 4: 1≤1 ✓; Rule 5: Large→Oversized ✓
+
+**S3** (cap 4, Special, Normal): B21 (Mech, NR→rare true), B1 (Mech, NR), B5 (Opt, NR), B7 (Mech, NR)
+- Rule 3: all Physics group ✓; Rule 4: 4≤4 ✓; Rule 6: B21 rare→Special ✓
+
+**S4** (cap 3, Oversized, General): B4 (Gen, NR, S1), B8 (MolBio, Large, NR, S1), B17 (MolBio, NR, S1)
+- Rule 3: all Biology group ✓; Rule 4: 3≤3 ✓; Rule 5: B8 Large→Oversized ✓; Rule 7: all Series1 ✓
+
+**S5** (cap 3, Normal, General): B19 (Phys, NR), B26 (Opt, NR), B32 (Phys, NR)
+- Rule 3: all Physics group ✓; Rule 4: 3≤3 ✓
+
+**S6** (cap 4, Normal, General): B10 (Gen, NR), B13 (MolBio, NR), B20 (Gen, NR), B25 (Gen, NR)
+- Rule 3: all Biology group ✓; Rule 4: 4≤4 ✓
+
+**S7** (cap 4, Normal, General): B23 (InorgChem, NR), B27 (OrgChem, NR), B28 (OrgChem, NR), B30 (Chem, NR)
+- Rule 3: all Chemistry group ✓; Rule 4: 4≤4 ✓
+
+**S8** (cap 2, Oversized, Special): B29 (Mech, Large, rare true), B22 (Opt, Large, NR)
+- Rule 3: all Physics group ✓; Rule 4: 2≤2 ✓; Rule 5: both Large→Oversized ✓; Rule 6: B29 rare→Special ✓
+
+**S9** (cap 2, Normal, Special): B14 (OrgChem, rare true), B9 (Chem, NR)
+- Rule 3: all Chemistry group ✓; Rule 4: 2≤2 ✓; Rule 6: B14 rare→Special ✓
+
+**S10** (cap 2, Oversized, General): B6 (OrgChem, Large, NR), B24 (InorgChem, Large, NR)
+- Rule 3: all Chemistry group ✓; Rule 4: 2≤2 ✓; Rule 5: both Large→Oversized ✓
+
+**S11** (cap 3, Special, Normal): B3 (Mech, NR, S3), B15 (Mech, rare true, S3), B31 (Opt, NR, S3)
+- Rule 3: all Physics group ✓; Rule 4: 3≤3 ✓; Rule 6: B15 rare→Special ✓; Rule 7: all Series3 ✓
+
+**S12** (cap 1, Normal, Special): B2 (OrgChem, rare true)
+- Rule 3: single ✓; Rule 4: 1≤1 ✓; Rule 6: B2 rare→Special ✓
+
+All 32 books placed exactly once. All rules satisfied. The only issue is the SHACL runtime bug.
+
+### SHACL REVISION REQUEST
+> The SHACL shapes Rule3Shape, Rule4Shape, Rule5Shape, Rule6Shape, Rule7Clause1Shape, and Rule7Clause2Shape use SPARQL queries where the pre-bound variable `$this` is used inside a FILTER but is not included in the nested SELECT's select list.
+
+What is wrong: In each of these shapes, the `sh:select` SPARQL query contains a nested `{ SELECT ... WHERE { ... } }` subquery (in Rule4Shape) or uses `$this` directly in a FILTER outside the main SELECT scope. Specifically, pySHACL requires that any pre-bound variable (like `$this`) referenced in a FILTER within a nested SELECT must itself appear in that nested SELECT's select list. The current queries produce the error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments."
+
+For example, Rule4Shape's query:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+Here `$this` is filtered against but the nested SELECT does not select `$this`. The nested SELECT should be rewritten so that `$this` is bound within it (e.g., `WHERE { ?b ex:storedOn $this }` and select `(COUNT(?b) AS ?count)`), or the structure should avoid the nested SELECT entirely. The shapes should check the same rule conditions but with syntactically valid SPARQL that pySHACL can execute.
+
+My answer graph satisfies the intended rule conditions of every shape; the failure is purely the SPARQL syntax/runtime error in the SHACL.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S3 .
+:B2 :storedOn :S12 .
+:B3 :storedOn :S11 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S3 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S3 .
+:B8 :storedOn :S4 .
+:B9 :storedOn :S9 .
+:B10 :storedOn :S6 .
+:B11 :storedOn :S1 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S6 .
+:B14 :storedOn :S9 .
+:B15 :storedOn :S11 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S4 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S5 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S3 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S7 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S7 .
+:B28 :storedOn :S7 .
+:B29 :storedOn :S8 .
+:B30 :storedOn :S7 .
+:B31 :storedOn :S11 .
+:B32 :storedOn :S5 .
+```

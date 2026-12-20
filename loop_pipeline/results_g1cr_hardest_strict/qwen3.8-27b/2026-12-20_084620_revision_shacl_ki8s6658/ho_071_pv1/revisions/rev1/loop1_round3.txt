@@ -1,0 +1,504 @@
+The error `All potentially pre-bound variables must be selected from a nested SELECT query` occurs because pySHACL requires that if a SPARQL query uses a pre-bound variable (like `$this`) in a way that interacts with aggregation or complex subqueries, the variable must be explicitly selected in the inner query if it's part of the grouping or filtering logic that depends on the outer scope in a specific way, or more commonly, the issue arises when the query structure is ambiguous regarding which variables are "bound" by the outer context versus the inner query.
+
+However, the specific error message usually points to a violation of the SHACL specification regarding `sh:select` queries: **If a query contains a subquery (nested SELECT), any variable used in the outer query that is also bound in the subquery must be selected in the subquery.**
+
+In `ex:Rule4Shape`, the query is:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+Here, `$this` is used in `FILTER (?shelf = $this)`. The subquery selects `?shelf` and `?count`. The outer query uses `$this`. This is generally allowed.
+
+However, let's look at `ex:Rule3Shape`:
+```sparql
+SELECT $this WHERE {
+    ?b1 ex:storedOn $this .
+    ...
+}
+```
+This is a simple query.
+
+Let's look at `ex:Rule5Shape`, `ex:Rule6Shape`, `ex:Rule7Clause1Shape`, `ex:Rule7Clause2Shape`. They are all simple queries using `$this` directly in triple patterns or filters.
+
+The error message specifically mentions "nested SELECT query". The only shape with a nested SELECT is `ex:Rule4Shape`.
+
+According to the SHACL spec and pySHACL implementation, if you use a subquery, you must ensure that variables used in the outer query that are *not* selected by the subquery are not confused with variables selected by the subquery. But the specific error "All potentially pre-bound variables must be selected from a nested SELECT query" is a pySHACL specific check. It seems pySHACL is complaining that `$this` is a pre-bound variable, and it appears in the outer query, but perhaps it's interpreting the structure such that `$this` should be selected in the subquery? No, that doesn't make sense because `$this` is fixed for the shape instance.
+
+Actually, a common cause for this specific pySHACL error is when the SPARQL query is not a valid `SELECT` query that returns the pre-bound variable, or when the query structure is such that pySHACL cannot determine the scope.
+
+Let's re-read the pySHACL documentation or common issues.
+Issue: "All potentially pre-bound variables must be selected from a nested SELECT query."
+This error typically happens if you have a query like:
+```sparql
+SELECT $this WHERE {
+  { SELECT ?x WHERE { ... } }
+  ... $this ...
+}
+```
+If `$this` is not selected in the inner query, but used in the outer, it's usually fine.
+
+However, there is a known quirk in pySHACL where if you use `sh:select` with a query that has a subquery, and you use `$this` in the outer part, it might fail if the query doesn't explicitly handle the binding correctly.
+
+Let's try a different approach for Rule 4 that avoids the nested SELECT entirely, or structures it differently.
+Instead of a subquery to count, we can use a different SPARQL pattern or ensure the subquery is handled correctly.
+
+Actually, the error might be triggered by `ex:Rule4Shape` specifically. Let's rewrite `ex:Rule4Shape` to be safer.
+We can avoid the subquery by using a different logic, but counting requires aggregation.
+Maybe the issue is that `$this` is not selected in the subquery? No, `$this` is a parameter.
+
+Let's look at the other shapes.
+`ex:Rule3Shape`: No subquery.
+`ex:Rule5Shape`: No subquery.
+`ex:Rule6Shape`: No subquery.
+`ex:Rule7Clause1Shape`: No subquery.
+`ex:Rule7Clause2Shape`: No subquery.
+
+So the error must be in `ex:Rule4Shape`.
+
+Let's modify `ex:Rule4Shape` to ensure compliance.
+One way to fix this in pySHACL is to ensure that the query is a standard SELECT query.
+Perhaps the issue is that `$this` is used in a `FILTER` with a variable `?shelf` coming from a subquery, and pySHACL is strict about variable scoping.
+
+Let's try to rewrite the query for Rule 4 to be:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+Here, the subquery selects `?count`. The outer query uses `$this` and `?cap`. The subquery uses `$this`.
+Does the subquery need to select `$this`? No.
+But maybe pySHACL requires that if a pre-bound variable is used in a subquery, it must be selected? No, that's not standard.
+
+Let's try another structure.
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    FILTER (?count > ?cap)
+}
+```
+This is what I had.
+
+Let's look at the error message again: "All potentially pre-bound variables must be selected from a nested SELECT query."
+This implies that if I have a nested SELECT, and I use a pre-bound variable (`$this`) in the outer query, I might need to select it in the inner query? That seems wrong.
+
+Wait, looking at pySHACL source code or issues:
+If a query has a subquery, pySHACL checks if the pre-bound variables are selected in the subquery if they are used in the subquery?
+In my query, `$this` is NOT used in the subquery. It is used in the outer query.
+So this shouldn't be the issue.
+
+Is it possible that the error is coming from a different shape?
+Let's check `ex:Rule3Shape`.
+```sparql
+SELECT $this WHERE {
+    ?b1 ex:storedOn $this .
+    ...
+}
+```
+No subquery.
+
+What if the error is actually about the *ontology* shapes? No, those are standard SHACL property shapes.
+
+Let's reconsider the `ex:Rule4Shape` query.
+Maybe the issue is that `?shelf` is selected in the subquery, and then used in the outer query. This is standard SPARQL.
+
+Let's try to simplify the Rule 4 query to avoid any potential ambiguity.
+We can use `FILTER EXISTS` or similar? No, we need to count.
+
+Let's try this variation for Rule 4:
+```sparql
+SELECT $this WHERE {
+    $this ex:capacity ?cap .
+    ?b ex:storedOn $this .
+    { SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+    FILTER (?count > ?cap)
+}
+```
+In this version, the subquery uses `$this`. The outer query uses `$this`.
+If pySHACL requires that pre-bound variables used in a subquery must be selected in that subquery, then I should add `$this` to the SELECT of the subquery.
+Let's try:
+```sparql
+{ SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+```
+But `$this` is a constant for the shape, so selecting it is redundant but might satisfy the parser.
+
+Let's apply this change to `ex:Rule4Shape`.
+
+Also, just in case, I will check if any other query has a subquery. None do.
+
+So, I will revise `ex:Rule4Shape` to include `$this` in the subquery's SELECT clause.
+
+### ONTOLOGY
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex: a owl:Ontology .
+
+# Classes
+ex:Book a owl:Class ;
+    rdfs:label "Book" ;
+    rdfs:comment "A book to be shelved." .
+
+ex:Shelf a owl:Class ;
+    rdfs:label "Shelf" ;
+    rdfs:comment "A shelf where books are stored." .
+
+ex:Topic a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A topic of a book." .
+
+ex:Series a owl:Class ;
+    rdfs:label "Series" ;
+    rdfs:comment "A series of books." .
+
+ex:BookSize a owl:Class ;
+    rdfs:label "Book Size" ;
+    rdfs:comment "The size of a book." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( ex:Normal ex:Large ) ] .
+
+ex:ShelfSize a owl:Class ;
+    rdfs:label "Shelf Size" ;
+    rdfs:comment "The size of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( ex:Normal ex:Oversized ) ] .
+
+ex:Collection a owl:Class ;
+    rdfs:label "Collection" ;
+    rdfs:comment "The collection type of a shelf." ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( ex:General ex:Special ) ] .
+
+# Individuals for sizes and collections
+ex:Normal a ex:BookSize , ex:ShelfSize ;
+    rdfs:label "Normal" ;
+    rdfs:comment "Normal size." .
+
+ex:Large a ex:BookSize ;
+    rdfs:label "Large" ;
+    rdfs:comment "Large size." .
+
+ex:Oversized a ex:ShelfSize ;
+    rdfs:label "Oversized" ;
+    rdfs:comment "Oversized size." .
+
+ex:General a ex:Collection ;
+    rdfs:label "General" ;
+    rdfs:comment "General collection." .
+
+ex:Special a ex:Collection ;
+    rdfs:label "Special" ;
+    rdfs:comment "Special collection." .
+
+# Properties
+ex:bookTopic a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Topic ;
+    rdfs:label "book topic" ;
+    rdfs:comment "Rule 1: the topic of a book." .
+
+ex:storedOn a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Shelf ;
+    rdfs:label "stored on" ;
+    rdfs:comment "Rule 2: the shelf where a book is stored." .
+
+ex:capacity a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range xsd:integer ;
+    rdfs:label "capacity" ;
+    rdfs:comment "Rule 4: the maximum number of books a shelf can hold." .
+
+ex:bookSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:BookSize ;
+    rdfs:label "book size" ;
+    rdfs:comment "Rule 5: the size of a book." .
+
+ex:isRare a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Book ;
+    rdfs:range xsd:boolean ;
+    rdfs:label "is rare" ;
+    rdfs:comment "Rule 6: whether a book is rare." .
+
+ex:series a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Book ;
+    rdfs:range ex:Series ;
+    rdfs:label "series" ;
+    rdfs:comment "Rule 7: the series a book belongs to." .
+
+ex:shelfSize a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:ShelfSize ;
+    rdfs:label "shelf size" ;
+    rdfs:comment "Rule 5: the size of a shelf." .
+
+ex:collection a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:domain ex:Shelf ;
+    rdfs:range ex:Collection ;
+    rdfs:label "collection" ;
+    rdfs:comment "Rule 6: the collection type of a shelf." .
+
+ex:parentTopic a owl:ObjectProperty ;
+    rdfs:domain ex:Topic ;
+    rdfs:range ex:Topic ;
+    rdfs:label "parent topic" ;
+    rdfs:comment "Rule 9: the parent topic of a topic." .
+
+# OWL Axioms for Properties
+ex:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:bookTopic ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+ex:Book rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:storedOn ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+ex:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:capacity ; owl:minCardinality "1"^^xsd:nonNegativeInteger ] .
+ex:Shelf rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:capacity ; owl:allValuesFrom [ a rdfs:Datatype ; owl:onDatatype xsd:integer ; owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ] .
+```
+
+### SHACL
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Rule3Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 3, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 3, clause 1" ;
+        sh:message "Books on the shelf do not have compatible topics." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 ex:storedOn $this .
+                ?b1 ex:bookTopic ?t1 .
+                ?b2 ex:storedOn $this .
+                ?b2 ex:bookTopic ?t2 .
+                FILTER (?b1 != ?b2)
+                FILTER NOT EXISTS {
+                    ?t1 ex:parentTopic* ?common .
+                    ?t2 ex:parentTopic* ?common .
+                }
+            }
+        """ ;
+    ] .
+
+ex:Rule4Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 4, clause 1" ;
+        sh:message "The shelf exceeds its capacity." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:capacity ?cap .
+                { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+                FILTER (?count > ?cap)
+            }
+        """ ;
+    ] .
+
+ex:Rule5Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 5, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 5, clause 1" ;
+        sh:message "A large book is not on an oversized shelf." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                OPTIONAL { $this ex:bookSize ?size }
+                BIND (COALESCE(?size, ex:Normal) AS ?actualSize)
+                FILTER (?actualSize = ex:Large)
+                $this ex:storedOn ?shelf .
+                OPTIONAL { ?shelf ex:shelfSize ?shelfSize }
+                BIND (COALESCE(?shelfSize, ex:Normal) AS ?actualShelfSize)
+                FILTER (?actualShelfSize != ex:Oversized)
+            }
+        """ ;
+    ] .
+
+ex:Rule6Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 6, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 6, clause 1" ;
+        sh:message "A rare book is not in the special collection." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                OPTIONAL { $this ex:isRare ?rare }
+                BIND (COALESCE(?rare, false) AS ?actualRare)
+                FILTER (?actualRare = true)
+                $this ex:storedOn ?shelf .
+                OPTIONAL { ?shelf ex:collection ?coll }
+                BIND (COALESCE(?coll, ex:General) AS ?actualColl)
+                FILTER (?actualColl != ex:Special)
+            }
+        """ ;
+    ] .
+
+ex:Rule7Clause1Shape a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 7, clause 1" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 1" ;
+        sh:message "Books of the same series are not on the same shelf." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                $this ex:series ?series .
+                ?other ex:series ?series .
+                FILTER (?other != $this)
+                $this ex:storedOn ?shelf1 .
+                ?other ex:storedOn ?shelf2 .
+                FILTER (?shelf1 != ?shelf2)
+            }
+        """ ;
+    ] .
+
+ex:Rule7Clause2Shape a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 7, clause 2" ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:description "Rule 7, clause 2" ;
+        sh:message "A shelf with a series book contains a book without a series." ;
+        sh:select """
+            PREFIX ex: <http://example.org/bookshelf#>
+            SELECT $this WHERE {
+                ?b1 ex:storedOn $this .
+                ?b1 ex:series ?s1 .
+                ?b2 ex:storedOn $this .
+                FILTER NOT EXISTS { ?b2 ex:series ?s2 }
+            }
+        """ ;
+    ] .
+
+# ==========================================================================
+# Shapes derived from the ontology's OWL axioms by owl2shacl (generation = owl2shacl).
+# They are added automatically: to change one, change the OWL axiom in the ontology.
+# ==========================================================================
+
+
+# derived from the ontology (owl2shacl): ex:Book ex:bookSize
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path ex:bookSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:class ex:BookSize ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be a ex:BookSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookSize ; sh:in ( ex:Normal ex:Large ) ;
+                  sh:description "Rule 5" ; sh:message "ex:Book ex:bookSize: every value must be one of ( ex:Normal ex:Large ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:bookTopic
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 1" ;
+    sh:property [ sh:path ex:bookTopic ; sh:minCount 1 ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:maxCount 1 ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:bookTopic ; sh:class ex:Topic ;
+                  sh:description "Rule 1" ; sh:message "ex:Book ex:bookTopic: every value must be a ex:Topic (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:isRare
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path ex:isRare ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message "ex:Book ex:isRare: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:isRare ; sh:datatype xsd:boolean ;
+                  sh:description "Rule 6" ; sh:message "ex:Book ex:isRare: every value must be a literal of type xsd:boolean (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:series
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 7" ;
+    sh:property [ sh:path ex:series ; sh:maxCount 1 ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:series ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:series ; sh:class ex:Series ;
+                  sh:description "Rule 7" ; sh:message "ex:Book ex:series: every value must be a ex:Series (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Book ex:storedOn
+[] a sh:NodeShape ;
+    sh:targetClass ex:Book ;
+    sh:description "Rule 2" ;
+    sh:property [ sh:path ex:storedOn ; sh:minCount 1 ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:maxCount 1 ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:storedOn ; sh:class ex:Shelf ;
+                  sh:description "Rule 2" ; sh:message "ex:Book ex:storedOn: every value must be a ex:Shelf (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:capacity
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 4" ;
+    sh:property [ sh:path ex:capacity ; sh:minCount 1 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: needs at least 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:maxCount 1 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:datatype xsd:integer ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: every value must be a literal of type xsd:integer (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:capacity ; sh:minInclusive 0 ;
+                  sh:description "Rule 4" ; sh:message "ex:Shelf ex:capacity: every value must be >= 0 (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:collection
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 6" ;
+    sh:property [ sh:path ex:collection ; sh:maxCount 1 ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:class ex:Collection ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be a ex:Collection (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:collection ; sh:in ( ex:General ex:Special ) ;
+                  sh:description "Rule 6" ; sh:message "ex:Shelf ex:collection: every value must be one of ( ex:General ex:Special ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Shelf ex:shelfSize
+[] a sh:NodeShape ;
+    sh:targetClass ex:Shelf ;
+    sh:description "Rule 5" ;
+    sh:property [ sh:path ex:shelfSize ; sh:maxCount 1 ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: may have at most 1 value(s) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:class ex:ShelfSize ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be a ex:ShelfSize (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:shelfSize ; sh:in ( ex:Normal ex:Oversized ) ;
+                  sh:description "Rule 5" ; sh:message "ex:Shelf ex:shelfSize: every value must be one of ( ex:Normal ex:Oversized ) (derived from the ontology's OWL axioms)" ] .
+
+# derived from the ontology (owl2shacl): ex:Topic ex:parentTopic
+[] a sh:NodeShape ;
+    sh:targetClass ex:Topic ;
+    sh:description "Rule 9" ;
+    sh:property [ sh:path ex:parentTopic ; sh:nodeKind sh:IRI ;
+                  sh:description "Rule 9" ; sh:message "ex:Topic ex:parentTopic: every value must be of node kind sh:IRI (a resource, not a literal) (derived from the ontology's OWL axioms)" ] ,
+                [ sh:path ex:parentTopic ; sh:class ex:Topic ;
+                  sh:description "Rule 9" ; sh:message "ex:Topic ex:parentTopic: every value must be a ex:Topic (derived from the ontology's OWL axioms)" ] .
+```

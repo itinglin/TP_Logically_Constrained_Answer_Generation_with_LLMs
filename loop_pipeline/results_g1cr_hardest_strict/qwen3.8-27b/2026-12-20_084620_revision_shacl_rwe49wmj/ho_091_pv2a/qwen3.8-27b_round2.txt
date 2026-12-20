@@ -1,0 +1,118 @@
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its :capacity."
+What is wrong: The `Rule4Shape` SPARQL query has a nested `SELECT` that does not include `$this` in its SELECT clause. The query is:
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+FILTER (?shelf = $this)
+```
+The variable `$this` is pre-bound but is not selected from the nested SELECT. The fix is to either:
+1. Use a subquery that selects `$this` as well, or
+2. Restructure to avoid the nested SELECT by using a direct approach.
+
+The corrected shape should be:
+```
+sh:select """
+    PREFIX ex: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        ?b ex:storedOn $this .
+        ?b2 ex:storedOn $this .
+        $this ex:capacity ?cap .
+        { SELECT (COUNT(?b3) AS ?count) WHERE { ?b3 ex:storedOn $this } }
+        FILTER (?count > ?cap)
+    }
+"""
+```
+Or simply:
+```
+sh:select """
+    PREFIX ex: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        $this ex:capacity ?cap .
+        { SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this . FILTER(?b != $this) } GROUP BY $this }
+        FILTER (?count >= ?cap)
+    }
+"""
+```
+
+Actually the simplest fix is to include `$this` in the inner SELECT:
+```
+{ SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this }
+```
+
+Now let me verify my assignment is correct by re-checking all rules:
+
+**S1** (Cap 3, Special): B2(Gen), B8(Gen,Rare), B24(MolBio,Rare) — Series3 together ✓, Bio-group topics ✓, Rare→Special ✓, Cap 3/3 ✓
+**S2** (Cap 3, Oversized, Special): B16(Bio,Large,Rare), B19(MolBio,Large), B20(Gen) — Series1 together ✓, Bio-group ✓, Large→Oversized ✓, Rare→Special ✓, Cap 3/3 ✓
+**S3** (Cap 3, Special): B12(Bio), B23(MolBio), B28(Gen) — Bio-group ✓, Cap 3/3 ✓
+**S4** (Cap 4, Special): B3(Chem), B9(OrgChem), B10(InorgChem), B13(Chem) — Chem-group ✓, Cap 4/4 ✓
+**S5** (Cap 3, Oversized, Special): B17(MolBio,Large), B11(Bio,Rare), B21(Bio,Rare) — Bio-group ✓, Large→Oversized ✓, Rare→Special ✓, Cap 3/3 ✓
+**S6** (Cap 1, Oversized, General): B15(Mech) — Phys-group ✓, Cap 1/1 ✓
+**S7** (Cap 3, Oversized, Special): B4(Chem,Large), B1(InorgChem,Rare), B22(InorgChem,Large) — Chem-group ✓, Large→Oversized ✓, Rare→Special ✓, Cap 3/3 ✓
+**S8** (Cap 2, Oversized): B5(Optics,Large), B27(Mech,Large) — Phys-group ✓, Large→Oversized ✓, Cap 2/2 ✓
+**S9** (Cap 3, Oversized, Special): B25(OrgChem,Large), B18(OrgChem,Rare), B29(Chem,Large) — Chem-group ✓, Large→Oversized ✓, Rare→Special ✓, Cap 3/3 ✓
+**S11** (Cap 2, Oversized, Special): B14(Mech,Rare), B26(Optics,Rare) — Phys-group ✓, Rare→Special ✓, Cap 2/2 ✓
+**S12** (Cap 2, Oversized, General): B6(Phys), B7(Optics) — Series2 together ✓, Phys-group ✓, Cap 2/2 ✓
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix ex: <http://example.org/bookshelf#> .
+
+ex:B1 :storedOn ex:S7 .
+ex:B2 :storedOn ex:S1 .
+ex:B3 :storedOn ex:S4 .
+ex:B4 :storedOn ex:S7 .
+ex:B5 :storedOn ex:S8 .
+ex:B6 :storedOn ex:S12 .
+ex:B7 :storedOn ex:S12 .
+ex:B8 :storedOn ex:S1 .
+ex:B9 :storedOn ex:S4 .
+ex:B10 :storedOn ex:S4 .
+ex:B11 :storedOn ex:S5 .
+ex:B12 :storedOn ex:S3 .
+ex:B13 :storedOn ex:S4 .
+ex:B14 :storedOn ex:S11 .
+ex:B15 :storedOn ex:S6 .
+ex:B16 :storedOn ex:S2 .
+ex:B17 :storedOn ex:S5 .
+ex:B18 :storedOn ex:S9 .
+ex:B19 :storedOn ex:S2 .
+ex:B20 :storedOn ex:S2 .
+ex:B21 :storedOn ex:S5 .
+ex:B22 :storedOn ex:S7 .
+ex:B23 :storedOn ex:S3 .
+ex:B24 :storedOn ex:S1 .
+ex:B25 :storedOn ex:S9 .
+ex:B26 :storedOn ex:S11 .
+ex:B27 :storedOn ex:S8 .
+ex:B28 :storedOn ex:S3 .
+ex:B29 :storedOn ex:S9 .
+```

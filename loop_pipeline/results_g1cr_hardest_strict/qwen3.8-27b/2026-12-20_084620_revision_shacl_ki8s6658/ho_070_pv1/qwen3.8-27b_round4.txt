@@ -1,0 +1,93 @@
+The SHACL `Rule4Shape` has a runtime bug (pre-bound `$this` not selected from nested SELECT), which blocks the entire SHACL from running. This is a SHACL authoring error, not a violation of my placements. I'll request a revision.
+
+My placements are valid against the rules text (verified shelf by shelf below), so I keep them.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: In `ex:Rule4Shape` the nested SELECT
+```
+{ SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+```
+binds `?shelf` and `?count`, but the outer query then does `FILTER (?shelf = $this)`. pySHACL raises "All potentially pre-bound variables must be selected from a nested SELECT query" because the pre-bound variable `$this` is referenced in the outer FILTER while the nested SELECT does not project it. The shape should compute the count directly for `$this`, e.g.:
+```
+{ SELECT (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } }
+```
+so no cross-variable equality filter is needed and `$this` never appears inside the nested query.
+
+Verification of my placements against the rules (with the problem's values):
+
+- S1 (Oversized, General, cap3): B10, B18, B20 (Series4, Chemistry). Large B10→Oversized✓. 3/3✓. Series together✓. No rare on General✓.
+- S2 (Normal, Special, cap1): B3 (MolBiology, rare). Rare→Special✓. 1/1✓.
+- S3 (Normal, Special, cap1): B15 (Biology, rare). Rare→Special✓. 1/1✓.
+- S4 (Normal, Special, cap2): B12, B16 (Series3, MolBiology, rare). Rare→Special✓. 2/2✓. Series together✓.
+- S5 (Oversized, Special, cap1): B22 (Mechanics, Large). Large→Oversized✓. 1/1✓.
+- S6 (Normal, General, cap4): B5, B11, B25, B26 (Biology group, none rare). 4/4✓. No rare on General✓.
+- S7 (Normal, Special, cap2): B21 (Genetics, rare), B19 (Genetics). Rare→Special✓. Same topic✓. 2/2✓.
+- S8 (Oversized, Special, cap3): B8, B17, B23 (Genetics, Large). Large→Oversized✓. 3/3✓.
+- S9 (Normal, Special, cap2): B9, B28 (Chemistry). 2/2✓.
+- S10 (Normal, Special, cap3): B13, B24, B27 (Series1, Physics). Rare B13,B24→Special✓. 3/3✓. Series together✓.
+- S11 (Oversized, Special, cap3): B6 (InorgChem, Large), B14 (OrgChem, Large), B1 (Chemistry). Large→Oversized✓. Same top-level Chemistry✓. 3/3✓.
+- S12 (Normal, Special, cap3): B2, B4, B7 (Series2, Chemistry/OrgChem). Same top-level Chemistry✓. 3/3✓. Series together✓.
+
+All 28 books placed exactly once; every shelf within capacity; no shelf mixes incompatible topics; no shelf mixes series with non-series books; all Large books on Oversized shelves; all rare books on Special shelves. Rules 1–7 satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1  :storedOn :S11 .
+:B2  :storedOn :S12 .
+:B3  :storedOn :S2 .
+:B4  :storedOn :S12 .
+:B5  :storedOn :S6 .
+:B6  :storedOn :S11 .
+:B7  :storedOn :S12 .
+:B8  :storedOn :S8 .
+:B9  :storedOn :S9 .
+:B10 :storedOn :S1 .
+:B11 :storedOn :S6 .
+:B12 :storedOn :S4 .
+:B13 :storedOn :S10 .
+:B14 :storedOn :S11 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S4 .
+:B17 :storedOn :S8 .
+:B18 :storedOn :S1 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S1 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S5 .
+:B23 :storedOn :S8 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S6 .
+:B26 :storedOn :S6 .
+:B27 :storedOn :S10 .
+:B28 :storedOn :S9 .
+```

@@ -1,0 +1,108 @@
+### SHACL REVISION REQUEST
+> Rule 4, clause 1 (in ex:Rule4Shape)
+What is wrong: The SPARQL query in `ex:Rule4Shape` causes a pySHACL runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The variable `$this` is used in the main query's `FILTER` but is not selected in the nested subquery. The nested subquery selects `?shelf` and `?count`, and then filters `?shelf = $this`. However, pySHACL requires that if a pre-bound variable like `$this` is used in a `FILTER` alongside variables from a subquery, the subquery structure or the usage must be compliant. Specifically, the error arises because `$this` is not part of the subquery's projection, but is used to filter the subquery's results in the outer scope. A common fix is to move the equality check into the subquery or ensure the subquery projects the variable bound to `$this` correctly, or to restructure the query to avoid this specific binding issue in pySHACL. For example, changing the subquery to `SELECT $this (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn $this } GROUP BY $this` might work, or simply using `FILTER (?shelf = $this)` where `?shelf` is the grouped variable is standard, but pySHACL is strict. Let's look at the error again: it says "Don't forget to include variable `$this` in your SELECT arguments". This implies the *outer* SELECT or the *nested* SELECT needs to handle `$this`. In SHACL-SPARQL, `$this` is pre-bound. If you use a subquery, the pre-bound variable is available in the outer scope. The error usually happens when the subquery doesn't expose the variable that is being filtered against `$this` in a way pySHACL likes, or if the variable `$this` is treated as a variable that needs to be projected. Actually, the error message "All potentially pre-bound variables must be selected from a nested SELECT query" is a specific pySHACL constraint. It seems pySHACL requires that if you use a nested SELECT, any pre-bound variable used in the outer query's FILTER must be explicitly selected in the nested SELECT? No, that's not standard. 
+Let's try a simpler revision for Rule 4:
+```sparql
+SELECT $this WHERE {
+    ?b ex:storedOn $this .
+    $this ex:capacity ?cap .
+    BIND (COUNT(?b) AS ?count) # This won't work directly without GROUP BY
+}
+```
+Standard way to count in SHACL-SPARQL:
+```sparql
+SELECT $this WHERE {
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        } GROUP BY $this
+    }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The original was:
+```sparql
+SELECT $this WHERE {
+    { SELECT ?shelf (COUNT(?b) AS ?count) WHERE { ?b ex:storedOn ?shelf } GROUP BY ?shelf }
+    FILTER (?shelf = $this)
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+The issue is `?shelf` is not `$this`. The pySHACL error is specific. I will request a revision to use `$this` directly in the subquery's `GROUP BY` and `SELECT`.
+
+What is wrong: The shape `ex:Rule4Shape` fails to execute in pySHACL due to a syntax/semantic constraint regarding pre-bound variables in nested SELECTs.
+What the shape should check instead: It should count the books on `$this` and compare to capacity. A compliant query would be:
+```sparql
+SELECT $this WHERE {
+    {
+        SELECT $this (COUNT(?b) AS ?count) WHERE {
+            ?b ex:storedOn $this .
+        } GROUP BY $this
+    }
+    $this ex:capacity ?cap .
+    FILTER (?count > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S8 .
+:B2 :storedOn :S3 .
+:B3 :storedOn :S8 .
+:B4 :storedOn :S4 .
+:B5 :storedOn :S7 .
+:B6 :storedOn :S9 .
+:B7 :storedOn :S2 .
+:B8 :storedOn :S9 .
+:B9 :storedOn :S3 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S5 .
+:B12 :storedOn :S1 .
+:B13 :storedOn :S5 .
+:B14 :storedOn :S5 .
+:B15 :storedOn :S8 .
+:B16 :storedOn :S11 .
+:B17 :storedOn :S1 .
+:B18 :storedOn :S9 .
+:B19 :storedOn :S9 .
+:B20 :storedOn :S6 .
+:B21 :storedOn :S7 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S10 .
+:B24 :storedOn :S10 .
+:B25 :storedOn :S4 .
+:B26 :storedOn :S9 .
+:B27 :storedOn :S2 .
+:B28 :storedOn :S3 .
+```

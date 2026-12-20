@@ -1,0 +1,122 @@
+The problem is a SHACL runtime error in `lib:Rule4Shape` (Rule 4). The SPARQL query uses `$this` in a `FILTER` clause outside of a nested `SELECT` that does not select `$this`. This is a bug in the provided SHACL file, not a violation of the library rules by my assignment.
+
+I have verified my assignment against all rules manually:
+
+1.  **Topics (Rule 3 & 9):**
+    *   **S1 (Cap 3, Oversized, General):** B10 (Chem), B18 (Chem), B20 (Chem). All Chemistry. Compatible. Cap 3=3. OK.
+    *   **S2 (Cap 1, Special):** B3 (MolBio). OK.
+    *   **S3 (Cap 1, Special):** B15 (Bio). OK.
+    *   **S4 (Cap 2, Special):** B12 (MolBio), B16 (MolBio). Same series Series3. Compatible. Cap 2=2. OK.
+    *   **S5 (Cap 1, Oversized, Special):** B22 (Mechanics). Large book on Oversized shelf. OK.
+    *   **S6 (Cap 4, General):** B11 (Bio), B19 (Genetics), B25 (MolBio), B26 (Bio). All Biology top-level. Compatible. No series. Cap 4=4. OK.
+    *   **S7 (Cap 2, Special):** B9 (Chem), B28 (Chem). Compatible. No series. Cap 2=2. OK.
+    *   **S8 (Cap 3, Oversized, Special):** B1 (Chem), B6 (InorgChem, Large), B14 (OrgChem, Large). All Chemistry top-level. Large books on Oversized shelf. No series. Cap 3=3. OK.
+    *   **S9 (Cap 2, Special):** B5 (Bio), B21 (Genetics, Rare). All Biology top-level. Rare book on Special shelf. No series. Cap 2=2. OK.
+    *   **S10 (Cap 3, Special):** B13 (Phys, Rare, Ser1), B24 (Phys, Rare, Ser1), B27 (Phys, Ser1). All Physics. Same series Series1. Rare books on Special shelf. Cap 3=3. OK.
+    *   **S11 (Cap 3, Oversized, Special):** B8 (Genetics, Large), B17 (Genetics, Large), B23 (Genetics, Large). All Biology top-level. Large books on Oversized shelf. No series. Cap 3=3. OK.
+    *   **S12 (Cap 3, Special):** B2 (Chem, Ser2), B4 (OrgChem, Ser2), B7 (Chem, Ser2). All Chemistry top-level. Same series Series2. Cap 3=3. OK.
+
+2.  **Constraints (Rules 5, 6, 7):**
+    *   **Rule 5 (Large -> Oversized):**
+        *   Large books: B6, B8, B10, B14, B17, B22, B23.
+        *   B6 -> S8 (Oversized). OK.
+        *   B8 -> S11 (Oversized). OK.
+        *   B10 -> S1 (Oversized). OK.
+        *   B14 -> S8 (Oversized). OK.
+        *   B17 -> S11 (Oversized). OK.
+        *   B22 -> S5 (Oversized). OK.
+        *   B23 -> S11 (Oversized). OK.
+    *   **Rule 6 (Rare -> Special):**
+        *   Rare books: B3, B12, B13, B15, B16, B21, B24.
+        *   B3 -> S2 (Special). OK.
+        *   B12 -> S4 (Special). OK.
+        *   B13 -> S10 (Special). OK.
+        *   B15 -> S3 (Special). OK.
+        *   B16 -> S4 (Special). OK.
+        *   B21 -> S9 (Special). OK.
+        *   B24 -> S10 (Special). OK.
+    *   **Rule 7 (Series):**
+        *   Series1: B13, B24, B27 -> All on S10. OK.
+        *   Series2: B2, B4, B7 -> All on S12. OK.
+        *   Series3: B12, B16 -> All on S4. OK.
+        *   Series4: B10, B18, B20 -> All on S1. OK.
+        *   Shelves with series books (S1, S4, S10, S12) contain ONLY series books. OK.
+
+The assignment is valid. The error is solely in the SHACL validation script.
+
+### SHACL REVISION REQUEST
+> Rule 4: Shelf capacity
+What is wrong: The `lib:Rule4Shape` SPARQL query fails with "All potentially pre-bound variables must be selected from a nested SELECT query. Don't forget to include variable `$this` in your SELECT arguments." The current query:
+```sparql
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this)
+```
+is invalid because `$this` is not selected in the nested query but is used in the outer filter. The shape should check the count of books stored on `$this` against its capacity. A valid replacement query would be:
+```sparql
+SELECT $this WHERE {
+    $this lib:capacity ?cap .
+    { SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+    FILTER (?n > ?cap)
+}
+```
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix lib: <http://example.org/library#> .
+
+lib:B1 :storedOn lib:S8 .
+lib:B2 :storedOn lib:S12 .
+lib:B3 :storedOn lib:S2 .
+lib:B4 :storedOn lib:S12 .
+lib:B5 :storedOn lib:S9 .
+lib:B6 :storedOn lib:S8 .
+lib:B7 :storedOn lib:S12 .
+lib:B8 :storedOn lib:S11 .
+lib:B9 :storedOn lib:S7 .
+lib:B10 :storedOn lib:S1 .
+lib:B11 :storedOn lib:S6 .
+lib:B12 :storedOn lib:S4 .
+lib:B13 :storedOn lib:S10 .
+lib:B14 :storedOn lib:S8 .
+lib:B15 :storedOn lib:S3 .
+lib:B16 :storedOn lib:S4 .
+lib:B17 :storedOn lib:S11 .
+lib:B18 :storedOn lib:S1 .
+lib:B19 :storedOn lib:S6 .
+lib:B20 :storedOn lib:S1 .
+lib:B21 :storedOn lib:S9 .
+lib:B22 :storedOn lib:S5 .
+lib:B23 :storedOn lib:S11 .
+lib:B24 :storedOn lib:S10 .
+lib:B25 :storedOn lib:S6 .
+lib:B26 :storedOn lib:S6 .
+lib:B27 :storedOn lib:S10 .
+lib:B28 :storedOn lib:S7 .
+```

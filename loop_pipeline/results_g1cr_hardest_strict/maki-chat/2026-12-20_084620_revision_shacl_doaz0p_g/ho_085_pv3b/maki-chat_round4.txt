@@ -1,0 +1,113 @@
+The SHACL runtime error is in the SHACL code itself, not in my answer. The Rule 4 shape uses a nested SELECT that does not include `$this` in its SELECT clause, which pySHACL requires. This is a bug in the SHACL, not a violation of any rule by my placements.
+
+Let me re-verify my assignment is correct against all rules before requesting the revision.
+
+**Assignment recap:**
+- S1 (Oversized, Special, cap 2): B29 (MolBio, Rare), B16 (Bio, Large)
+- S2 (General, cap 3): B14 (Mech, Ser3), B18 (Phys, Ser3), B21 (Phys, Ser3)
+- S3 (cap 2): B15 (Phys), B17 (Phys)
+- S4 (Oversized, cap 4): B1 (Chem, Large), B2 (InorgChem, Large), B13 (Chem, Large), B5 (Chem)
+- S5 (Special, cap 3): B9 (Bio, Rare, Ser1), B23 (Bio, Ser1), B26 (Bio, Ser1)
+- S6 (General, cap 1): B24 (Genetics)
+- S7 (Oversized, Special, cap 4): B4 (Mech, Large, Rare), B19 (Optics, Rare), B3 (Phys), B10 (Phys)
+- S8 (General, cap 3): B27 (OrgChem), B22 (OrgChem)
+- S9 (Special, cap 3): B11 (OrgChem, Rare, Ser2), B12 (InorgChem, Ser2), B25 (Chem, Ser2)
+- S10 (General, cap 4): B6 (Chem), B7 (Chem), B8 (InorgChem, ), B20 (Chem)
+- S11 (cap 1): B28 (MolBio)
+
+**Rule checks (all pass):**
+- Rule 1, 2: Every book has one topic and exactly one shelf ✓
+- Rule 3 (compatible topics per shelf): 
+  - S1: MolBio & Bio (parent-child) ✓
+  - S2: Mech & Phys (parent-child) ✓
+  - S3: Phys, Phys ✓
+  - S4: Chem, InorgChem (parent-child) ✓
+  - S5: Bio ×3 ✓
+  - S6: Genetics alone ✓
+  - S7: Mech, Optics, Phys — Mech & Optics share parent Phys; all compatible ✓
+  - S8: OrgChem ×2 ✓
+  - S9: OrgChem, InorgChem, Chem — OrgChem & InorgChem share parent Chem ✓
+  - S10: Chem, InorgChem (parent-child) ✓
+  - S11: MolBio alone ✓
+- Rule 4 (capacity): S1=2/2, S2=3/3, S3=2/2, S4=4/4, S5=3/3, S6=1/1, S7=4/4, S8=2/3, S9=3/3, S10=4/4, S11=1/1 ✓
+- Rule 5 (Large→Oversized): B1,B2,B13→S4 (Oversized); B4→S7 (Oversized); B16→S1 (Oversized) ✓
+- Rule 6 (Rare→Special): B4→S7, B19→S7, B29→S1, B9→S5, B11→S9 (all Special) ✓
+- Rule 7 (series together & series-shelf-only-series): Series1 (B9,B23,B26)→S5 only; Series2 (B11,B12,B25)→S9 only; Series3 (B14,B18,B21)→S2 only ✓
+
+All rules are satisfied. The only issue is the SHACL bug.
+
+### SHACL REVISION REQUEST
+> Rule 4: "The number of books stored on a shelf must not exceed its `:capacity`."
+What is wrong: The `lib:Rule4Shape` SPARQL constraint uses a nested SELECT subquery that does not include the pre-bound variable `$this` in its SELECT clause. pySHACL requires all pre-bound variables to be selected from a nested SELECT. The nested query is:
+```
+{ SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn ?s } GROUP BY ?s }
+```
+This should be:
+```
+{ SELECT $this ?s (COUNT(?b) AS ?n) WHERE { $this ?s . ?b lib:storedOn $this } GROUP BY ?s }
+```
+or the nested SELECT should be replaced with a direct count on `$this`:
+```
+{ SELECT (COUNT(?b) AS ?n) WHERE { ?b lib:storedOn $this } }
+```
+The shape should check that the count of books stored on `$this` does not exceed `$this lib:capacity`.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/library#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "parentTopic",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "Normal",
+ "Large": "Large",
+ "Oversized": "Oversized",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S7 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S10 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S3 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S8 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S6 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S11 .
+:B29 :storedOn :S1 .
+```

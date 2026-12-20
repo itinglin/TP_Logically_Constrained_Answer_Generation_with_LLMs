@@ -1,0 +1,103 @@
+
+
+### SHACL REVISION REQUEST
+> "The number of books stored on a shelf must not exceed its `:capacity`."
+
+What is wrong: In `bs:Rule4Shape`, the SPARQL query uses a nested SELECT (`{ SELECT ?shelf (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn ?shelf } GROUP BY ?shelf }`) and then references `$this` outside that nested SELECT. pySHACL requires that all pre-bound variables used outside a nested SELECT must also appear in the nested SELECT's projection, causing a runtime error: "All potentially pre-bound variables must be selected from a nested SELECT query."
+
+The shape should use a subquery that does not require `$this` in its SELECT projection:
+
+```
+sh:select """
+    PREFIX bs: <http://example.org/bookshelf#>
+    SELECT $this WHERE {
+        $this bs:capacity ?cap .
+        { SELECT (COUNT(?b) AS ?n) WHERE { ?b bs:storedOn $this } }
+        FILTER(?n > ?cap)
+    }
+"""
+```
+
+This avoids the nested-SELECT-with-GROUP-BY pattern that triggers the pySHACL constraint, while checking the same rule: the count of books stored on the shelf exceeds its capacity.
+
+---
+
+Re-verifying my assignment shelf by shelf:
+
+| Shelf | Props | Books | Topic check | Cap | R5 | R6 | R7 |
+|-------|-------|-------|-------------|-----|----|----|----|
+| S1 | Oversized, Special, cap 2 | B16(L,Bio), B29(R,MolBio) | Biology family ✓ | 2≤2 ✓ | L→Ov ✓ | R→Sp ✓ | — |
+| S2 | General, cap 3 | B14(Mech,S3), B18(Phys,S3), B21(Phys,S3) | Physics family ✓ | 3≤3 ✓ | — | — | S3 together, only series ✓ |
+| S3 | cap 2 | B15(Phys), B17(Phys) | same ✓ | 2≤2 ✓ | — | — | — |
+| S4 | Oversized, cap 4 | B1(L,Chem), B2(L,InorgChem), B13(L,Chem), B5(Chem) | Chemistry family ✓ | 4≤4 ✓ | L→Ov ✓ | — | — |
+| S5 | Special, cap 3 | B9(R,Bio,S1), B23(Bio,S1), B26(Bio,S1) | Biology ✓ | 3≤3 ✓ | — | R→Sp ✓ | S1 together, only series ✓ |
+| S6 | General, cap 1 | B24(Genetics) | — | 1≤1 ✓ | — | — | — |
+| S7 | Oversized, Special, cap 4 | B4(L,R,Mech), B19(R,Optics), B3(Phys), B10(Phys) | Physics family ✓ | 4≤4 ✓ | L→Ov ✓ | R→Sp ✓ | — |
+| S8 | General, cap 3 | B8(InorgChem), B27(OrgChem) | Chemistry family ✓ | 2≤3 ✓ | — | — | — |
+| S9 | Special, cap 3 | B11(R,OrgChem,S2), B12(InorgChem,S2), B25(Chem,S2) | Chemistry family ✓ | 3≤3 ✓ | — | R→Sp ✓ | S2 together, only series ✓ |
+| S10 | General, cap 4 | B6(Chem), B7(Chem), B20(Chem), B22(OrgChem) | Chemistry family ✓ | 4≤4 ✓ | — | — | — |
+| S11 | cap 1 | B28(MolBio) | — | 1≤1 ✓ | — | — | — |
+
+All 29 books assigned exactly once. All rules satisfied.
+
+### MAPPING
+```json
+{
+ "namespace": "http://example.org/bookshelf#",
+ "Book": "Book",
+ "Shelf": "Shelf",
+ "Topic": "Topic",
+ "Series": "Series",
+ "BookSize": "BookSize",
+ "ShelfSize": "ShelfSize",
+ "Collection": "Collection",
+ "bookTopic": "bookTopic",
+ "storedOn": "storedOn",
+ "ParentTopic": "hasParent",
+ "bookSize": "bookSize",
+ "series": "series",
+ "shelfSize": "shelfSize",
+ "collection": "collection",
+ "capacity": "capacity",
+ "isRare": "isRare",
+ "Normal": "NormalBook",
+ "Large": "LargeBook",
+ "Oversized": "OversizedShelf",
+ "General": "General",
+ "Special": "Special"
+}
+```
+
+```turtle
+@prefix : <http://example.org/bookshelf#> .
+
+:B1 :storedOn :S4 .
+:B2 :storedOn :S4 .
+:B3 :storedOn :S7 .
+:B4 :storedOn :S7 .
+:B5 :storedOn :S4 .
+:B6 :storedOn :S10 .
+:B7 :storedOn :S10 .
+:B8 :storedOn :S8 .
+:B9 :storedOn :S5 .
+:B10 :storedOn :S7 .
+:B11 :storedOn :S9 .
+:B12 :storedOn :S9 .
+:B13 :storedOn :S4 .
+:B14 :storedOn :S2 .
+:B15 :storedOn :S3 .
+:B16 :storedOn :S1 .
+:B17 :storedOn :S3 .
+:B18 :storedOn :S2 .
+:B19 :storedOn :S7 .
+:B20 :storedOn :S10 .
+:B21 :storedOn :S2 .
+:B22 :storedOn :S10 .
+:B23 :storedOn :S5 .
+:B24 :storedOn :S6 .
+:B25 :storedOn :S9 .
+:B26 :storedOn :S5 .
+:B27 :storedOn :S8 .
+:B28 :storedOn :S11 .
+:B29 :storedOn :S1 .
+```
