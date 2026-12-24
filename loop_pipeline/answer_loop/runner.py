@@ -483,6 +483,11 @@ def build_parser(check, revisable=False):
     parser.add_argument("--verbalizer-model",
                         help="a second LLM (e.g. qwen3.8-27b-thinking) rewrites the feedback of every failed round "
                              "in plain English before it goes back (Ozlem's method; use with --feedback-mode raw)")
+    parser.add_argument("--claim-check", choices=("off", "fallback"), default="off",
+                        help="off (default): an UNSOLVABLE answer needs the confirmation round; fallback: a reason "
+                             "whose counts prove the problem unsolvable ends the run at once, and a reason whose "
+                             "counts do not hold gets those numbers back before the confirmation "
+                             "(answer_loop/unsolvable_claim.py)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
     return parser
@@ -583,7 +588,8 @@ def prepare(args, parser, check, revisable=False):
         parser.error("--max-requests must be 0 or more.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
             "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests,
-            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model}
+            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model,
+            "claim_check": args.claim_check}
 
 
 def run(args, prepared, check, revisable=False):
@@ -604,7 +610,8 @@ def run(args, prepared, check, revisable=False):
                    revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
                    history=prepared["history"], max_requests=prepared["max_requests"],
                    feedback_mode=prepared.get("feedback_mode", "detailed"),
-                   verbalizer_model=prepared.get("verbalizer_model"))
+                   verbalizer_model=prepared.get("verbalizer_model"),
+                   claim_check=prepared.get("claim_check", "off"))
     print(f"Results: {output}")
     return output
 
@@ -620,7 +627,7 @@ def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
 
 def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
-               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None):
+               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None, claim_check="off"):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
@@ -631,6 +638,8 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             feedback_extra = {"verbalizer": {"model": verbalizer_model}}
         else:
             feedback_extra = {}
+        if claim_check != "off":
+            feedback_extra["claim_check"] = claim_check
         cfg = {
             "llm": llm,
             "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},

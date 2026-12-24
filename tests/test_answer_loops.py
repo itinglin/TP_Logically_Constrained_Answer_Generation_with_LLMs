@@ -11,6 +11,7 @@ from Problem_instance_generator.solver import solve
 from loop_pipeline.answer_loop.checking import AnswerChecker
 from loop_pipeline.answer_loop.problems import PIPELINE, VARIANTS, ProblemCase
 from loop_pipeline.answer_loop.runner import LOOP1, run_case
+from loop_pipeline.answer_loop.unsolvable_claim import series_topic_clash
 from loop_pipeline.answer_loop.vocabulary import Vocabulary, ShapeBundle
 from loop_pipeline.instances import solution_to_turtle
 from loop_pipeline.loop_checker import EX
@@ -233,6 +234,48 @@ def test_unsolvable_is_confirmed_and_graded_against_solver(tmp_path, solvable):
     assert result["rounds"] == 2
     assert model.calls[1]["messages"][-1]["content"] == CONFIRMATION
     assert result["outcome"] == ("unsolvable_wrong" if solvable else "unsolvable_correct")
+
+
+def claim_case(*, solvable):
+    """A Hard problem whose series have incompatible topics (unsolvable) or a solvable one."""
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    return rules, next(case for case in cases if case.expected_solvable is solvable
+                       and bool(series_topic_clash(case.facts)) is (not solvable))
+
+
+def test_claim_check_ends_the_run_when_the_reason_is_true(tmp_path):
+    rules, case = claim_case(solvable=False)
+    series, first, second = series_topic_clash(case.facts)[0]
+    reason = f"Series {series} has {first} and {second}, whose topics are not compatible (Rule 3 and Rule 7).\n\nUNSOLVABLE"
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM([reason, reason])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 1 and len(model.calls) == 1
+    assert result["outcome"] == "unsolvable_correct"
+
+
+def test_claim_check_off_still_asks_for_a_confirmation(tmp_path):
+    rules, case = claim_case(solvable=False)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["Rule 3 and Rule 7 make it impossible.\nUNSOLVABLE"] * 2)
+    result = run_case(case, bundle, rules, config(tmp_path), gold_in_loop=True, client=model)
+    assert result["rounds"] == 2 and model.calls[1]["messages"][-1]["content"] == CONFIRMATION
+
+
+def test_claim_check_names_the_numbers_when_the_reason_is_not_shown(tmp_path):
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM(["Rule 4: there are too many books for the shelves.\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    feedback = model.calls[1]["messages"][-1]["content"]
+    assert "do not show the conflict" in feedback and feedback.endswith(CONFIRMATION)
+    assert result["rounds"] == 2 and result["outcome"] == "solved"
 
 
 # ------------------------------------------------------------ main pipeline: call B writes the mapping
