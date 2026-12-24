@@ -406,6 +406,10 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if history not in ("full", "last"):
         raise ValueError(f"feedback history must be 'full' or 'last', not {history!r}")
     confirmation = cfg["feedback"].get("confirmation") or CONFIRMATION
+    claim_check = cfg["feedback"].get("claim_check")   # None (default) or "fallback", see unsolvable_claim.py
+    if claim_check not in (None, "fallback"):
+        raise ValueError(f"claim_check must be 'fallback' or absent, not {claim_check!r}")
+    claim = None
     footer = cfg["feedback"].get("footer")
     verbalizer = cfg["feedback"].get("verbalizer")
     budget_basis = run.get("time_budget_basis") or "problem"
@@ -470,7 +474,14 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         # there the same predicate as in check() decides. An UNSOLVABLE counts once it is confirmed
         # (two consecutive rounds) or when no round is left to confirm it.
         unsolvable = result["unsolvable"] if result is not None else claims_unsolvable(output)
-        confirmed = unsolvable and (previous_unsolvable or round_no == max_rounds)
+        # claim_check "fallback": a reason whose counts prove the problem unsolvable ends the run at once;
+        # any other UNSOLVABLE keeps the confirmation (two rounds in a row, or the last round).
+        claim = None
+        if claim_check and unsolvable:
+            from loop_pipeline.answer_loop.unsolvable_claim import check_claim
+            claim = check_claim(output, problem)
+        verified = claim is not None and claim["status"] == "supported"
+        confirmed = unsolvable and (previous_unsolvable or round_no == max_rounds or verified)
         elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
         elapsed_seconds = round(elapsed, 2)
         used = elapsed if budget_basis == "problem" else llm_seconds
@@ -502,7 +513,10 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "prompt_version": run_info.get("prompt_version", PROMPT_VERSION),
             "confirmation_requested": unsolvable and not final,   # this UNSOLVABLE gets the confirmation
             "unsolvable_confirmed": unsolvable and previous_unsolvable,
-            "stop_reason": ("unsolvable_confirmed" if confirmed and previous_unsolvable else
+            **({"claim_check": claim["status"] if claim else None,
+                "claim_rules": claim["rules"] if claim else None} if claim_check else {}),
+            "stop_reason": ("unsolvable_verified" if verified else
+                            "unsolvable_confirmed" if confirmed and previous_unsolvable else
                             "unsolvable_last_round" if confirmed else
                             "conforms" if result and result["conforms"] else
                             "max_rounds" if round_no == max_rounds else
@@ -521,7 +535,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         else:
             append_log(log_file, record)
         if unsolvable:
-            status = ("confirmed" if previous_unsolvable else "last round" if confirmed else
+            status = ("verified by its counts" if verified else
+                      "confirmed" if previous_unsolvable else "last round" if confirmed else
                       "time budget used up" if final else "asking for confirmation")
             print(f"\nThe model answered UNSOLVABLE in round {round_no} ({status}):\n{output.strip()}")
         if final:
@@ -531,6 +546,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         previous_unsolvable = unsolvable
         if unsolvable:
             feedback = confirmation
+            if claim is not None and claim["status"] == "unsupported":   # the numbers of the problem first
+                feedback = f"{claim['message']}\n{confirmation}"
         elif verbalizer and result is not None and not result["conforms"]:
             from loop_pipeline.answer_loop.nl_feedback import rephrase
             if client is None:
