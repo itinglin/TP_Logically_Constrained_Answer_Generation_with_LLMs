@@ -110,9 +110,10 @@ def test_configs_differ_from_level_2_only_in_the_gate():
         assert (a["run"]["gate"], b["run"]["gate"]) == ("gold", "self")
         assert a["gate"]["clause_examples"] == b["gate"]["clause_examples"] and not b["gate"]["own_mutations"]
         assert b["gate"]["self_query_prefixes"] == a["gate"]["query_prefixes"] == "file" and b["gate"]["sparql_focus"]
+        assert not b["gate"]["rule9_shape"]
     for old in ("plan_A_self_v1", "plan_C_self_v2"):
         g = shape_loop.load_config(SHAPES / "configs" / f"{old}.toml")["gate"]
-        assert g["self_query_prefixes"] == "strict" and not g["sparql_focus"]
+        assert g["self_query_prefixes"] == "strict" and not g["sparql_focus"] and g["rule9_shape"]
 
 
 def test_loop_sends_missing_clause_examples_back_and_never_calls_the_gold_gate(tmp_path, monkeypatch):
@@ -187,3 +188,46 @@ def test_scoring_can_test_the_shacl_of_an_ontology_that_differs_from_our_concept
     loose = evaluate(tmp_path, seeds=1, out_dir=tmp_path / "b", log=lambda *_: None, ontology_check=False)
     assert strict["failed_stage"] == "ontology" and loose["failed_stage"] != "ontology"
     assert loose["ontology_problems"] and loose["rules_total"] == 4
+
+
+BAD_SUBQUERY = """PREFIX : <http://example.org/bookshelf#>
+SELECT $this WHERE { $this :capacity ?cap . { SELECT ?s (COUNT(?b) AS ?n) WHERE { ?b :storedOn ?s } GROUP BY ?s }
+FILTER (?s = $this) FILTER (?n > ?cap) }"""
+
+
+def test_the_worked_examples_of_both_prompts_run_in_pyshacl():
+    import re
+    from pyshacl import validate
+    from rdflib import Graph
+    import prompts
+    head = ("@prefix ex: <http://example.org/library#> . @prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+            "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n")
+    for text in (prompts.PROMPT_V2, prompts.PROMPT_OWL2SHACL.format(plan="")):
+        shapes = Graph().parse(data=head + re.search(r"```turtle\n(ex:LoanLimitShape.*?)```", text, re.S).group(1), format="turtle")
+        for books, expected in ((3, True), (4, False)):   # no loanLimit given: the limit is 3
+            data = head + "ex:M a ex:Member . ex:N a ex:Member . " + " ".join(f"ex:b{i} ex:borrowedBy ex:M ." for i in range(books))
+            conforms, report, message = validate(Graph().parse(data=data, format="turtle"), shacl_graph=shapes)
+            assert conforms is expected and hasattr(report, "subjects"), message
+
+
+def test_a_pyshacl_error_is_reported_once_with_its_shape_and_fix_by_both_gates(tmp_path):
+    tests, _ = self_gate.parse_tests(example_section(), "Easy")
+    report = gate(with_query(BAD_SUBQUERY), tests, **OPTIONS)
+    text = report["feedback"]
+    assert report["failed_stage"] == "shacl_runtime" and set(report["verdicts"].values()) == {"ERROR"}
+    assert text.count("does not return $this") == 1 and "(Rule 4)" in text and "{ SELECT ?s (COUNT(?b) AS ?n)" in text
+    assert "The example answers are not the problem" in text and "decide which of the two" not in text
+    from feedback import build_feedback
+    from test_dual_encoding import RULES_EASY as EASY_TEXT, STRICT, level2
+    shape = with_query(BAD_SUBQUERY)[len(SHACL):]
+    other = level2(STRICT + shape, tmp_path)
+    assert other["failed_stage"] == "shacl_runtime"
+    shared = text.split("The example answers")[1].split("Fix this")[0].strip()
+    assert shared in build_feedback(other, None, EASY_TEXT)
+
+
+def test_rule_9_can_be_left_out_of_the_self_gate_and_loop_2_knows_it():
+    assert self_gate.bundle_rules({"difficulty": "Hard"}) is None
+    rules = self_gate.bundle_rules({"difficulty": "Hard", "rule9_shape": False})
+    assert rules == [1, 2, 3, 4, 5, 6, 7]
+    assert "Rule 9" not in self_gate.output_format("Hard", rules=rules) and "9" not in self_gate.instructions("Hard", rules=rules)

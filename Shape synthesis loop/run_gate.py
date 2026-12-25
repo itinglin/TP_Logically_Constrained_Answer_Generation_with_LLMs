@@ -245,6 +245,56 @@ def sparql_focus_problems(shapes, ns):
     return found
 
 
+def sparql_refused(shapes, ns):
+    """The SPARQL constraints pySHACL refuses to run, found with pySHACL's own check:
+    [{"shape", "rule", "error", "subqueries": [text of every subquery that does not return $this]}]."""
+    from pyshacl.errors import ValidationFailure
+    from pyshacl.helper.sparql_query_helper import SPARQLQueryHelper
+    from rdflib import Literal, URIRef
+    from rdflib.namespace import SH
+    found = []
+    for pred in (SH.select, SH.ask):
+        for constraint, q in shapes.subject_objects(pred):
+            try:
+                SPARQLQueryHelper.check_invalid_sparql(SPARQLQueryHelper, str(q))
+                continue
+            except ValidationFailure as e:
+                error = " ".join(str(getattr(e, "message", None) or e).split())
+            shape = next(iter(shapes.subjects(SH.sparql, constraint)), constraint)
+            name = ":" + str(shape)[len(ns):] if isinstance(shape, URIRef) and str(shape).startswith(ns) else "a shape"
+            desc = " ".join(str(o) for p in (SH.description, SH.message) for h in (constraint, shape)
+                            for o in shapes.objects(h, p) if isinstance(o, Literal))
+            subs = []
+            for _, _, sub in _subqueries(str(q)):
+                head = re.split(r"\bWHERE\b|\{", sub, maxsplit=1, flags=re.IGNORECASE)[0]
+                if not re.search(r"[?$]this\b", re.sub(r"\(.*?\bAS\b.*?\)", " ", head, flags=re.IGNORECASE | re.S)):
+                    subs.append(" ".join(sub.split()))
+            found.append({"shape": name, "rule": (re.search(r"\bRule\s*(\d+)", desc, re.IGNORECASE) or [None, None])[1],
+                          "error": error, "subqueries": subs})
+    return sorted(found, key=lambda f: (f["rule"] or "", f["shape"], f["error"]))
+
+
+def runtime_error_text(shapes, ns, error):
+    """Feedback for a SHACL file pySHACL could not run: the error once, the shapes that cause it and the fix.
+    The same text in the self gate and at the verifier levels; no gold knowledge."""
+    refused = sparql_refused(shapes, ns)
+    lines = ["pySHACL could not run your SHACL, so nothing was tested with it. The example answers are not the problem."]
+    if not refused:
+        return "\n".join(lines + [f"The error: {error}", "Check your SPARQL queries and shapes."])
+    lines.append("These SPARQL constraints cause it:")
+    for f in refused:
+        lines.append(f"- {f['shape']}{' (Rule ' + f['rule'] + ')' if f['rule'] else ''}: "
+                     + ("this subquery does not return $this:" if f["subqueries"] else f["error"]))
+        lines += [f"      {{ {sub[:400]} }}" for sub in f["subqueries"]]
+    if any(f["subqueries"] for f in refused):
+        lines += ["pySHACL only runs a query when every subquery returns $this. For a count per node, use $this inside "
+                  "the subquery and group by it:",
+                  "      { SELECT $this (COUNT(?x) AS ?n) WHERE { ?x :someProperty $this } GROUP BY $this }",
+                  "and not a variable of its own that is compared with $this afterwards:",
+                  "      { SELECT ?y (COUNT(?x) AS ?n) WHERE { ?x :someProperty ?y } GROUP BY ?y } FILTER (?y = $this)"]
+    return "\n".join(lines)
+
+
 def declared_by_shacl(shapes, constraint):
     """Prefixes a SPARQL constraint declares the SHACL way: sh:prefixes -> sh:declare [sh:prefix; sh:namespace]."""
     from rdflib.namespace import SH
@@ -658,6 +708,7 @@ def examples_check(report, finish, log, shacl_text, ontology_path, variant, rule
             conforms, sigs, msgs = validator(examples[(int(r[1:]), kind)])
             if conforms is None:
                 report["runtime_error"] = next(iter(sigs))[6:]
+                report["runtime_feedback"] = runtime_error_text(validator.shapes, variant.ns, report["runtime_error"])
                 log(f"    pySHACL failed while validating with these shapes: {report['runtime_error']}")
                 return finish("shacl_runtime")
             res[kind] = {"conforms": conforms, "messages": msgs}
@@ -944,6 +995,7 @@ def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, s
     errors = [next(iter(sigs))[6:] for conforms, sigs, _ in results if conforms is None]
     if errors:
         report["runtime_error"] = errors[0]
+        report["runtime_feedback"] = runtime_error_text(shapes, variant.ns, errors[0])
         log(f"    pySHACL failed while validating with these shapes: {errors[0]}")
         return finish("shacl_runtime")
     for row, (conforms, sigs, msgs) in zip(rows, results):

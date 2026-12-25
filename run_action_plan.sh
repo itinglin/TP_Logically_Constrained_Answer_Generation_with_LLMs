@@ -31,7 +31,11 @@ TAG="${TAG:-plan_$(date +%Y%m%d_%H%M)}"
 NAMING="${NAMING:-}"               # "free" to override the configs' fixed naming
 DIFFICULTIES="${DIFFICULTIES:-}"   # e.g. "Easy Medium" to override the configs' Hard
 MAPPING_MODEL="${MAPPING_MODEL:-qwen3.5-122b}"   # call C, scoring of free-naming runs without a mapping.json
+SCORE_ARGS="${SCORE_ARGS:-}"       # e.g. --behaviour-only: ontology differences are listed, the SHACL is still tested
+SCORE_JOBS="${SCORE_JOBS:-1}"      # bundles scored at the same time
+LOOP1_ROOT="${LOOP1_ROOT:-}"       # publish the bundles under this folder of "Shape synthesis loop"
 EXTRA=()
+[ -n "$LOOP1_ROOT" ] && EXTRA+=(--loop1-root "$LOOP1_ROOT")
 [ -n "$NAMING" ] && EXTRA+=(--naming "$NAMING")
 [ -n "$DIFFICULTIES" ] && EXTRA+=(--difficulties $DIFFICULTIES)
 LOGS="$ROOT/logs/action_plan/$TAG"
@@ -59,27 +63,33 @@ if [ -z "${SCORE_ONLY:-}" ]; then
   done
 fi
 
-echo "=== scoring every final bundle with evaluate_shapes.py (seeds 9000-9009)"
+echo "=== scoring every final bundle with evaluate_shapes.py (seeds 9000-9009) $SCORE_ARGS"
+score_one() {
+  bundle="$1"
+  [ -f "$bundle/evaluation/evaluation.json" ] && return 0
+  MAP=()   # free naming: score through call A's own mapping (gold term -> its term)
+  if grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null; then
+    if [ -f "$bundle/mapping.json" ]; then
+      MAP=(--mapping "$bundle/mapping.json")
+    else   # call C, completed from the model's own ontology (align_mapping.py -> mapping_checked.json)
+      CALLC="$bundle/mapping_$MAPPING_MODEL.json"
+      [ -f "$CALLC" ] || (cd "$ROOT" && "$PY" -m loop_pipeline.answer_loop.mapping_call --bundle "$bundle" \
+        --model "$MAPPING_MODEL" --out "$CALLC" < /dev/null) >> "$LOGS/mapping.log" 2>&1 || true
+      if [ ! -f "$CALLC" ]; then echo "no mapping, not scored: $bundle" >> "$LOGS/score.log"; return 0; fi
+      echo "$bundle: $("$PY" "$ROOT/align_mapping.py" --bundle "$bundle" --mapping "$(basename "$CALLC")")" >> "$LOGS/align.log" 2>&1
+      MAP=(--mapping "$bundle/mapping_checked.json")
+    fi
+  fi
+  "$PY" "$SHAPES/evaluate_shapes.py" --bundle "$bundle" ${MAP[@]+"${MAP[@]}"} $SCORE_ARGS > "$bundle/score.log" 2>&1 \
+    || echo "scoring failed: $bundle" >> "$LOGS/score.log"
+}
+export -f score_one
+export ROOT SHAPES PY LOGS MAPPING_MODEL SCORE_ARGS
 for c in $CONDITIONS; do
   for exp in "$SHAPES"/results/*_"${TAG}_${c}"_*; do
-    [ -d "$exp" ] || continue
-    find "$exp" -type d -name final | while read -r bundle; do
-      [ -f "$bundle/evaluation/evaluation.json" ] && continue
-      MAP=()   # free naming: score through call A's own mapping (gold term -> its term)
-      if grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null && [ -f "$bundle/mapping.json" ]; then
-        MAP=(--mapping "$bundle/mapping.json")
-      elif grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null; then
-        CALLC="$bundle/mapping_$MAPPING_MODEL.json"
-        [ -f "$CALLC" ] || (cd "$ROOT" && "$PY" -m loop_pipeline.answer_loop.mapping_call --bundle "$bundle" \
-          --model "$MAPPING_MODEL" --out "$CALLC" < /dev/null) >> "$LOGS/mapping.log" 2>&1 || true
-        if [ ! -f "$CALLC" ]; then echo "no mapping, not scored: $bundle" >> "$LOGS/score.log"; continue; fi
-        MAP=(--mapping "$CALLC")
-      fi
-      "$PY" "$SHAPES/evaluate_shapes.py" --bundle "$bundle" ${MAP[@]+"${MAP[@]}"} >> "$LOGS/score.log" 2>&1 \
-        || echo "scoring failed: $bundle" >> "$LOGS/score.log"
-    done
+    [ -d "$exp" ] && find "$exp" -type d -name final -print0
   done
-done
+done | xargs -0 -n 1 -P "$SCORE_JOBS" bash -c 'score_one "$1"' _
 
 "$PY" "$ROOT/summarize_action_plan.py" --tag "$TAG" --out "$LOGS/summary.md"
 echo "Summary: $LOGS/summary.md"

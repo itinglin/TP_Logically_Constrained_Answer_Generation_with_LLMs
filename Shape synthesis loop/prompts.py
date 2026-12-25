@@ -179,8 +179,7 @@ ex:LoanLimitShape a sh:NodeShape ;
         sh:select \"\"\"
             PREFIX ex: <http://example.org/library#>
             SELECT $this WHERE {
-                { SELECT ?m (COUNT(?b) AS ?n) WHERE { ?b ex:borrowedBy ?m } GROUP BY ?m }
-                FILTER (?m = $this)
+                { SELECT $this (COUNT(?b) AS ?n) WHERE { ?b ex:borrowedBy $this } GROUP BY $this }
                 OPTIONAL { $this ex:loanLimit ?given }
                 BIND (COALESCE(?given, 3) AS ?limit)
                 FILTER (?n > ?limit)
@@ -403,8 +402,7 @@ ex:LoanLimitShape a sh:NodeShape ;
         sh:select \"\"\"
             PREFIX ex: <http://example.org/library#>
             SELECT $this WHERE {{
-                {{ SELECT ?m (COUNT(?b) AS ?n) WHERE {{ ?b ex:borrowedBy ?m }} GROUP BY ?m }}
-                FILTER (?m = $this)
+                {{ SELECT $this (COUNT(?b) AS ?n) WHERE {{ ?b ex:borrowedBy $this }} GROUP BY $this }}
                 OPTIONAL {{ $this ex:loanLimit ?given }}
                 BIND (COALESCE(?given, 3) AS ?limit)
                 FILTER (?n > ?limit)
@@ -522,8 +520,8 @@ def build_prompt(rules_text, concepts, naming="fixed", fact_rules=True, difficul
 - SPARQL constraints (sh:sparql) are allowed. Declare every prefix a query uses.
   In a SPARQL constraint, $this is the node being checked: write SELECT $this WHERE {{ ... $this ... }},
   one result row per violation. A query that never uses $this reports nothing.
-  A subquery is evaluated on its own and does not see the variables outside it: to count per node,
-  return the node from the subquery and GROUP BY it.
+  A subquery is evaluated on its own and does not see the variables outside it. pySHACL refuses a
+  subquery that does not return $this: to count per node, write SELECT $this ... GROUP BY $this in it.
 - Turtle syntax: end every top-level statement (each shape) with " ." . Inside a
   statement, ";" means "same subject, next property", so a "[ ... ]" block that is the
   last part of a shape is closed with "] ." , not "] ;" .

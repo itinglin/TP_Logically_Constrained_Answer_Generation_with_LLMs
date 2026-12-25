@@ -32,7 +32,7 @@ from pathlib import Path
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH
 
-from run_gate import ShaclValidator, shacl_terms_check, sparql_focus_problems, sparql_syntax_problems
+from run_gate import ShaclValidator, runtime_error_text, shacl_terms_check, sparql_focus_problems, sparql_syntax_problems
 from prompts import CLAUSE_EXAMPLES, Examples, clause_example_problems
 from prompts import RULE_NUMBERS as CLAUSE_RULES   # the rules level 2 asks clause examples for (no Rule 9)
 from turtle_errors import explain
@@ -151,6 +151,12 @@ def gate_options(status):
     that the decision and the revisions in Loop 2 check it the same way. Older bundles: the old checks."""
     return {"query_prefixes": status.get("query_prefixes") or "strict",
             "sparql_focus": bool(status.get("sparql_focus"))}
+
+
+def bundle_rules(status):
+    """The rules a self-gate bundle has shapes and examples for: None = all of its level (older bundles), or
+    without Rule 9 when [gate] rule9_shape = false."""
+    return None if status.get("rule9_shape", True) else [n for n in RULE_NUMBERS[status["difficulty"]] if n != 9]
 
 
 # ------------------------------------------------------------------ the gate
@@ -341,9 +347,11 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
             report["verdicts"][key] = "ERROR"
             continue
         conforms, results = run_shapes(validator, shapes, data)
-        if conforms is None:
-            detail.update(verdict="ERROR", messages=results)
-        elif test["valid"]:
+        if conforms is None:   # the same for every example: report it once, not as a disagreement with each one
+            report["runtime_error"] = results[0]
+            report["verdicts"] = {k: "ERROR" for k in report["verdicts"]}
+            return finish("shacl_runtime", [runtime_error_text(shapes, ns, results[0])])
+        if test["valid"]:
             detail.update(verdict="OK" if conforms else "TOO STRICT", messages=[m for m, _ in results])
         elif conforms:
             detail.update(verdict="MISSING", messages=[])

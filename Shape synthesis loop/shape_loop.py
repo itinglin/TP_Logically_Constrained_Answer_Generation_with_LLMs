@@ -117,6 +117,7 @@ def load_config(path):
     # self / syntax gate: "strict" unless the config says otherwise (conditions A, C and G1 ran that way)
     g["self_query_prefixes"] = g.get("query_prefixes", "strict")
     g.setdefault("sparql_focus", False)   # self / syntax gate: also run the $this / subquery check of the gold path
+    g.setdefault("rule9_shape", True)     # self gate: False = no own shape or examples for Rule 9, as at level 2
     g.setdefault("query_prefixes", "file")   # "strict": queries declare their prefixes; "file": @prefix lines count too
     if g.get("query_prefixes", "file") not in ("strict", "file"):
         raise ValueError(f"{path}: [gate] query_prefixes must be \"strict\" or \"file\"")
@@ -222,15 +223,16 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     concepts = json.loads((BASE_DIR / f"concepts_{difficulty.lower()}.json").read_text(encoding="utf-8"))
     self_mode = run["gate"] == "self"
     syntax_mode = run["gate"] == "syntax"
+    own_rules = self_gate.bundle_rules({"difficulty": difficulty, "rule9_shape": g.get("rule9_shape", True)})
     generation = run.get("generation", "full")   # "spec" / "spec_templates": the SHACL is compiled from a SPEC
     spec_stats = {}                              # round -> SPEC statistics (rules, templates, escape hatch)
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1"),
-                                                                 clause_examples=bool(g.get("clause_examples"))),
-                                    output=self_gate.output_format(difficulty,
+                                                                 rules=own_rules, clause_examples=bool(g.get("clause_examples"))),
+                                    output=self_gate.output_format(difficulty, rules=own_rules,
                                                                    clause_examples=bool(g.get("clause_examples"))),
-                                    rule9_shape=True,
+                                    rule9_shape=own_rules is None,
                                     prompt_version=run.get("prompt_version", "v1"), generation=generation)
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
@@ -290,7 +292,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             sections["mapping"] = None   # call B writes the mapping in Loop 2, not call A
         if self_mode:
             if not problems:
-                tests, problems = self_gate.parse_tests(reply, difficulty)
+                tests, problems = self_gate.parse_tests(reply, difficulty, rules=own_rules)
                 if g.get("clause_examples") and not problems:
                     problems = self_gate.clause_problems(tests, rules_text, difficulty)
         report = None
@@ -344,7 +346,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
                                                  meta_shacl=g["meta_shacl"], inference=g["inference"], log=log,
                                                  syntax_only=syntax_mode,
-                                                 own_mutations=bool(g.get("own_mutations")), dual=dual,
+                                                 own_mutations=bool(g.get("own_mutations")), dual=dual, rules=own_rules,
                                                  smoke_run=int(g.get("smoke_run", 0)) if syntax_mode else 0,
                                                  smoke_seed=g["seed_base"] + 100 * round_no, **technical)
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
@@ -456,7 +458,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         status["generation"] = generation
         status["spec_stats"] = spec_stats.get(status["from_round"]) if last_files else None
     if self_mode or syntax_mode:   # loop1_decision.py and Loop 2 re-check the bundle with the same settings
-        status.update(technical)
+        status.update(technical, rule9_shape=own_rules is None)
     else:   # the verifier levels belong to the gold-gate path
         status["verifier_level"] = g.get("level", 3)
     # level 2: always scored afterwards by our battery; level 1: only with audit_level3 = true.
@@ -621,6 +623,7 @@ def main():
     ap.add_argument("--level", type=int, choices=[1, 2, 3], help="override [gate] level (verifier level)")
     ap.add_argument("--audit-level3", action="store_true", help="level 1: score the final files with the full battery")
     ap.add_argument("--tag", default="shapes", help="short name of the experiment, used in the folder name")
+    ap.add_argument("--loop1-root", help="publish the Loop 1 bundles under this folder (keeps those of earlier runs)")
     ap.add_argument("--note", default="", help="free text stored in experiment.json")
     a = ap.parse_args()
 
@@ -643,6 +646,9 @@ def main():
         cfg["gate"]["level"] = a.level
     if a.audit_level3:
         cfg["gate"]["audit_level3"] = True
+    if a.loop1_root:
+        for key in ("loop1_dir", "loop1_self_dir", "loop1_syntax_dir"):
+            cfg["output"][key] = BASE_DIR / a.loop1_root / cfg["output"][key].relative_to(BASE_DIR)
     run_experiment(cfg, a.tag, a.note, config_name=Path(a.config).name)
 
 
