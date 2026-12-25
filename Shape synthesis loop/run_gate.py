@@ -767,7 +767,8 @@ def level2_extras(report, log, shacl_text, ontology_path, variant, rules, infere
 def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, seeds=5, seed0=0,
          inference="light", jobs=1, meta_shacl=False, fact_rules=True, out_dir="gate_out",
          keep_tests=True, log=print, require_query_prefixes=True, level=3, examples=None,
-         own_mutations=False, dual=None):
+         own_mutations=False, dual=None,
+         ontology_check=True):
     """Run the gate steps of the verifier level; stop at the first failing step.
 
     level 1  static: ontology, SHACL syntax and terms, SPARQL, and a shape for every rule
@@ -839,7 +840,7 @@ def gate(ontology_path, shacl_text, variant, difficulty="Hard", concepts=None, s
     log(f"[1] ontology check: {'OK' if not problems else str(len(problems)) + ' problem(s)'}")
     for kind, msg in problems:
         log(f"      {kind:<10} {msg}")
-    if problems:
+    if problems and ontology_check:   # ontology_check=False (scoring only): report them, still test the SHACL
         return finish("ontology")
 
     # 2. SHACL syntax + terms

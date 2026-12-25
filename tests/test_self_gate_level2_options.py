@@ -155,3 +155,35 @@ def test_compare_gates_counts_wrong_accepts_and_missed_runs(tmp_path):
     assert (m["runs"], m["scored"], m["accepted"], m["trustworthy"], m["wrong_accepts"], m["missed"]) == (4, 3, 2, 1, 1, 1)
     text = compare_gates.report([("D", "DS")], ["fixed_DEIJ"], ["self_DJ"], tmp_path)
     assert "| D | level 2 | fixed | 1/1 | 1 | 1 |" in text and "| D | self | fixed | 3/4 | 2 | 1 | 50% |" in text
+
+
+def test_align_mapping_covers_one_size_class_and_a_separate_normal_shelf():
+    from rdflib import Graph
+    from align_mapping import align
+    from render import Variant, render_triples
+    head = ("@prefix : <http://x#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+            ":bookSize a :P ; rdfs:range :Size . :shelfSize a :P ; rdfs:range %s .\n")
+    base = {"namespace": "http://x#", "terms": {"bookSize": "bookSize", "BookSize": "Size", "Normal": "Normal",
+                                                "Oversized": "Big"}, "missing": ["shelfSize", "ShelfSize"]}
+    merged = align(base, Graph().parse(data=head % ":Size" + ":Normal a :Size . :Big a :Size .", format="turtle"))
+    assert merged["terms"]["ShelfSize"] == "Size" and merged["terms"]["shelfSize"] == "shelfSize"
+    assert merged["values"] == {} and merged["missing"] == []
+    split = align(base, Graph().parse(data=head % ":SS" + ":Normal a :Size . :Plain a :SS . :Big a :SS .", format="turtle"))
+    variant = Variant.from_mapping("http://x#", split["terms"])
+    variant.values = split["values"]
+    text = " ".join(render_triples([("S1", "shelfSize", "Normal"), ("B1", "bookSize", "Normal")], variant))
+    assert ":shelfSize :Plain" in text and ":bookSize :Normal" in text
+
+
+def test_scoring_can_test_the_shacl_of_an_ontology_that_differs_from_our_concept_list(tmp_path):
+    import shutil
+    from evaluate_shapes import evaluate
+    for name in ("Ontology.ttl", "SHACL.ttl"):
+        shutil.copy(EASY / name, tmp_path / name)
+    with open(tmp_path / "Ontology.ttl", "a", encoding="utf-8") as f:
+        f.write("\n<http://example.org/bookshelf#Extra> a <http://www.w3.org/2002/07/owl#Class> .\n")
+    (tmp_path / "status.json").write_text(json.dumps({"difficulty": "Easy", "naming": "fixed", "gate": "self"}))
+    strict = evaluate(tmp_path, seeds=1, out_dir=tmp_path / "a", log=lambda *_: None)
+    loose = evaluate(tmp_path, seeds=1, out_dir=tmp_path / "b", log=lambda *_: None, ontology_check=False)
+    assert strict["failed_stage"] == "ontology" and loose["failed_stage"] != "ontology"
+    assert loose["ontology_problems"] and loose["rules_total"] == 4

@@ -18,7 +18,7 @@ RESULTS = ROOT / "Shape synthesis loop" / "results"
 MODELS = ("maki-chat", "qwen3.8-27b", "qwen3.8-27b-short", "qwen3.8-27b-thinking")
 
 
-def load(condition, tags, results=RESULTS):
+def load(condition, tags, results=RESULTS, evaluation="evaluation"):
     """One dict per run of `condition` under one of `tags`; "gold" is None when the run is not scored."""
     rows = []
     for tag in tags:
@@ -28,7 +28,7 @@ def load(condition, tags, results=RESULTS):
                          if line.strip()] if (exp / "stats.jsonl").is_file() else []
                 for status_file in sorted(exp.glob("*/*/run*/final/status.json")):
                     status = json.loads(status_file.read_text(encoding="utf-8"))
-                    ev_file = status_file.parent / "evaluation" / "evaluation.json"
+                    ev_file = status_file.parent / evaluation / "evaluation.json"
                     repeat = int(status_file.parents[1].name[3:])
                     rounds = [r for r in stats if r.get("type") != "audit" and (r.get("repeat") or 1) == repeat]
                     rows.append({"model": model, "difficulty": status["difficulty"], "naming": status["naming"],
@@ -65,7 +65,7 @@ HEAD = ("| method | gate | naming | scored | accepted by its gate | trustworthy 
         "| missed | mean rules OK | rounds | completion tokens per run |\n|" + "---|" * 12)
 
 
-def report(pairs, level2_tags, self_tags, results=RESULTS):
+def report(pairs, level2_tags, self_tags, results=RESULTS, evaluation="evaluation"):
     out = ["# Self gate against verifier level 2", "",
            "Trustworthy = accepted by its own gate and passed by the gold gate on held-out seeds. The gold gate only "
            "measures; the self gate runs never saw it.", "", HEAD]
@@ -74,7 +74,7 @@ def report(pairs, level2_tags, self_tags, results=RESULTS):
     wrong = ["", "## Runs where the gate and the gold gate disagree, and unscored runs", "",
              "| run | own gate | gold gate | stage | rules not OK |", "|---|---|---|---|---|"]
     for level2, self_ in pairs:
-        groups = {"level 2": load(level2, level2_tags, results), "self": load(self_, self_tags, results)}
+        groups = {"level 2": load(level2, level2_tags, results, evaluation), "self": load(self_, self_tags, results, evaluation)}
         for naming in ("fixed", "free"):
             for gate, rows in groups.items():
                 rows = [r for r in rows if r["naming"] == naming]
@@ -101,9 +101,10 @@ def main():
     ap.add_argument("--pairs", nargs="+", default=["D:DS", "J:JS"], help="level 2 condition : self gate condition")
     ap.add_argument("--level2-tags", nargs="+", default=["fixed_DEIJ", "fixed_DEIJ_free"])
     ap.add_argument("--self-tags", nargs="+", default=["self_DJ", "self_DJ_free"])
+    ap.add_argument("--evaluation", default="evaluation", help="score folder in final/ (e.g. evaluation_behaviour)")
     ap.add_argument("--out")
     a = ap.parse_args()
-    text = report([p.split(":") for p in a.pairs], a.level2_tags, a.self_tags)
+    text = report([p.split(":") for p in a.pairs], a.level2_tags, a.self_tags, evaluation=a.evaluation)
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
     print(text)
