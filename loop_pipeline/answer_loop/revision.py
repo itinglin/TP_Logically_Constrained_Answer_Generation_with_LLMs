@@ -428,7 +428,9 @@ class RevisionChecker:
                                                   inference=self.inference, log=lambda *_: None,
                                                   rules=self.rules, syntax_only=syntax_gate,
                                                   smoke_run=self.smoke_run if syntax_gate else 0,
-                                                  smoke_seed=7000 + 100 * number)
+                                                  smoke_seed=7000 + 100 * number,
+                                                  **(self.self_gate.gate_options(self.original.status)
+                                                     if self.original.status.get("gate") in ("self", "syntax") else {}))
                 (directory / f"gate_round{gate_round}.json").write_text(
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]

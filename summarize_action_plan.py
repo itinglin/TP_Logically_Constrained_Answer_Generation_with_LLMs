@@ -22,11 +22,12 @@ CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",
               "C": "self gate, prompt v2 + own mutations", "D": "level 2, prompt v2",
               "E": "level 2, OWL axioms + owl2shacl", "F": "level 2, JSON spec + compiler",
               "G": "level 2, spec + templates", "H": "level 2, v2 + own mutations + dual encoding",
-              "I": "D + clause examples", "J": "E (owl2shacl) + clause examples"}
+              "I": "D + clause examples", "J": "E (owl2shacl) + clause examples",
+              "DS": "D with the self gate", "JS": "J with the self gate"}
 
 
 def runs(tag):
-    pattern = re.compile(rf"_{re.escape(tag)}_([A-Z])_(.+)$")
+    pattern = re.compile(rf"_{re.escape(tag)}_([A-Z]+)_(.+)$")
     for exp in sorted(RESULTS.glob(f"*_{tag}_*")):
         m = pattern.search(exp.name)
         if not m:

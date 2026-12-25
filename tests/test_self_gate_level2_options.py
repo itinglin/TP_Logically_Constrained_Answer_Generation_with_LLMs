@@ -1,0 +1,157 @@
+"""Self gate with level 2's clause examples and technical checks (conditions DS and JS), and compare_gates.py."""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SHAPES = ROOT / "Shape synthesis loop"
+sys.path[:0] = [str(SHAPES), str(ROOT), str(ROOT / "tests")]
+
+import compare_gates  # noqa: E402
+import loop1_decision  # noqa: E402
+import self_gate  # noqa: E402
+import shape_loop  # noqa: E402
+from prompts import CLAUSE_EXAMPLES  # noqa: E402
+from test_component_ablation import FakeLLM  # noqa: E402
+from test_self_gate_and_mapping import EASY, INVALID, VALID, example_section, full_reply  # noqa: E402
+
+RULES_EASY = (SHAPES / "rules" / "rules_easy.txt").read_text(encoding="utf-8")
+RULES_HARD = (SHAPES / "rules" / "rules_hard.txt").read_text(encoding="utf-8")
+SHACL = (EASY / "SHACL.ttl").read_text(encoding="utf-8")
+OPTIONS = {"query_prefixes": "file", "sparql_focus": True}
+
+
+def block(rule, kind, label, turtle):
+    return f"\n#### Rule {rule} {kind} ({label})\n```turtle\n{turtle}\n```"
+
+
+def clause_blocks():
+    """The clause examples Easy asks for on top of one valid / invalid example per rule."""
+    out = ""
+    tests, _ = self_gate.parse_tests(example_section(), "Easy")
+    for rule in (1, 2, 3, 4):
+        while any(p.startswith(f"Rule {rule} ") for p in self_gate.clause_problems(
+                self_gate.parse_tests(example_section() + out, "Easy")[0], RULES_EASY, "Easy")):
+            out += block(rule, "invalid", "clause 2", INVALID[rule])
+            assert out.count("####") < 12
+    return out
+
+
+def gate(shacl, tests, **options):
+    return self_gate.self_gate(EASY / "Ontology.ttl", shacl, tests, "Easy", log=lambda *_: None, **options)
+
+
+def with_query(query):
+    """The Easy SHACL plus one Rule 4 constraint with this query."""
+    return SHACL + ('\n<http://example.org/bookshelf#ExtraShape> a sh:NodeShape ; '
+                    'sh:targetClass <http://example.org/bookshelf#Shelf> ; sh:description "Rule 4" ;\n'
+                    '  sh:sparql [ a sh:SPARQLConstraint ; sh:message "Rule 4" ; sh:select """' + query + '""" ] .\n')
+
+
+def test_labels_are_kept_and_survive_the_published_tests_file():
+    text = example_section() + block(4, "invalid", "clause 2", INVALID[4])
+    tests, problems = self_gate.parse_tests(text, "Easy")
+    assert not problems and tests[-1]["label"] == "clause 2" and tests[0]["label"] == ""
+    assert self_gate.parse_tests(shape_loop.tests_markdown(tests), "Easy")[0] == tests
+
+
+def test_clause_examples_are_required_by_the_same_rule_as_at_level_2():
+    tests = [{"rule": n, "valid": v, "label": "", "turtle": "X"} for n in self_gate.RULE_NUMBERS["Hard"]
+             for v in (True, False)]
+    problems = " ".join(self_gate.clause_problems(tests, RULES_HARD, "Hard"))
+    assert "Rule 7 has 2 bullet points" in problems and "Rule 5 says what a missing value means" in problems
+    assert "Rule 9" not in problems
+    tests += [{"rule": n, "valid": False, "label": "clause 2", "turtle": "X"} for n in (1, 2, 7)]
+    tests += [{"rule": n, "valid": v, "label": "value left out", "turtle": "X"} for n in (5, 6) for v in (True, False)]
+    assert self_gate.clause_problems(tests, RULES_HARD, "Hard") == []
+
+
+def test_prompt_asks_for_clause_examples_only_when_switched_on():
+    assert CLAUSE_EXAMPLES not in self_gate.instructions("Hard", "v2")
+    assert CLAUSE_EXAMPLES in self_gate.instructions("Hard", "v2", clause_examples=True)
+    assert "extra examples" not in self_gate.output_format("Hard")
+    assert "extra examples" in self_gate.output_format("Hard", clause_examples=True)
+
+
+def test_a_failing_clause_example_fails_its_rule_and_is_named_in_the_feedback():
+    tests, _ = self_gate.parse_tests(example_section() + block(4, "invalid", "clause 2", VALID), "Easy")
+    report = gate(SHACL, tests)
+    assert report["failed_stage"] == "self_tests" and report["verdicts"]["R4"] == "MISSING"
+    assert "your invalid example (clause 2)" in report["feedback"]
+
+
+def test_technical_checks_match_level_2_only_when_switched_on():
+    tests, _ = self_gate.parse_tests(example_section(), "Easy")
+    file_prefix = with_query("SELECT $this WHERE { $this <http://example.org/bookshelf#capacity> ?c . "
+                             "FILTER (?c < 0 && datatype(?c) = xsd:integer) }")
+    if "@prefix xsd:" not in file_prefix:
+        file_prefix = "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n" + file_prefix
+    assert gate(file_prefix, tests)["failed_stage"] == "sparql_syntax"          # A and C: unchanged
+    assert gate(file_prefix, tests, **OPTIONS)["passed"]
+    no_this = with_query("SELECT ?s WHERE { ?s <http://example.org/bookshelf#capacity> ?c . FILTER (?c < 0) }")
+    assert gate(no_this, tests)["failed_stage"] != "sparql_focus"               # A and C: unchanged
+    report = gate(no_this, tests, **OPTIONS)
+    assert report["failed_stage"] == "sparql_focus" and "never uses $this" in report["feedback"]
+
+
+def config(name, tmp_path):
+    cfg = shape_loop.load_config(SHAPES / "configs" / name)
+    cfg["run"].update(difficulties=["Easy"], max_rounds=2, repeats=1, generation="full")
+    cfg["output"].update(loop1_dir=tmp_path / "gold", loop1_self_dir=tmp_path / "self")
+    return cfg
+
+
+def test_configs_differ_from_level_2_only_in_the_gate():
+    for level2, own in (("plan_D_level2_v2", "plan_DS_self_v2"),
+                        ("plan_J_owl2shacl_clauses", "plan_JS_self_owl2shacl_clauses")):
+        a, b = (shape_loop.load_config(SHAPES / "configs" / f"{n}.toml") for n in (level2, own))
+        assert a["llm"] == b["llm"] and a["input"] == b["input"]
+        assert {k: v for k, v in a["run"].items() if k != "gate"} == {k: v for k, v in b["run"].items() if k != "gate"}
+        assert (a["run"]["gate"], b["run"]["gate"]) == ("gold", "self")
+        assert a["gate"]["clause_examples"] == b["gate"]["clause_examples"] and not b["gate"]["own_mutations"]
+        assert b["gate"]["self_query_prefixes"] == a["gate"]["query_prefixes"] == "file" and b["gate"]["sparql_focus"]
+    for old in ("plan_A_self_v1", "plan_C_self_v2"):
+        g = shape_loop.load_config(SHAPES / "configs" / f"{old}.toml")["gate"]
+        assert g["self_query_prefixes"] == "strict" and not g["sparql_focus"]
+
+
+def test_loop_sends_missing_clause_examples_back_and_never_calls_the_gold_gate(tmp_path, monkeypatch):
+    def no_gold(*_, **__):
+        raise AssertionError("the gold gate must not run inside a self gate loop")
+    monkeypatch.setattr(shape_loop, "gate", no_gold)
+    extra = clause_blocks()
+    assert extra
+    client = FakeLLM([full_reply(), full_reply() + extra])
+    cfg = config("plan_JS_self_owl2shacl_clauses.toml", tmp_path)
+    result = shape_loop.run_shape_loop(cfg, client, "scripted", "Easy", tmp_path / "run", tmp_path / "stats.jsonl",
+                                       {"experiment_id": "test"})
+    assert result["outcome"] == "verified" and result["rounds"] == 2
+    assert "bullet points that can be broken" in client.calls[1]["messages"][-1]["content"]
+    bundle = tmp_path / "self" / "scripted" / "fixed" / "Easy" / "test_r1"
+    status = json.loads((bundle / "status.json").read_text(encoding="utf-8"))
+    assert status["query_prefixes"] == "file" and status["sparql_focus"] and status["clause_examples"]
+    assert "level3_score" not in status and not list(tmp_path.rglob("mapping*.json"))
+    assert loop1_decision.decide(bundle, 4)["decision"] == "verified"           # usable by Loop 2
+
+
+def test_loop_1_decision_checks_a_bundle_the_way_it_was_accepted():
+    assert self_gate.gate_options({"gate": "self"}) == {"query_prefixes": "strict", "sparql_focus": False}
+    assert self_gate.gate_options(OPTIONS) == OPTIONS
+
+
+def test_compare_gates_counts_wrong_accepts_and_missed_runs(tmp_path):
+    def run(exp, n, accepted, gold, rules):
+        final = tmp_path / exp / "maki-chat" / "Hard" / f"run{n}" / "final"
+        (final / "evaluation").mkdir(parents=True)
+        (final / "status.json").write_text(json.dumps({"verified": accepted, "difficulty": "Hard", "naming": "fixed",
+                                                       "rounds": n}), encoding="utf-8")
+        if gold is not None:
+            (final / "evaluation" / "evaluation.json").write_text(json.dumps(
+                {"gold_gate_passed": gold, "rules_ok": rules, "verdicts": {}}), encoding="utf-8")
+    for n, (accepted, gold, rules) in enumerate([(True, True, 8), (True, False, 6), (False, True, 8), (False, None, 0)], 1):
+        run("2026_self_DJ_DS_maki-chat", n, accepted, gold, rules)
+    run("2026_fixed_DEIJ_D_maki-chat", 1, True, True, 8)
+    m = compare_gates.measure(compare_gates.load("DS", ["self_DJ"], tmp_path))
+    assert (m["runs"], m["scored"], m["accepted"], m["trustworthy"], m["wrong_accepts"], m["missed"]) == (4, 3, 2, 1, 1, 1)
+    text = compare_gates.report([("D", "DS")], ["fixed_DEIJ"], ["self_DJ"], tmp_path)
+    assert "| D | level 2 | fixed | 1/1 | 1 | 1 |" in text and "| D | self | fixed | 3/4 | 2 | 1 | 50% |" in text

@@ -32,12 +32,14 @@ from pathlib import Path
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SH
 
-from run_gate import ShaclValidator, shacl_terms_check, sparql_syntax_problems
+from run_gate import ShaclValidator, shacl_terms_check, sparql_focus_problems, sparql_syntax_problems
+from prompts import CLAUSE_EXAMPLES, Examples, clause_example_problems
+from prompts import RULE_NUMBERS as CLAUSE_RULES   # the rules level 2 asks clause examples for (no Rule 9)
 from turtle_errors import explain
 
 RULE_NUMBERS = {"Easy": [1, 2, 3, 4], "Medium": [1, 2, 3, 4, 5, 6, 7], "Hard": [1, 2, 3, 4, 5, 6, 7, 9]}
 
-_TEST_HEAD = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:]?\s*(valid|invalid)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_TEST_HEAD = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:]?\s*(valid|invalid)\b([^\n]*)$", re.IGNORECASE | re.MULTILINE)
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
 _RULE_REF = re.compile(r"Rule\s*(\d+)", re.IGNORECASE)
 _PREFIX_LINE = re.compile(r"^\s*@prefix\s+[^\n]*\.\s*$", re.IGNORECASE | re.MULTILINE)
@@ -59,10 +61,14 @@ def rule_numbers(difficulty, rules=None):
     return list(rules) if rules is not None else RULE_NUMBERS[difficulty]
 
 
-def instructions(difficulty, version="v1", rules=None):
-    """Text added to the call A prompt in self-test mode (version "v2": per-clause and property examples)."""
+def instructions(difficulty, version="v1", rules=None, clause_examples=False):
+    """Text added to the call A prompt in self-test mode (version "v2": per-clause and property examples).
+
+    clause_examples adds the same request as at verifier level 2 (prompts.CLAUSE_EXAMPLES): one invalid
+    example per bullet point and the "value left out" examples, which clause_problems then requires."""
     rules = ", ".join(str(n) for n in rule_numbers(difficulty, rules))
-    return (INSTRUCTIONS_V1.format(rules=rules) + (INSTRUCTIONS_V2 if version == "v2" else ""))
+    return (INSTRUCTIONS_V1.format(rules=rules) + (INSTRUCTIONS_V2 if version == "v2" else "")
+            + (CLAUSE_EXAMPLES if clause_examples else ""))
 
 
 INSTRUCTIONS_V1 = """
@@ -77,10 +83,12 @@ self-contained Turtle that declares every prefix it uses.
 """
 
 
-def output_format(difficulty, rules=None):
+def output_format(difficulty, rules=None, clause_examples=False):
     """Output section for self-test mode: ontology, SHACL and the self-tests, no mapping."""
     numbers = rule_numbers(difficulty, rules)
     first = numbers[0]
+    more = ("; then the extra examples asked for above, each under its own heading such as "
+            "\"#### Rule 5 invalid (clause 3)\"") if clause_examples else ""
     return f"""Reply with exactly these three sections and nothing else:
 ### ONTOLOGY
 ```turtle
@@ -99,13 +107,14 @@ def output_format(difficulty, rules=None):
 ```turtle
 ...
 ```
-(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in numbers)})"""
+(one "valid" and one "invalid" block for every rule: {", ".join(str(n) for n in numbers)}{more})"""
 
 
 # ------------------------------------------------------------------ reading the reply
 
 def parse_tests(text, difficulty, rules=None):
-    """-> (tests, problems). tests: [{"rule": 3, "valid": True, "turtle": "..."}]."""
+    """-> (tests, problems). tests: [{"rule": 3, "valid": True, "label": "clause 2", "turtle": "..."}];
+    label is what the heading says after valid / invalid ("" for a plain heading)."""
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
     heads = list(_TEST_HEAD.finditer(text))
     tests = []
@@ -114,7 +123,7 @@ def parse_tests(text, difficulty, rules=None):
         fence = _FENCE.search(text[head.end():end])
         if fence and fence.group(1).strip():
             tests.append({"rule": int(head.group(1)), "valid": head.group(2).lower() == "valid",
-                          "turtle": fence.group(1).strip()})
+                          "label": head.group(3).strip(" -:()"), "turtle": fence.group(1).strip()})
     problems = []
     for rule in rule_numbers(difficulty, rules):
         for valid in (True, False):
@@ -122,6 +131,26 @@ def parse_tests(text, difficulty, rules=None):
                 problems.append(f"The TESTS section has no {'valid' if valid else 'invalid'} example for Rule {rule} "
                                 f"(heading \"#### Rule {rule} {'valid' if valid else 'invalid'}\" followed by a ```turtle block).")
     return tests, problems
+
+
+def clause_problems(tests, rules_text, difficulty):
+    """[gate] clause_examples: the clause and "value left out" examples that are missing, by the same rule as
+    at verifier level 2 (prompts.clause_example_problems; read from the rules text, no gold knowledge)."""
+    examples = Examples()
+    for t in tests:
+        key = (t["rule"], "valid" if t["valid"] else "invalid")
+        if key not in examples:
+            examples[key] = t["turtle"]
+        else:
+            examples.extra.append((*key, t.get("label", ""), t["turtle"]))
+    return clause_example_problems(examples, rules_text, CLAUSE_RULES[difficulty])
+
+
+def gate_options(status):
+    """The technical checks a self-gate bundle was accepted with (status.json), as self_gate() arguments, so
+    that the decision and the revisions in Loop 2 check it the same way. Older bundles: the old checks."""
+    return {"query_prefixes": status.get("query_prefixes") or "strict",
+            "sparql_focus": bool(status.get("sparql_focus"))}
 
 
 # ------------------------------------------------------------------ the gate
@@ -188,7 +217,8 @@ def rules_of_result(shapes, report, result):
 
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
-              syntax_only=False, own_mutations=False, rules=None, dual=None, smoke_run=0, smoke_seed=0):
+              syntax_only=False, own_mutations=False, rules=None, dual=None, smoke_run=0, smoke_seed=0,
+              query_prefixes="strict", sparql_focus=False):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
@@ -200,6 +230,10 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     graphs are generated from the LLM's OWN ontology (own_worlds.random_world, no gold knowledge) and
     validated with the LLM's SHACL. The shapes only have to run without a pySHACL error; whether the
     samples conform is not looked at, so nothing is said about the rules.
+
+    query_prefixes, sparql_focus ([gate], same technical checks as verifier level 2 when set to "file" and
+    true): "file" also accepts query prefixes bound by the SHACL file's @prefix lines ("strict", the default,
+    does not); sparql_focus rejects queries that never use $this or leak a variable into a subquery.
 
     dual (method 7, [gate] dual_encoding): {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"};
     after every other step passed, a second encoding of the rules votes against the SHACL (dual_encoding.py).
@@ -252,9 +286,14 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     if unknown:
         return finish("shacl_terms", ["The SHACL uses terms your ontology does not define: "
                                       + ", ".join(":" + u for u in unknown) + "."])
-    bad_queries = sparql_syntax_problems(shapes, ns, True)
+    bad_queries = sparql_syntax_problems(shapes, ns, "file" if query_prefixes == "file" else True)
     if bad_queries:
         return finish("sparql_syntax", [f"Invalid SPARQL in {b['shape']}: {b['error']}" for b in bad_queries])
+    if sparql_focus:
+        unfocused = sparql_focus_problems(shapes, ns)
+        if unfocused:
+            return finish("sparql_focus", [f"SPARQL in {b['shape']}{' (Rule ' + b['rule'] + ')' if b['rule'] else ''}: "
+                                           f"{b['problem']}." for b in unfocused])
     if meta_shacl:
         from pyshacl import validate
         try:
@@ -292,7 +331,8 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         key = f"R{test['rule']}"
         if key not in report["verdicts"]:
             continue
-        detail = {"rule": test["rule"], "valid": test["valid"], "turtle": test["turtle"]}
+        detail = {"rule": test["rule"], "valid": test["valid"], "label": test.get("label", ""),
+                  "turtle": test["turtle"]}
         try:
             data = Graph().parse(data=prefixes + "\n" + test["turtle"], format="turtle")
         except Exception as e:
@@ -460,7 +500,8 @@ def build_feedback(report):
                  "is wrong compared with the rules text, and fix that one.")
     for n, d in enumerate([d for d in report["details"] if d["verdict"] != "OK"], start=1):
         kind = "valid" if d["valid"] else "invalid"
-        lines += ["", f"{n}. Rule {d['rule']}, your {kind} example: {d['verdict']}."]
+        label = f" ({d['label']})" if d.get("label") else ""
+        lines += ["", f"{n}. Rule {d['rule']}, your {kind} example{label}: {d['verdict']}."]
         if d["verdict"] == "TOO STRICT":
             lines.append("   Your SHACL rejects this example although you wrote that it follows every rule:")
         elif d["verdict"] == "MISSING":

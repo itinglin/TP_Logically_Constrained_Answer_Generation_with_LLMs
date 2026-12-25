@@ -114,6 +114,9 @@ def load_config(path):
     for k in ("level", "audit_level3"):
         if k in cfg.get("run", {}):
             raise ValueError(f"{path}: '{k}' belongs under [gate], not [run]")
+    # self / syntax gate: "strict" unless the config says otherwise (conditions A, C and G1 ran that way)
+    g["self_query_prefixes"] = g.get("query_prefixes", "strict")
+    g.setdefault("sparql_focus", False)   # self / syntax gate: also run the $this / subquery check of the gold path
     g.setdefault("query_prefixes", "file")   # "strict": queries declare their prefixes; "file": @prefix lines count too
     if g.get("query_prefixes", "file") not in ("strict", "file"):
         raise ValueError(f"{path}: [gate] query_prefixes must be \"strict\" or \"file\"")
@@ -223,8 +226,11 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     spec_stats = {}                              # round -> SPEC statistics (rules, templates, escape hatch)
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
-                                    extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1")),
-                                    output=self_gate.output_format(difficulty), rule9_shape=True,
+                                    extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1"),
+                                                                 clause_examples=bool(g.get("clause_examples"))),
+                                    output=self_gate.output_format(difficulty,
+                                                                   clause_examples=bool(g.get("clause_examples"))),
+                                    rule9_shape=True,
                                     prompt_version=run.get("prompt_version", "v1"), generation=generation)
     elif syntax_mode:   # no mapping from call A and no tests: only ### ONTOLOGY and ### SHACL
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
@@ -236,6 +242,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                     clause_examples=bool(g.get("clause_examples")) and g.get("level", 3) == 2)
     (out_dir / "prompt_system.txt").write_text(system, encoding="utf-8")
     jobs = g["jobs"] or max(1, (os.cpu_count() or 2) - 1)
+    technical = {"query_prefixes": g.get("self_query_prefixes", "strict"), "sparql_focus": bool(g.get("sparql_focus"))}
 
     base = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     messages = list(base)
@@ -284,6 +291,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         if self_mode:
             if not problems:
                 tests, problems = self_gate.parse_tests(reply, difficulty)
+                if g.get("clause_examples") and not problems:
+                    problems = self_gate.clause_problems(tests, rules_text, difficulty)
         report = None
         same = not problems and previous_sections is not None and \
             (sections["ontology"], sections["shacl"]) == previous_sections
@@ -337,7 +346,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                                  syntax_only=syntax_mode,
                                                  own_mutations=bool(g.get("own_mutations")), dual=dual,
                                                  smoke_run=int(g.get("smoke_run", 0)) if syntax_mode else 0,
-                                                 smoke_seed=g["seed_base"] + 100 * round_no)
+                                                 smoke_seed=g["seed_base"] + 100 * round_no, **technical)
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
@@ -446,7 +455,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     if generation in compile_spec.GENERATIONS:   # methods 5 / 6: the SHACL is compiled; how often the escape hatch was used
         status["generation"] = generation
         status["spec_stats"] = spec_stats.get(status["from_round"]) if last_files else None
-    if not (self_mode or syntax_mode):   # the verifier levels belong to the gold-gate path
+    if self_mode or syntax_mode:   # loop1_decision.py and Loop 2 re-check the bundle with the same settings
+        status.update(technical)
+    else:   # the verifier levels belong to the gold-gate path
         status["verifier_level"] = g.get("level", 3)
     # level 2: always scored afterwards by our battery; level 1: only with audit_level3 = true.
     # The score is never sent to the LLM and does not change the outcome.
@@ -466,7 +477,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
 
 def tests_markdown(tests):
     """The self-tests of one reply as Markdown (kept with the result for later inspection)."""
-    blocks = [f"#### Rule {t['rule']} {'valid' if t['valid'] else 'invalid'}\n```turtle\n{t['turtle']}\n```"
+    blocks = [f"#### Rule {t['rule']} {'valid' if t['valid'] else 'invalid'}"
+              + (f" ({t['label']})" if t.get("label") else "") + f"\n```turtle\n{t['turtle']}\n```"
               for t in tests or []]
     return "\n\n".join(blocks) + "\n" if blocks else None
 

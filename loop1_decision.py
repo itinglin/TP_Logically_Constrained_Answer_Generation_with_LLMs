@@ -94,7 +94,7 @@ def decide(run, min_rules_ok):
                                             status["difficulty"])
     report = self_gate.self_gate(run / "Ontology.ttl", (run / "SHACL.ttl").read_text(encoding="utf-8"), tests,
                                  status["difficulty"], log=lambda *_: None,
-                                 own_mutations=bool(status.get("own_mutations")))
+                                 own_mutations=bool(status.get("own_mutations")), **self_gate.gate_options(status))
     verdicts = report["verdicts"]
     rules_ok = sum(v == "OK" for v in verdicts.values())
     if status.get("verified") is True and report["passed"]:

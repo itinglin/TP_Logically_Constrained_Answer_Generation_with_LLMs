@@ -8,6 +8,11 @@
 #   D  verifier level 2, prompt v2
 #   F  as D, the LLM writes a SPEC + rule queries, compile_spec.py writes the SHACL (method 5)
 #   G  as D, the LLM writes a SPEC + template calls (method 6)   e.g. CONDITIONS="F G" bash run_action_plan.sh
+#   DS / JS  as D / J (owl2shacl + clause examples), but with the self gate: no concept list and no mapping
+#
+# Free naming without a mapping in Loop 1 (self gate): after the loop, call C (MAPPING_MODEL) writes
+# final/mapping_<model>.json for the gold score only. Loop 2 does not read that file, and the published
+# bundle (loop1_self_dir) never contains it.
 #
 # Usage (repo root, MAKI_API_KEY set):
 #   bash run_action_plan.sh                    # all conditions, then scoring + summary
@@ -25,6 +30,7 @@ MODELS="${MODELS:-maki-chat qwen3.8-27b qwen3.8-27b-short qwen3.8-27b-thinking}"
 TAG="${TAG:-plan_$(date +%Y%m%d_%H%M)}"
 NAMING="${NAMING:-}"               # "free" to override the configs' fixed naming
 DIFFICULTIES="${DIFFICULTIES:-}"   # e.g. "Easy Medium" to override the configs' Hard
+MAPPING_MODEL="${MAPPING_MODEL:-qwen3.5-122b}"   # call C, scoring of free-naming runs without a mapping.json
 EXTRA=()
 [ -n "$NAMING" ] && EXTRA+=(--naming "$NAMING")
 [ -n "$DIFFICULTIES" ] && EXTRA+=(--difficulties $DIFFICULTIES)
@@ -62,6 +68,12 @@ for c in $CONDITIONS; do
       MAP=()   # free naming: score through call A's own mapping (gold term -> its term)
       if grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null && [ -f "$bundle/mapping.json" ]; then
         MAP=(--mapping "$bundle/mapping.json")
+      elif grep -q '"naming": "free"' "$bundle/status.json" 2>/dev/null; then
+        CALLC="$bundle/mapping_$MAPPING_MODEL.json"
+        [ -f "$CALLC" ] || (cd "$ROOT" && "$PY" -m loop_pipeline.answer_loop.mapping_call --bundle "$bundle" \
+          --model "$MAPPING_MODEL" --out "$CALLC" < /dev/null) >> "$LOGS/mapping.log" 2>&1 || true
+        if [ ! -f "$CALLC" ]; then echo "no mapping, not scored: $bundle" >> "$LOGS/score.log"; continue; fi
+        MAP=(--mapping "$CALLC")
       fi
       "$PY" "$SHAPES/evaluate_shapes.py" --bundle "$bundle" ${MAP[@]+"${MAP[@]}"} >> "$LOGS/score.log" 2>&1 \
         || echo "scoring failed: $bundle" >> "$LOGS/score.log"
