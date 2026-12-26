@@ -8,6 +8,7 @@ import run_pipeline
 from Problem_instance_generator import generate_heldout_set as gh
 from Problem_instance_generator import add_harder_batch as hb
 from Problem_instance_generator import generate_hardest as gx
+from Problem_instance_generator import generate_final_set as gf
 from Problem_instance_generator.generate_hard_holdout import content_key, known_instances
 from Problem_instance_generator.generate_instances import generate_dataset, label, generate_instance, load_csv
 from Problem_instance_generator.render_problem_texts import RENDERERS, render_all, text_path
@@ -146,3 +147,40 @@ def test_runner_rejects_wordings_outside_the_heldout_set():
     args = parser.parse_args(["--dataset", "heldout", "--variant", "csv", "--all-cases"])
     with pytest.raises(SystemExit):
         runner.prepare(args, parser, "python")
+
+
+# ---------------------------------------------------------------- final set (pipeline test plan, 2026-12-26)
+
+FINAL = DATASETS["final"]
+
+
+def test_final_set_is_two_thirds_solvable_and_disjoint_from_every_earlier_instance():
+    rows = load_csv(FINAL["source"])
+    assert [r["case_id"] for r in rows] == [f"fi_{i:03d}" for i in range(1, 43)]
+    for tier, number, solvable in (("Hard", 15, 10), ("Hardest", 27, 18)):
+        part = [r for r in rows if r["tier"] == tier]
+        assert len(part) == number and sum(r["solvable"] for r in part) == solvable
+        assert all(r["passes_precheck"] and r["difficulty"] == "Hard" for r in part)
+    seeds, contents = known_instances(gf.EARLIER_FILES)
+    assert not {r["seed"] for r in rows} & seeds
+    assert not {content_key(r) for r in rows} & contents
+
+
+def test_final_texts_are_committed_audited_and_contain_facts_only(tmp_path):
+    report = audit(FINAL["problem_sets"], FINAL["source"], FINAL["variants"])
+    assert report["passed"] and report["base_cases"] == 42 and report["solvable"] == 28, report
+    render_all(FINAL["source"], tmp_path, FINAL["variants"])
+    written = sorted(tmp_path.rglob("*.txt"))
+    assert len(written) == 84
+    for path in written:
+        text = (FINAL["problem_sets"] / path.relative_to(tmp_path)).read_text(encoding="utf-8")
+        assert text.splitlines() == path.read_text(encoding="utf-8").splitlines()
+        assert "solvable" not in text.lower() and "solution" not in text.lower()
+
+
+def test_loader_reads_the_final_set():
+    assert resolve_dataset(["fi_001"]) == "final"
+    cases = ProblemCase.load("Hard", ["fi_001", "fi_042"], ("pv1", "pv3b"), RULES)
+    assert [c.label for c in cases] == ["fi_001_pv1", "fi_001_pv3b", "fi_042_pv1", "fi_042_pv3b"]
+    with pytest.raises(ValueError, match="Do not mix"):
+        resolve_dataset(["ho_001", "fi_001"])

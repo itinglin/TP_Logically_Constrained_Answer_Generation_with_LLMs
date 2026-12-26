@@ -8,6 +8,7 @@
 #   D  verifier level 2, prompt v2
 #   F  as D, the LLM writes a SPEC + rule queries, compile_spec.py writes the SHACL (method 5)
 #   G  as D, the LLM writes a SPEC + template calls (method 6)   e.g. CONDITIONS="F G" bash run_action_plan.sh
+#   JN  J with the syntax check only
 #   DS / JS  as D / J (owl2shacl + clause examples), but with the self gate: no concept list and no mapping
 #
 # Free naming without a mapping in Loop 1 (self gate): after the loop, call C (MAPPING_MODEL) writes
@@ -34,9 +35,12 @@ MAPPING_MODEL="${MAPPING_MODEL:-qwen3.5-122b}"   # call C, scoring of free-namin
 SCORE_ARGS="${SCORE_ARGS:-}"       # e.g. --behaviour-only: ontology differences are listed, the SHACL is still tested
 SCORE_JOBS="${SCORE_JOBS:-1}"      # bundles scored at the same time
 LOOP1_ROOT="${LOOP1_ROOT:-}"       # publish the bundles under this folder of "Shape synthesis loop"
+REPEATS="${REPEATS:-}"             # runs per model, to override the configs' 3
+PARALLEL_MODELS="${PARALLEL_MODELS:-99}"   # models running at the same time (default: all)
 EXTRA=()
 [ -n "$LOOP1_ROOT" ] && EXTRA+=(--loop1-root "$LOOP1_ROOT")
 [ -n "$NAMING" ] && EXTRA+=(--naming "$NAMING")
+[ -n "$REPEATS" ] && EXTRA+=(--repeats "$REPEATS")
 [ -n "$DIFFICULTIES" ] && EXTRA+=(--difficulties $DIFFICULTIES)
 LOGS="$ROOT/logs/action_plan/$TAG"
 mkdir -p "$LOGS"
@@ -58,8 +62,12 @@ if [ -z "${SCORE_ONLY:-}" ]; then
       (cd "$SHAPES" && "$PY" shape_loop.py "$cfg" --models "$m" --tag "${TAG}_${c}_${m}" \
         --note "action plan condition $c" ${EXTRA[@]+"${EXTRA[@]}"} > "$LOGS/${c}_${m}.log" 2>&1) &
       pids+=($!)
+      if [ "${#pids[@]}" -ge "$PARALLEL_MODELS" ]; then   # this group first, then the next models
+        for p in "${pids[@]}"; do wait "$p" || echo "a model run of condition $c failed (see $LOGS)"; done
+        pids=()
+      fi
     done
-    for p in "${pids[@]}"; do wait "$p" || echo "a model run of condition $c failed (see $LOGS)"; done
+    for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || echo "a model run of condition $c failed (see $LOGS)"; done
   done
 fi
 

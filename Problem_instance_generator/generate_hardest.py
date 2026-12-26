@@ -42,10 +42,12 @@ PILOT_SEED, HELDOUT_SEED, SHUFFLE_SEED = 5001, 6001, 6002
 MAX_STEPS = 200_000
 
 
-def generate_tier(tier, number, rng, known_seeds, known_contents, max_attempts=200_000):
-    """Like generate_heldout_set.generate_tier (half solvable, unsolvable ones pass the pre-check, nothing
-    reused), but instances the solver cannot label within MAX_STEPS are skipped."""
-    wanted = {True: number - number // 2, False: number // 2}
+def generate_tier(tier, number, rng, known_seeds, known_contents, max_attempts=200_000, solvable_count=None):
+    """Like generate_heldout_set.generate_tier (unsolvable ones pass the pre-check, nothing reused), but
+    instances the solver cannot label within MAX_STEPS are skipped. solvable_count: default half."""
+    if solvable_count is None:
+        solvable_count = number - number // 2
+    wanted = {True: solvable_count, False: number - solvable_count}
     found = {True: [], False: []}
     for _ in range(max_attempts):
         if all(len(found[k]) >= wanted[k] for k in wanted):

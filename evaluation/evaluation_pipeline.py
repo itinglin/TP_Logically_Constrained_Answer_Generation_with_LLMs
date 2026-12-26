@@ -476,8 +476,11 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
                     if "revisions" not in p.relative_to(source).parts})
     if not paths:
         raise ValueError("No saved result.json files were found")
-    tier_path = source / "Problem_instance_generator/generated_data/heldout_instances.csv"
-    tiers = {r["case_id"]: r.get("tier", r["difficulty"]) for r in csv.DictReader(tier_path.open())} if tier_path.exists() else {}
+    tiers = {}
+    for name in ("heldout", "final"):
+        tier_path = source / f"Problem_instance_generator/generated_data/{name}_instances.csv"
+        if tier_path.exists():
+            tiers.update({r["case_id"]: r.get("tier", r["difficulty"]) for r in csv.DictReader(tier_path.open())})
     details = (output / "gold_details.jsonl").open("w", encoding="utf-8")
     try:
         for index, path in enumerate(paths):
@@ -492,7 +495,7 @@ def evaluate(source, result_roots, output, registry, reuse_gold=None):
             heldout = meta["case_id"].startswith("ho_")
             family = ("gold_upper_bound" if meta.get("prompt_ontology") == "gold" or meta.get("shape_model") == "gold"
                       else "J_mapping_first" if episode.startswith("loop_pipeline/results_bundle/") else "legacy")
-            shared.update(problem_dataset="heldout" if heldout else "legacy", problem_tier=tiers.get(meta["case_id"], meta["difficulty"]),
+            shared.update(problem_dataset="heldout" if heldout else "final" if meta["case_id"].startswith("fi_") else "legacy", problem_tier=tiers.get(meta["case_id"], meta["difficulty"]),
                           experiment_family=family, answer_content=meta.get("answer_content", "full_graph"))
             if heldout:
                 shared["condition"] += f"|family={family}|check={meta.get('check')}|prompt_ontology={meta.get('prompt_ontology')}"

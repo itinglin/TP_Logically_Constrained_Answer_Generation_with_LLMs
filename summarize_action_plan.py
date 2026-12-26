@@ -23,7 +23,8 @@ CONDITIONS = {"A": "self gate, prompt v1", "B": "level 2, prompt v1",
               "E": "level 2, OWL axioms + owl2shacl", "F": "level 2, JSON spec + compiler",
               "G": "level 2, spec + templates", "H": "level 2, v2 + own mutations + dual encoding",
               "I": "D + clause examples", "J": "E (owl2shacl) + clause examples",
-              "DS": "D with the self gate", "JS": "J with the self gate"}
+              "DS": "D with the self gate", "JS": "J with the self gate",
+              "JN": "J with the syntax gate"}
 
 
 def runs(tag):

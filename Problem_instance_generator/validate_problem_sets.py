@@ -39,8 +39,11 @@ DATASETS = {
     # pilot: throw-away problems to choose the size of a new tier before it is drawn for the held-out set
     "pilot": {"source": ROOT / "Problem_instance_generator/generated_data/pilot_instances.csv",
               "problem_sets": ROOT / "Problem Sets Pilot", "variants": ("pv1", "pv2a", "pv3b")},
+    # final: the problems of the pipeline test plan (generate_final_set.py), two thirds solvable
+    "final": {"source": ROOT / "Problem_instance_generator/generated_data/final_instances.csv",
+              "problem_sets": ROOT / "Problem Sets Final", "variants": ("pv1", "pv3b")},
 }
-CASE_ID = r"(?:hard|ho|pi)_\d{3}"
+CASE_ID = r"(?:hard|ho|pi|fi)_\d{3}"
 
 
 def require(condition, message):
