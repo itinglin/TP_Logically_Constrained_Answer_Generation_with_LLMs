@@ -8,7 +8,7 @@
     python run_test_plan.py 5                # Loop 2 (also 6, 7 and 8)
     python run_test_plan.py score 5          # gold scores, only after every answer of that test is written
     --dry-run    print what would run, call nothing
-    --models     only these models
+    --models     only these models (also for pick, if test 1 ran with only some models)
     --workers N  problems at the same time per model (default 2)
     --attempts N how often a run may start in total (default 2). A run that you interrupt counts as one attempt.
 
@@ -116,9 +116,9 @@ def accepted(folder):
     return folder is not None and read(folder / "status.json").get("verified") is True
 
 
-def pick():
+def pick(models=MAIN):
     """The first test 1 run (core models first, in the order of MAIN) that its gate and the gold check both accept."""
-    for model in MAIN:
+    for model in (m for m in MAIN if m in models):
         for folder in filter(accepted, test1_runs(model)):
             evaluation = folder / "evaluation" / "evaluation.json"
             if evaluation.is_file() and read(evaluation).get("gold_gate_passed"):
@@ -285,7 +285,7 @@ def main(argv=None):
     if (args.step == "score") != (args.test is not None):
         parser.error("use 'score TEST', and a second test only with score")
     if args.step == "pick":
-        folder = pick()
+        folder = pick(args.models or MAIN)
         print(folder)
         if not args.dry_run:
             if PICKED.is_file() and read(PICKED)["shapes"] != str(folder.relative_to(ROOT)):

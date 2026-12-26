@@ -107,3 +107,10 @@ def test_attempts_option_allows_another_start(monkeypatch):
     seen = []
     assert tp.main(["1", "--dry-run"]) == 0 and tp.main(["1", "--dry-run", "--attempts", "3"]) == 0
     assert seen == [2, 3]
+
+
+def test_pick_with_only_some_models_ignores_the_others(runs, monkeypatch):
+    monkeypatch.setattr(tp, "MAIN", ("qwen3.8-27b", "maki-chat"))   # the first one has no test 1 runs
+    with pytest.raises(SystemExit):
+        tp.pick()
+    assert tp.pick(["maki-chat"]) == runs[2]
