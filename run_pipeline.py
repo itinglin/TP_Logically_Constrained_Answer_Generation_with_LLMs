@@ -124,8 +124,8 @@ def load(path):
             raise ConfigError("[loop2] revision = true (C+R) needs show_shacl = true")
         if mode == "loop2" and loop2["model"] in (None, "same"):
             raise ConfigError("run = \"loop2\" needs [loop2] model = \"<answering model>\"")
-        if loop2.get("dataset") not in (None, "dev", "heldout", "pilot"):
-            raise ConfigError("[loop2] dataset must be \"dev\", \"heldout\" or \"pilot\"")
+        if loop2.get("dataset") not in (None, "dev", "heldout", "pilot", "final"):
+            raise ConfigError("[loop2] dataset must be \"dev\", \"heldout\", \"pilot\" or \"final\"")
         cases = loop2["cases"]
         if not isinstance(cases, list):
             raise ConfigError("[loop2] cases must be a list ([] = all cases)")
