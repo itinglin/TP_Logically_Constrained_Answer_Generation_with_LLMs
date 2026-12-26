@@ -99,3 +99,11 @@ def test_a_lost_loop1_run_is_repeated_once(tmp_path, monkeypatch):
     assert calls == [("maki-chat", "5"), ("maki-chat", "1")]
     assert len(tp.test1_runs("maki-chat")) == 5 and None not in tp.test1_runs("maki-chat")
     assert tp.run_loop1("1", ["maki-chat"], 6, False) and len(calls) == 2
+
+
+def test_attempts_option_allows_another_start(monkeypatch):
+    monkeypatch.setattr(tp, "ATTEMPTS", tp.ATTEMPTS)   # restored after the test
+    monkeypatch.setattr(tp, "run_loop1", lambda *a: seen.append(tp.ATTEMPTS) or True)
+    seen = []
+    assert tp.main(["1", "--dry-run"]) == 0 and tp.main(["1", "--dry-run", "--attempts", "3"]) == 0
+    assert seen == [2, 3]

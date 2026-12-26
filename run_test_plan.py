@@ -10,6 +10,7 @@
     --dry-run    print what would run, call nothing
     --models     only these models
     --workers N  problems at the same time per model (default 2)
+    --attempts N how often a run may start in total (default 2). A run that you interrupt counts as one attempt.
 
 Loop 1 tests go through run_action_plan.sh, which also scores them. A run lost to a failed LLM call is repeated once. Loop 2 tests run one process per problem and
 wording into loop_pipeline/results_test_plan/<setup>/<model>/<Loop 1 run>/. Starting a test again runs only what is
@@ -270,14 +271,17 @@ def score(test, models, dry_run):
 
 
 def main(argv=None):
+    global ATTEMPTS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step", choices=[*LOOP1_TESTS, *LOOP2_TESTS, "pick", "score"])
     parser.add_argument("test", nargs="?", choices=list(LOOP2_TESTS), help="for score")
     parser.add_argument("--models", nargs="+", choices=MAIN + OUT)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--parallel-models", type=int, default=6, help="Loop 1: models at the same time")
+    parser.add_argument("--attempts", type=int, default=ATTEMPTS)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    ATTEMPTS = args.attempts
     if (args.step == "score") != (args.test is not None):
         parser.error("use 'score TEST', and a second test only with score")
     if args.step == "pick":
