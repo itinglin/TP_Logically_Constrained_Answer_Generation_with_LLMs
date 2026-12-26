@@ -38,12 +38,12 @@ SHAPES = ROOT / "Shape synthesis loop"
 RESULTS = ROOT / "loop_pipeline" / "results_test_plan"
 PICKED = RESULTS / "shared_shapes.json"
 CORE = ("maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.5-122b", "gemma4-26b", "llama-3.3-70b")
-WIDER = ("qwen3.8-27b-short", "qwen4-35b", "qwen3.6-36b-thinking", "qwen3.5-122b-thinking",
+WIDER = ("qwen3.8-27b-short", "qwen4-35b", "qwen3.6-36b", "qwen3.6-36b-thinking", "qwen3.5-122b-thinking",
          "gemma4-12b", "ministral-3-14b", "minicpm5-2b")
 MAIN = CORE + WIDER
-# Not in the main tests after test 0: fewer than three of five answers readable / no SHACL within the token limit.
-OUT = ("qwen3.6-36b", "gemma4-26b-thinking")
-MAPPING_MODEL = "qwen3.5-122b"        # call C, for scoring only
+# Not in the main tests after test 0: used the whole token limit on thinking and wrote no SHACL.
+OUT = ("gemma4-26b-thinking",)
+MAPPING_MODEL = "qwen3.8-27b-thinking"   # call C, for scoring only
 VERBALIZER = "qwen3.8-27b-thinking"   # test 6: rewrites the raw SHACL report in plain English
 REPEATS = 5
 # Without a limit MAKI stops every reply at 16384 tokens; thinking models then often end before they answer (test 0).

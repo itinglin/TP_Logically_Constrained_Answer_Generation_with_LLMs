@@ -36,7 +36,7 @@ SCORE_ARGS="${SCORE_ARGS:-}"       # e.g. --behaviour-only: ontology differences
 SCORE_JOBS="${SCORE_JOBS:-1}"      # bundles scored at the same time
 LOOP1_ROOT="${LOOP1_ROOT:-}"       # publish the bundles under this folder of "Shape synthesis loop"
 REPEATS="${REPEATS:-}"             # runs per model, to override the configs' 3
-MAX_TOKENS="${MAX_TOKENS:-}"       # completion token limit per reply (default: the configs' value, none sent)
+MAX_TOKENS="${MAX_TOKENS:-}"       # completion token limit per reply, also for call C (default: the configs' value, none sent)
 PARALLEL_MODELS="${PARALLEL_MODELS:-99}"   # models running at the same time (default: all)
 EXTRA=()
 [ -n "$LOOP1_ROOT" ] && EXTRA+=(--loop1-root "$LOOP1_ROOT")
@@ -84,7 +84,7 @@ score_one() {
     else   # call C, completed from the model's own ontology (align_mapping.py -> mapping_checked.json)
       CALLC="$bundle/mapping_$MAPPING_MODEL.json"
       [ -f "$CALLC" ] || (cd "$ROOT" && "$PY" -m loop_pipeline.answer_loop.mapping_call --bundle "$bundle" \
-        --model "$MAPPING_MODEL" --out "$CALLC" < /dev/null) >> "$LOGS/mapping.log" 2>&1 || true
+        --model "$MAPPING_MODEL" --out "$CALLC" ${MAX_TOKENS:+--max-tokens "$MAX_TOKENS"} < /dev/null) >> "$LOGS/mapping.log" 2>&1 || true
       if [ ! -f "$CALLC" ]; then echo "no mapping, not scored: $bundle" >> "$LOGS/score.log"; return 0; fi
       echo "$bundle: $("$PY" "$ROOT/align_mapping.py" --bundle "$bundle" --mapping "$(basename "$CALLC")")" >> "$LOGS/align.log" 2>&1
       MAP=(--mapping "$bundle/mapping_checked.json")
@@ -94,7 +94,7 @@ score_one() {
     || echo "scoring failed: $bundle" >> "$LOGS/score.log"
 }
 export -f score_one
-export ROOT SHAPES PY LOGS MAPPING_MODEL SCORE_ARGS
+export ROOT SHAPES PY LOGS MAPPING_MODEL SCORE_ARGS MAX_TOKENS
 for c in $CONDITIONS; do
   for exp in "$SHAPES"/results/*_"${TAG}_${c}"_*; do
     [ -d "$exp" ] && find "$exp" -type d -name final -print0
