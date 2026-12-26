@@ -176,6 +176,22 @@ def test_align_mapping_covers_one_size_class_and_a_separate_normal_shelf():
     assert ":shelfSize :Plain" in text and ":bookSize :Normal" in text
 
 
+def test_align_mapping_covers_separate_values_for_books_and_shelves():
+    from rdflib import Graph
+    from align_mapping import align
+    props = {"bookSize": "bookSize", "shelfSize": "shelfSize"}
+    onto = Graph().parse(data="@prefix : <http://x#> . :bookSize a :P . :shelfSize a :P .", format="turtle")
+    shapes = Graph().parse(format="turtle", data="@prefix : <http://x#> . @prefix sh: <http://www.w3.org/ns/shacl#> .\n"
+                           ":A sh:property [ sh:path :bookSize ; sh:in ( :BookNormal :BookLarge ) ] .\n"
+                           ":B sh:property [ sh:path :shelfSize ; sh:in ( :ShelfNormal :ShelfOversized ) ] .")
+    none = align({"namespace": "http://x#", "terms": props, "missing": ["Normal", "Large", "Oversized"]}, onto, shapes)
+    assert none["missing"] == [] and none["terms"]["Large"] == "BookLarge" and none["terms"]["Normal"] == "BookNormal"
+    assert none["terms"]["Oversized"] == "ShelfOversized" and none["values"] == {"shelfSize": {"Normal": "ShelfNormal"}}
+    shelf = align({"namespace": "http://x#", "missing": [], "terms": {
+        **props, "Normal": "ShelfNormal", "Large": "BookLarge", "Oversized": "ShelfOversized"}}, onto, shapes)
+    assert shelf["values"] == {"bookSize": {"Normal": "BookNormal"}}
+
+
 def test_scoring_can_test_the_shacl_of_an_ontology_that_differs_from_our_concept_list(tmp_path):
     import shutil
     from evaluate_shapes import evaluate
