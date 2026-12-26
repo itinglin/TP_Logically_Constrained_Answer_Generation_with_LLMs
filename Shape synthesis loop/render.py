@@ -29,7 +29,14 @@ class Variant:
         """A vocabulary not listed in term_mapping.json, e.g. one an LLM produced."""
         v = cls.__new__(cls)
         v.name, v.ns, v.terms, v.ontology_file = name, namespace, dict(terms), ontology_file
+        v.values = {}
         return v
+
+    def value(self, prop, x):
+        """The object x of property prop. values = {prop: {rules term: own term}} is for an ontology that uses
+        different terms for one rules term, e.g. {"shelfSize": {"Normal": "NormalShelf"}}."""
+        own = None if isinstance(x, Lit) else getattr(self, "values", {}).get(prop, {}).get(x)
+        return ":" + own if own else self.term(x)
 
     def term(self, x):
         if isinstance(x, Lit):
@@ -59,7 +66,7 @@ def render_data(answer, problem, variant: Variant, header=""):
         for s, p, o in triples:
             by_subject.setdefault(s, []).append((p, o))
         for s, pos in by_subject.items():
-            body = " ;\n    ".join(f"{variant.term(p)} {variant.term(o)}" for p, o in pos)
+            body = " ;\n    ".join(f"{variant.term(p)} {variant.value(p, o)}" for p, o in pos)
             lines.append(f"{variant.term(s)} {body} .")
         lines.append("")
     return "\n".join(lines)
@@ -70,7 +77,7 @@ def render_triples(triples, variant: Variant):
     by_subject = {}
     for s, p, o in triples:
         by_subject.setdefault(s, []).append((p, o))
-    return [f"{variant.term(s)} " + " ;\n    ".join(f"{variant.term(p)} {variant.term(o)}" for p, o in pos) + " ."
+    return [f"{variant.term(s)} " + " ;\n    ".join(f"{variant.term(p)} {variant.value(p, o)}" for p, o in pos) + " ."
             for s, pos in by_subject.items()]
 
 

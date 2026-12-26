@@ -91,10 +91,11 @@ def decide(run, min_rules_ok):
         return decide_gold_gate(run, status, min_rules_ok)
     tests_file = run / "Tests.md"
     tests, problems = self_gate.parse_tests(tests_file.read_text(encoding="utf-8") if tests_file.is_file() else "",
-                                            status["difficulty"])
+                                            status["difficulty"], rules=self_gate.bundle_rules(status))
     report = self_gate.self_gate(run / "Ontology.ttl", (run / "SHACL.ttl").read_text(encoding="utf-8"), tests,
                                  status["difficulty"], log=lambda *_: None,
-                                 own_mutations=bool(status.get("own_mutations")))
+                                 own_mutations=bool(status.get("own_mutations")), rules=self_gate.bundle_rules(status),
+                                 **self_gate.gate_options(status))
     verdicts = report["verdicts"]
     rules_ok = sum(v == "OK" for v in verdicts.values())
     if status.get("verified") is True and report["passed"]:
@@ -105,7 +106,7 @@ def decide(run, min_rules_ok):
         decision = "blocked"
     result = {"decision": decision, "run": run.name, "model": status.get("model"), "naming": status.get("naming"),
               "loop1_rounds": status.get("rounds"), "failed_stage": report["failed_stage"],
-              "rules_ok": rules_ok, "rules_total": len(self_gate.RULE_NUMBERS[status["difficulty"]]),
+              "rules_ok": rules_ok, "rules_total": len(self_gate.rule_numbers(status["difficulty"], self_gate.bundle_rules(status))),
               "not_ok": {r: v for r, v in verdicts.items() if v != "OK"}, "min_rules_ok": min_rules_ok,
               "trusted_rules": [r for r, v in verdicts.items() if v == "OK"],
               "mutations_not_rejected": [f"{m['property']}:{m['operator']}" for m in report.get("mutations", [])

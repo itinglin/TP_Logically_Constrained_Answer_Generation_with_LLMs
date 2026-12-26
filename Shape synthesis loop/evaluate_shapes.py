@@ -28,7 +28,8 @@ from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
 
 
-def evaluate(bundle, mapping=None, seeds=10, seed0=9000, inference="light", jobs=1, out_dir=None, log=print):
+def evaluate(bundle, mapping=None, seeds=10, seed0=9000, inference="light", jobs=1, out_dir=None, log=print,
+             ontology_check=True):
     """Gold-gate verdicts for one Loop 1 result. Returns a summary dict (also written to evaluation.json)."""
     bundle = Path(bundle)
     status = json.loads((bundle / "status.json").read_text(encoding="utf-8"))
@@ -46,16 +47,18 @@ def evaluate(bundle, mapping=None, seeds=10, seed0=9000, inference="light", jobs
     out_dir = Path(out_dir or bundle / "evaluation")
     out_dir.mkdir(parents=True, exist_ok=True)
     variant = Variant.from_mapping(namespace, terms, str(ontology))
+    if mapping is not None:
+        variant.values = data.get("values") or {}
     report = gate(ontology, shacl, variant, difficulty=difficulty, concepts=concepts, seeds=seeds, seed0=seed0,
                   inference=inference, jobs=jobs, meta_shacl=True, fact_rules=bool(status.get("fact_rules")),
                   require_query_prefixes="file",   # as in Loop 1 (shape_loop default); strict failed the gold reference itself
-                  out_dir=str(out_dir), keep_tests=False, log=log)
+                  out_dir=str(out_dir), keep_tests=False, log=log, ontology_check=ontology_check)
     verdicts = {r: v["verdict"] if isinstance(v, dict) else v for r, v in (report.get("verdicts") or {}).items()}
     summary = {
         "bundle": str(bundle), "mapping": str(mapping) if mapping else None, "model": status.get("model"),
         "difficulty": difficulty, "loop1_gate": status.get("gate", "gold"), "naming": status.get("naming"),
         "gold_gate_passed": report["passed"], "failed_stage": report["failed_stage"],
-        "ontology_problems": report.get("ontology_problems"), "verdicts": verdicts,
+        "ontology_checked": ontology_check, "ontology_problems": report.get("ontology_problems"), "verdicts": verdicts,
         "rules_ok": sum(v == "OK" for v in verdicts.values()), "rules_total": len(verdicts),
         "tests_agree": report.get("agree"), "seeds": report.get("seeds"),
     }
@@ -72,8 +75,12 @@ def main():
     ap.add_argument("--inference", default="light", choices=["light", "rdfs", "none"])
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--out", help="output folder (default: <bundle>/evaluation)")
+    ap.add_argument("--behaviour-only", action="store_true",
+                    help="do not fail the bundle when its ontology differs from our concept list (e.g. one size class "
+                         "instead of two): list the differences and still test the SHACL")
     a = ap.parse_args()
-    summary = evaluate(a.bundle, a.mapping, a.seeds, a.seed0, a.inference, a.jobs, a.out)
+    summary = evaluate(a.bundle, a.mapping, a.seeds, a.seed0, a.inference, a.jobs, a.out,
+                       ontology_check=not a.behaviour_only)
     print(json.dumps({k: summary[k] for k in ("gold_gate_passed", "failed_stage", "rules_ok", "rules_total",
                                               "verdicts")}, indent=2))
 

@@ -266,7 +266,8 @@ class RevisionChecker:
         # a verifier-level-2 bundle has no Rule 9 shape or examples (Rule 3's shapes use the hierarchy)
         level2 = bundle.status.get("verifier_level") == 2 or (tests_file is not None
                                                               and tests_file.name.endswith("_examples.md"))
-        self.rules = ([n for n in self.self_gate.RULE_NUMBERS[self.difficulty] if n != 9] if level2 else None)
+        self.rules = ([n for n in self.self_gate.RULE_NUMBERS[self.difficulty] if n != 9] if level2
+                      else self.self_gate.bundle_rules(bundle.status))   # a self-gate bundle can leave Rule 9 out too
         if tests_file is not None:
             self.tests, problems = self.self_gate.parse_tests(tests_file.read_text(encoding="utf-8"),
                                                               self.difficulty, rules=self.rules)
@@ -428,7 +429,9 @@ class RevisionChecker:
                                                   inference=self.inference, log=lambda *_: None,
                                                   rules=self.rules, syntax_only=syntax_gate,
                                                   smoke_run=self.smoke_run if syntax_gate else 0,
-                                                  smoke_seed=7000 + 100 * number)
+                                                  smoke_seed=7000 + 100 * number,
+                                                  **(self.self_gate.gate_options(self.original.status)
+                                                     if self.original.status.get("gate") in ("self", "syntax") else {}))
                 (directory / f"gate_round{gate_round}.json").write_text(
                     json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
                 entry["verdicts"] = report["verdicts"]

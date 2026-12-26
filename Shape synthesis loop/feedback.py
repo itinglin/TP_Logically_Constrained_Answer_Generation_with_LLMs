@@ -411,8 +411,7 @@ def build_feedback(report, variant, rules_text, max_rules=3):
                          "or use no subquery: SELECT $this WHERE { ... } GROUP BY $this ... HAVING (...).")
         return "\n\n".join(parts) + "\n" + FOOTER
     if stage == "shacl_runtime":
-        return (f"{HEADER}\nValidating with your shapes failed with an error, so they cannot be used:\n"
-                f"{report['runtime_error']}\nCheck your SPARQL queries and shapes. {FOOTER}")
+        return f"{HEADER}\n{report['runtime_feedback']}\n{FOOTER}"
     if stage == "coverage":
         rules = ", ".join(RULE_LABEL[r] for r in report["uncovered_rules"])
         return (f"{HEADER}\nThese rules have no shape: {rules}. Write at least one shape for each of them and mark "
