@@ -38,9 +38,11 @@ SHAPES = ROOT / "Shape synthesis loop"
 RESULTS = ROOT / "loop_pipeline" / "results_test_plan"
 PICKED = RESULTS / "shared_shapes.json"
 CORE = ("maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.5-122b", "gemma4-26b", "llama-3.3-70b")
-WIDER = ("qwen3.8-27b-short", "qwen4-35b", "qwen3.6-36b", "qwen3.6-36b-thinking", "qwen3.5-122b-thinking")
-SMALL = ("gemma4-12b", "ministral-3-14b", "minicpm5-2b")
+WIDER = ("qwen3.8-27b-short", "qwen4-35b", "qwen3.6-36b-thinking", "qwen3.5-122b-thinking",
+         "gemma4-12b", "ministral-3-14b", "minicpm5-2b")
 MAIN = CORE + WIDER
+# Not in the main tests after test 0: fewer than three of five answers readable / no SHACL within the token limit.
+OUT = ("qwen3.6-36b", "gemma4-26b-thinking")
 MAPPING_MODEL = "qwen3.5-122b"        # call C, for scoring only
 VERBALIZER = "qwen3.8-27b-thinking"   # test 6: rewrites the raw SHACL report in plain English
 REPEATS = 5
@@ -53,7 +55,7 @@ PRACTICE_CASES = [(f"pi_{n:03d}", "pv1") for n in range(1, 6)]
 
 # test: [(tag, conditions of run_action_plan.sh, naming, difficulty, models, runs per model)]
 LOOP1_TESTS = {
-    "0-loop1": [("tp0", "JS", "free", "Hard", MAIN + SMALL, 1)],
+    "0-loop1": [("tp0", "JS", "free", "Hard", MAIN + OUT, 1)],
     "1": [("tp1", "JS", "free", "Hard", MAIN, REPEATS)],
     "2": [("tp2", "DS J JN", "free", "Hard", CORE, REPEATS)],
     "3": [("tp3fixed", "JS", "fixed", "Hard", CORE, REPEATS), ("tp3medium", "JS", "free", "Medium", CORE, REPEATS)],
@@ -224,7 +226,7 @@ def run_loop1(test, models, parallel, dry_run):
             settings = {"TAG": tag, "CONDITIONS": condition, "NAMING": naming, "DIFFICULTIES": difficulty,
                         "MODELS": " ".join(chosen), "REPEATS": str(missing), "PARALLEL_MODELS": str(parallel),
                         "LOOP1_ROOT": "Loop1_output_test_plan", "MAPPING_MODEL": MAPPING_MODEL, "PY": sys.executable,
-                        "MAX_TOKENS": str(MAX_TOKENS),
+                        "MAX_TOKENS": str(MAX_TOKENS), "SCORE_JOBS": "2",
                         # The gold check lists ontology differences from our concept list, but still tests the SHACL.
                         "SCORE_ARGS": "--behaviour-only"}
             print(" ".join(f"{k}={v!r}" for k, v in settings.items())
@@ -245,7 +247,7 @@ def run_loop1(test, models, parallel, dry_run):
 def score(test, models, dry_run):
     """rescore_loop2.py for every Loop 1 run used, with the call C mapping written for that run."""
     cases = PRACTICE_CASES if test == "0-loop2" else final_cases()
-    ok = True
+    ok, jobs = True, []
     for setup in LOOP2_TESTS[test]:
         for model in models:
             for label, folder, _ in assignment(test, model, cases):
@@ -260,8 +262,10 @@ def score(test, models, dry_run):
                     continue
                 args = [sys.executable, "rescore_loop2.py", "--results", str(out), "--mapping", str(mapping)]
                 print(" ".join(args[1:]))
-                if not dry_run:
-                    ok &= subprocess.run(args, cwd=ROOT).returncode == 0
+                jobs.append(args)
+    if not dry_run:
+        with ThreadPoolExecutor(2) as pool:
+            ok &= all(list(pool.map(lambda args: subprocess.run(args, cwd=ROOT).returncode == 0, jobs)))
     return ok
 
 
@@ -269,7 +273,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step", choices=[*LOOP1_TESTS, *LOOP2_TESTS, "pick", "score"])
     parser.add_argument("test", nargs="?", choices=list(LOOP2_TESTS), help="for score")
-    parser.add_argument("--models", nargs="+", choices=MAIN + SMALL)
+    parser.add_argument("--models", nargs="+", choices=MAIN + OUT)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--parallel-models", type=int, default=6, help="Loop 1: models at the same time")
     parser.add_argument("--dry-run", action="store_true")
@@ -288,8 +292,8 @@ def main(argv=None):
         raise SystemExit("Set MAKI_API_KEY first")
     test = args.test or args.step
     if test in LOOP1_TESTS:
-        return 0 if run_loop1(test, args.models or MAIN + SMALL, args.parallel_models, args.dry_run) else 1
-    planned = MAIN + SMALL if test == "0-loop2" else CORE if test in ("6", "7") else MAIN
+        return 0 if run_loop1(test, args.models or MAIN + OUT, args.parallel_models, args.dry_run) else 1
+    planned = MAIN + OUT if test == "0-loop2" else CORE if test in ("6", "7") else MAIN
     models = [m for m in planned if m in (args.models or planned)]
     if args.step == "score":
         return 0 if score(test, models, args.dry_run) else 1
