@@ -620,6 +620,7 @@ def main():
     ap.add_argument("--gate", choices=list(GATES),
                     help="override [run] gate: gold judge, self-tests, or syntax only (check 1)")
     ap.add_argument("--repeats", type=int, help="override [run] repeats: independent runs per model and difficulty")
+    ap.add_argument("--max-tokens", type=int, help="override [llm] max_tokens (completion token limit per reply)")
     ap.add_argument("--level", type=int, choices=[1, 2, 3], help="override [gate] level (verifier level)")
     ap.add_argument("--audit-level3", action="store_true", help="level 1: score the final files with the full battery")
     ap.add_argument("--tag", default="shapes", help="short name of the experiment, used in the folder name")
@@ -642,6 +643,8 @@ def main():
         check_gate(run)
     if a.repeats:
         run["repeats"] = a.repeats
+    if a.max_tokens:
+        llm["max_tokens"] = a.max_tokens
     if a.level:
         cfg["gate"]["level"] = a.level
     if a.audit_level3:

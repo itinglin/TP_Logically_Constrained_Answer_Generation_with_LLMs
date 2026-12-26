@@ -70,7 +70,7 @@ def test_every_loop2_command_is_accepted_by_the_runner(tmp_path):
         for module, extra in setups.values():
             argv = tp.command(module, extra, "m", tmp_path, "fi_001", "pv1", tmp_path)[3:]
             args = build_parser("loop1", module == "revision_loop").parse_args(argv)
-            assert args.max_rounds == 5 and args.temperature == 0.7 and args.defer_gold and args.naming == "free"
+            assert args.max_tokens == 32768 and args.max_rounds == 5 and args.temperature == 0.7 and args.defer_gold and args.naming == "free"
             assert args.loop_mapping == ("call_b" if "call_b" in extra else "none")
 
 
@@ -88,6 +88,7 @@ def test_a_lost_loop1_run_is_repeated_once(tmp_path, monkeypatch):
     calls = []
 
     def fake_run(command, cwd, env):   # the first call loses one run, the second one finishes it
+        assert env["SCORE_ARGS"] == "--behaviour-only" and env["MAX_TOKENS"] == "32768"
         calls.append((env["MODELS"], env["REPEATS"]))
         done = int(env["REPEATS"]) - (len(calls) == 1)
         base = tmp_path / f"shapes/results/2026-12-27_090{len(calls)}_tp1_JS_maki-chat/maki-chat/Hard"

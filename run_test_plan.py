@@ -37,13 +37,15 @@ ROOT = Path(__file__).resolve().parent
 SHAPES = ROOT / "Shape synthesis loop"
 RESULTS = ROOT / "loop_pipeline" / "results_test_plan"
 PICKED = RESULTS / "shared_shapes.json"
-CORE = ("maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.5-122b", "gemma4-26b-thinking", "llama-3.3-70b")
+CORE = ("maki-chat", "qwen3.8-27b", "qwen3.8-27b-thinking", "qwen3.5-122b", "gemma4-26b", "llama-3.3-70b")
 WIDER = ("qwen3.8-27b-short", "qwen4-35b", "qwen3.6-36b", "qwen3.6-36b-thinking", "qwen3.5-122b-thinking")
 SMALL = ("gemma4-12b", "ministral-3-14b", "minicpm5-2b")
 MAIN = CORE + WIDER
 MAPPING_MODEL = "qwen3.5-122b"        # call C, for scoring only
 VERBALIZER = "qwen3.8-27b-thinking"   # test 6: rewrites the raw SHACL report in plain English
 REPEATS = 5
+# Without a limit MAKI stops every reply at 16384 tokens; thinking models then often end before they answer (test 0).
+MAX_TOKENS = 32768
 ATTEMPTS = 2
 # Practice shapes for the model check: an earlier verified J run, the same for every model.
 PRACTICE_SHAPES = SHAPES / "Loop1_output_J" / "qwen3.8-27b-thinking" / "free" / "Hard" / "run1"
@@ -150,7 +152,7 @@ def attempts(out, case, wording):
 def command(module, extra, model, folder, case, wording, out):
     return [sys.executable, "-m", f"loop_pipeline.answer_loop.{module}", "--shape-gate", "self", "--naming", "free",
             "--difficulty", "Hard", "--model", model, "--bundle", str(folder), "--case", case, "--variant", wording,
-            "--max-rounds", "5", "--defer-gold", "--output-dir", str(out), *extra]
+            "--max-rounds", "5", "--max-tokens", str(MAX_TOKENS), "--defer-gold", "--output-dir", str(out), *extra]
 
 
 def answer(module, extra, model, folder, case, wording, out):
@@ -221,7 +223,10 @@ def run_loop1(test, models, parallel, dry_run):
             tag, _, naming, difficulty, _, _ = job
             settings = {"TAG": tag, "CONDITIONS": condition, "NAMING": naming, "DIFFICULTIES": difficulty,
                         "MODELS": " ".join(chosen), "REPEATS": str(missing), "PARALLEL_MODELS": str(parallel),
-                        "LOOP1_ROOT": "Loop1_output_test_plan", "MAPPING_MODEL": MAPPING_MODEL, "PY": sys.executable}
+                        "LOOP1_ROOT": "Loop1_output_test_plan", "MAPPING_MODEL": MAPPING_MODEL, "PY": sys.executable,
+                        "MAX_TOKENS": str(MAX_TOKENS),
+                        # The gold check lists ontology differences from our concept list, but still tests the SHACL.
+                        "SCORE_ARGS": "--behaviour-only"}
             print(" ".join(f"{k}={v!r}" for k, v in settings.items())
                   + f" bash run_action_plan.sh   # {len(chosen) * missing} runs")
             if not dry_run:
