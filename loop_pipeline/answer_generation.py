@@ -406,10 +406,20 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if history not in ("full", "last"):
         raise ValueError(f"feedback history must be 'full' or 'last', not {history!r}")
     confirmation = cfg["feedback"].get("confirmation") or CONFIRMATION
-    claim_check = cfg["feedback"].get("claim_check")   # None (default) or "fallback", see unsolvable_claim.py
-    if claim_check not in (None, "fallback"):
-        raise ValueError(f"claim_check must be 'fallback' or absent, not {claim_check!r}")
+    claim_check = cfg["feedback"].get("claim_check")   # None (default), "fallback" or "facts", see unsolvable_claim.py
+    if claim_check not in (None, "fallback", "facts"):
+        raise ValueError(f"claim_check must be 'fallback', 'facts' or absent, not {claim_check!r}")
     claim = None
+    reviewer = cfg["feedback"].get("second_opinion")   # None (default) or {"model": ...}, see second_opinion.py
+    reviews = 0
+    needed = int(cfg["feedback"].get("unsolvable_confirmations", 2))   # UNSOLVABLE answers in a row that settle it
+    if needed < 2:
+        raise ValueError("unsolvable_confirmations must be 2 or more")
+    best_attempt = cfg["feedback"].get("best_attempt")   # text asked once, before the first confirmation
+    attempt_asked = False
+    streak = 0   # UNSOLVABLE answers in a row before this round
+    if reviewer and (self_review or not run["check"]):
+        raise ValueError("a second opinion needs the checker in the loop (no self/blind review modes)")
     footer = cfg["feedback"].get("footer")
     verbalizer = cfg["feedback"].get("verbalizer")
     budget_basis = run.get("time_budget_basis") or "problem"
@@ -479,9 +489,25 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
         claim = None
         if claim_check and unsolvable:
             from loop_pipeline.answer_loop.unsolvable_claim import check_claim
-            claim = check_claim(output, problem)
+            claim = check_claim(output, problem, facts=claim_check == "facts")
         verified = claim is not None and claim["status"] == "supported"
-        confirmed = unsolvable and (previous_unsolvable or round_no == max_rounds or verified)
+        # second opinion: a stronger model answers the same problem once, before the confirmation round
+        opinion = None
+        if (reviewer and unsolvable and not verified and not previous_unsolvable
+                and round_no < max_rounds and reviews < reviewer.get("max_calls", 2)):
+            from loop_pipeline.answer_loop.second_opinion import second_opinion
+            if client is None:
+                client = OpenAI(base_url=llm["base_url"], api_key=os.environ["MAKI_API_KEY"])
+            print(f"\nAsking {reviewer['model']} for a second opinion on the UNSOLVABLE answer...")
+            opinion = second_opinion(client, reviewer["model"], messages, check_answer,
+                                     temperature=reviewer.get("temperature", llm["temperature"]),
+                                     max_tokens=reviewer.get("max_tokens"))
+            reviews += 1
+            (output_dir / f"{file_prefix}{file_label}_round{round_no}_review.txt").write_text(
+                opinion["reply"], encoding="utf-8")
+            print(f"Second opinion: {opinion['verdict']} ({opinion['seconds']} s)")
+        reviewed_unsolvable = opinion is not None and opinion["verdict"] == "unsolvable"
+        confirmed = unsolvable and (streak + 1 >= needed or round_no == max_rounds or verified or reviewed_unsolvable)
         elapsed = time.perf_counter() - problem_start   # compared unrounded, logged rounded
         elapsed_seconds = round(elapsed, 2)
         used = elapsed if budget_basis == "problem" else llm_seconds
@@ -512,10 +538,14 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "stopped_by_budget": bool(final and over_budget and not stopped_regularly),
             "prompt_version": run_info.get("prompt_version", PROMPT_VERSION),
             "confirmation_requested": unsolvable and not final,   # this UNSOLVABLE gets the confirmation
-            "unsolvable_confirmed": unsolvable and previous_unsolvable,
+            "unsolvable_confirmed": confirmed and previous_unsolvable,
             **({"claim_check": claim["status"] if claim else None,
-                "claim_rules": claim["rules"] if claim else None} if claim_check else {}),
+                "claim_rules": claim["rules"] if claim else None,
+                "claim_fact_errors": claim["fact_errors"] if claim else None} if claim_check else {}),
+            **({"second_opinion": ({k: v for k, v in opinion.items() if k != "reply"} if opinion else None)}
+               if reviewer else {}),
             "stop_reason": ("unsolvable_verified" if verified else
+                            "unsolvable_second_opinion" if reviewed_unsolvable else
                             "unsolvable_confirmed" if confirmed and previous_unsolvable else
                             "unsolvable_last_round" if confirmed else
                             "conforms" if result and result["conforms"] else
@@ -536,18 +566,25 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             append_log(log_file, record)
         if unsolvable:
             status = ("verified by its counts" if verified else
-                      "confirmed" if previous_unsolvable else "last round" if confirmed else
+                      "confirmed by a second opinion" if reviewed_unsolvable else
+                      "confirmed" if confirmed and previous_unsolvable else "last round" if confirmed else
                       "time budget used up" if final else "asking for confirmation")
             print(f"\nThe model answered UNSOLVABLE in round {round_no} ({status}):\n{output.strip()}")
         if final:
             break
 
         previous_keys = violation_keys(result) if result is not None else None
+        streak = streak + 1 if unsolvable else 0
         previous_unsolvable = unsolvable
         if unsolvable:
             feedback = confirmation
-            if claim is not None and claim["status"] == "unsupported":   # the numbers of the problem first
-                feedback = f"{claim['message']}\n{confirmation}"
+            if best_attempt and not attempt_asked and streak == 1:   # first claim: ask for an attempt to check
+                feedback, attempt_asked = best_attempt, True
+            if opinion is not None and opinion["verdict"] == "solvable":
+                from loop_pipeline.answer_loop.second_opinion import SOLVABLE_NOTICE
+                feedback = SOLVABLE_NOTICE
+            if claim is not None and claim["message"]:   # the numbers / facts of the problem first
+                feedback = f"{claim['message']}\n{feedback}"
         elif verbalizer and result is not None and not result["conforms"]:
             from loop_pipeline.answer_loop.nl_feedback import rephrase
             if client is None:

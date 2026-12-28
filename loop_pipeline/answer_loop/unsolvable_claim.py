@@ -23,6 +23,11 @@ solvable, because the problem can still be unsolvable for a reason that needs se
 capacity, for example). That is why the answer loop only uses it to end the run early on a true reason
 and to give factual feedback on the others (claim_check = "fallback"); the old confirmation still applies.
 
+Fact check (claim_check = "facts", on top of "fallback"): the reason is also read for statements about single books and
+shelves ("B15 is Large and Rare", "S5 has capacity 3"). A statement that differs from the problem is listed in
+the feedback, whatever the status. It never makes a claim "supported": a wrong fact does not show that the
+problem is solvable.
+
 Pure Python, no rdflib. problem = {"books": {...}, "shelves": {...}} as in Problem_instance_generator/solver.py.
 """
 
@@ -35,6 +40,14 @@ NEUTRAL_RULES = {8}                # "Rule 8" names the UNSOLVABLE answer itself
 REASON_CHARS = 900                 # the reason is the end of the reply; earlier text lists the rules
 
 _RULE_LIST = re.compile(r"\brules?\s*(\d+(?:\s*(?:,|and|&|/|\+|or)\s*\d+)*)", re.IGNORECASE)
+_BOOKS = r"((?:B\d+(?:\s*(?:,|and|&)\s*)?)+)"
+_BOOK_STATEMENT = re.compile(_BOOKS + r"\s*(?:\([^)]*\)\s*)?(?:is|are)\s+(?:both\s+)?([^.;\n]{0,50})", re.IGNORECASE)
+_CAPACITY = re.compile(r"\b(S\d+)\b\s*(?:\([^)]*?)?(?:has\s+)?(?:a\s+)?cap(?:acity)?\s*(?:of|:|=|is)?\s*(\d+)", re.IGNORECASE)
+_CAPACITY_SHORT = re.compile(r"\b(S\d+)\s*\(\s*(?:cap\.?\s*)?(\d+)\s*[,)]", re.IGNORECASE)
+_NOT_A_FACT = re.compile(r"\b(if|suppose|assume|assuming|unless|whether)\b", re.IGNORECASE)
+_REMAINING = re.compile(r"\b(remaining|left|free|available|spare|used|full|already|after)\b", re.IGNORECASE)
+_NEGATION = re.compile(r"\b(not|non|neither)\b|n't", re.IGNORECASE)
+MAX_FACT_ERRORS = 5
 _REVISION = re.compile(r"^#+\s*SHACL REVISION REQUEST", re.IGNORECASE | re.MULTILINE)
 
 
@@ -135,15 +148,56 @@ def rule_findings(problem, rules):
     return findings
 
 
-def check_claim(reply, problem):
-    """Judge the reason of an UNSOLVABLE reply: {"status", "rules", "message"} (see the module docstring)."""
-    rules = cited_rules(reason_text(reply)) - NEUTRAL_RULES
+def fact_errors(text, problem):
+    """Statements of the text about single books and shelves that differ from the problem (at most 5).
+
+    Looks at "B7 is Large", "B7 and B9 are Rare" and "S5 has capacity 3"; sentences that start from an
+    assumption, deny the value, or talk about remaining capacity are left out."""
+    books, shelves, errors = problem["books"], problem["shelves"], []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        if _NOT_A_FACT.search(sentence):
+            continue
+        for match in _BOOK_STATEMENT.finditer(sentence):
+            said = match.group(2)
+            if _NEGATION.search(said):
+                continue
+            for book_id in re.findall(r"B\d+", match.group(1)):
+                book = books.get(book_id)
+                if book is None:
+                    continue
+                if re.search(r"\bLarge\b", said, re.IGNORECASE) and not is_large(book):
+                    errors.append(f"{book_id} is not Large (the problem gives it size Normal).")
+                if re.search(r"\bRare\b", said, re.IGNORECASE) and not is_rare(book):
+                    errors.append(f"{book_id} is not Rare (the problem gives it rare false).")
+        if _REMAINING.search(sentence):
+            continue
+        for pattern in (_CAPACITY, _CAPACITY_SHORT):
+            for match in pattern.finditer(sentence):
+                shelf_id, said = match.group(1), int(match.group(2))
+                shelf = shelves.get(shelf_id)
+                if shelf is not None and shelf["capacity"] != said:
+                    errors.append(f"{shelf_id} has capacity {shelf['capacity']} in the problem, not {said}.")
+    return list(dict.fromkeys(errors))[:MAX_FACT_ERRORS]
+
+
+def check_claim(reply, problem, facts=False):
+    """Judge the reason of an UNSOLVABLE reply: {"status", "rules", "message", "fact_errors"} (see the module docstring).
+
+    facts=True: statements of the reason that differ from the problem go into "message" as well."""
+    reason = reason_text(reply)
+    rules = cited_rules(reason) - NEUTRAL_RULES
+    wrong = fact_errors(reason, problem) if facts else []
+    fact_message = ("Some facts in your reasoning differ from the problem:\n"
+                    + "\n".join(f"- {line}" for line in wrong)
+                    + "\nCheck every fact against the problem text.") if wrong else None
     if not rules or not rules <= COUNTING_RULES:
-        return {"status": "unchecked", "rules": sorted(rules), "message": None}
+        return {"status": "unchecked", "rules": sorted(rules), "message": fact_message, "fact_errors": wrong}
     findings = rule_findings(problem, rules)
     if any(violated for violated, _ in findings):
-        return {"status": "supported", "rules": sorted(rules), "message": None}
+        return {"status": "supported", "rules": sorted(rules), "message": None, "fact_errors": wrong}
     lines = "\n".join(f"- {sentence}" for _, sentence in findings)
     message = ("The numbers of the problem do not show the conflict that your reason names:\n"
                f"{lines}\nCheck your reasoning again, step by step.")
-    return {"status": "unsupported", "rules": sorted(rules), "message": message}
+    if fact_message:
+        message = f"{fact_message}\n{message}"
+    return {"status": "unsupported", "rules": sorted(rules), "message": message, "fact_errors": wrong}

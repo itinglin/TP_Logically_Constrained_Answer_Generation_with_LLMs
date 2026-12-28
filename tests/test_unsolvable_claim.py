@@ -116,3 +116,43 @@ def test_series_with_compatible_topics_is_unsupported():
     claim = check_claim(text, series_problem("Genetics"))
     assert claim["status"] == "unsupported"
     assert "compatible topics only" in claim["message"]
+
+
+def fact_problem():
+    return {"books": {"B1": {"topic": "Biology", "size": "Large", "rare": True},
+                      "B2": {"topic": "Biology", "rare": True},
+                      "B3": {"topic": "Biology"}},
+            "shelves": {"S1": {"capacity": 4, "size": "Oversized", "collection": "Special"},
+                        "S2": {"capacity": 3}},
+            "topics": {"Biology": []}}
+
+
+def test_fact_errors_name_the_values_that_differ():
+    from loop_pipeline.answer_loop.unsolvable_claim import fact_errors
+    text = "B1 and B2 are Large and Rare, so they need S1. S2 has capacity 2. B3 is Rare."
+    assert fact_errors(text, fact_problem()) == [
+        "B2 is not Large (the problem gives it size Normal).",
+        "S2 has capacity 3 in the problem, not 2.",
+        "B3 is not Rare (the problem gives it rare false)."]
+
+
+def test_fact_errors_skip_assumptions_denials_and_remaining_capacity():
+    from loop_pipeline.answer_loop.unsolvable_claim import fact_errors
+    text = ("If B3 is Rare, it needs S1. B3 is not Rare. After B1 is placed, S2 has capacity 1 left. "
+            "B1 is Large. S1 has capacity 4.")
+    assert fact_errors(text, fact_problem()) == []
+
+
+def test_facts_option_adds_the_wrong_facts_to_every_unsolvable_claim_except_a_proven_one():
+    p = fact_problem()
+    unchecked = check_claim(reply("B3 is Rare, so the problem cannot be solved."), p, facts=True)
+    assert unchecked["status"] == "unchecked" and "B3 is not Rare" in unchecked["message"]
+    unsupported = check_claim(reply("Rule 4: B3 is Rare and there are too many books."), p, facts=True)
+    assert unsupported["status"] == "unsupported"
+    assert unsupported["message"].startswith("Some facts in your reasoning differ")
+    assert "do not show the conflict" in unsupported["message"]
+    off = check_claim(reply("B3 is Rare, so the problem cannot be solved."), p)
+    assert off["message"] is None and off["fact_errors"] == []
+    proven = check_claim(reply("Rule 4 and B3 is Rare: 3 books, capacity 7."), problem(large=3, oversized_capacity=1),
+                         facts=True)   # a wrong fact never turns a claim into "supported" or hides one
+    assert proven["status"] in ("supported", "unsupported")

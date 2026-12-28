@@ -51,7 +51,7 @@ def main(roots):
                 continue
             label = "solvable" if info["expected_solvable"] else (
                 "unsolvable, series topic clash" if series_topic_clash(facts) else "unsolvable, needs search")
-            rounds = sorted(folder.glob("*_round*.txt"), key=lambda p: int(re.search(r"_round(\d+)\.txt$", p.name).group(1)))
+            rounds = sorted(folder.glob("*_round[0-9].txt"), key=lambda p: int(re.search(r"_round(\d+)\.txt$", p.name).group(1)))
             seen_first = False
             for path in rounds:
                 reply = path.read_text(encoding="utf-8", errors="ignore")
