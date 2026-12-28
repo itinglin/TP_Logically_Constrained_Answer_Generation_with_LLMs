@@ -162,3 +162,8 @@ The key numbers were recomputed from the `result.json` and `stats.jsonl` files o
 | scripts/job1.sh | 718 |
 | scripts/minicpm_plan_tables.py | 13273 |
 | scripts/run_flawed.py | 1996 |
+
+## Second commit (repeats and ablation)
+- Added `results/minicpm5-2b/extra_repeats/`, `extra_nothink_ablation/`, the validator `minicpm5-2b_nothink_1801_run1` and `scripts/repeats/`, `scripts/ablation/`. Numbers were recomputed from the `result.json` files (S, U, H of all four new cells). The McNemar values in the README are copied from the agents' reports and CSVs and were not recomputed.
+- The text files and archives were scanned: no API key text and no `I775013`. The user name in report text and logs was replaced by `<user>`.
+- Not run again from a clean checkout.

@@ -40,6 +40,25 @@ Final answers. S is solvable cases solved, U is unsolvable cases detected.
 
 The maki-chat run 1 row counts the four missing cases (two Hard, two Hardest) as wrong.
 
+## Repeats and thinking-off ablation
+
+Added after the first version of this folder. Both are outside the plan (commit d4256deb). Same 84 cases and settings as Test 5, unless stated.
+
+**Repeats (n = 2 runs per cell; both values are shown, no confidence interval is claimed).** [Report](results/minicpm5-2b/extra_repeats/REPORT.md) · [Summary per cell](results/minicpm5-2b/extra_repeats/summary_per_cell.csv)
+
+| Cell | Run 1 | Run 2 |
+|---|---|---|
+| Test 5 · Qwen3.8-27B-Thinking SHACL | S 16/56 · U 27/28 · H 44.1% | S 14/56 · U 28/28 · H 40.0% |
+| Flawed maki-chat run 2 SHACL | S 6/56 · U 28/28 · H 19.4% | S 8/56 · U 28/28 · H 25.0% |
+
+The H score moves by about 0.04 (main) and 0.06 (flawed) between runs. The flawed validator is worse in both runs, but the evidence is weaker than run 1 alone suggested: run 1 gave p = 0.035, run 2 alone gives p = 0.109, and both runs paired by case give p = 0.027 (exact McNemar). The effect sits in Hard solvable cases only. Hardest stays near zero. Run 2 was restarted at 18:04 with a driver that waits for DNS and allows up to 8 attempts per case, because laptop sleeps broke the network after each wake-up. Only completed attempts count.
+
+**Thinking-off ablation.** [Report](results/minicpm5-2b/extra_nothink_ablation/REPORT.md) · [Loop 1 comparison](results/minicpm5-2b/extra_nothink_ablation/loop1_plan_vs_nothink.csv) · [Tables](results/minicpm5-2b/extra_nothink_ablation/tables_main_maki_flawed_own.md) · [Patch](results/minicpm5-2b/extra_nothink_ablation/ablation_nothink.patch)
+
+The chat-template parameter `enable_thinking=False` was used in Loop 1 only, through a three-line patch that is not part of the plan. Test 1 still gives 0 of 5 runs through the self gate and 0 of 5 through the gold check. Replies cut by the token limit fall from 28 of 40 (70%) to 8 of 40 (20%), all 8 in one run, and completion tokens per reply fall from 25.3k to 12.5k. The runs now fail on format, Turtle syntax and SPARQL errors. Only one run produced parseable files ([validator](results/minicpm5-2b/validators/minicpm5-2b_nothink_1801_run1/)). It fails its gold check at the SPARQL stage and its ontology does not declare Book, Shelf, Topic or Series. Loop 2 with this validator (`--allow-unverified`): S 10/56, U 28/28, H 30.3%, 40 solvable cases called UNSOLVABLE. No difference from the other cells is significant (exact McNemar p = 0.23 against the Qwen cell, 1.0 against maki-chat run 1, 0.29 against the flawed cell). The validator rests on one weak run and one sample of Loop 2. A sixth, unscored Loop 1 run exists because two restarts overlapped. It is not used. Interrupted jobs were repeated with extra attempts (3, 4 or 6), not the plan's 2.
+
+The recovery of the four missing maki-chat cases is in this folder's report as well (all four are wrong, the cell stays at H 40.8%).
+
 ## Comparison with Gemma4-12B
 
 Gemma4-12B ran on the same commit, dataset and Loop 2 settings. The numbers in the first two columns come from the [Gemma README](https://github.com/itinglin/TP_Logically_Constrained_Answer_Generation_with_LLMs/tree/main/sprint2/gemma). They use her **recovery supplement**, which replaces 13 service failures with rerun results. The original two-attempt Test 5 scored 44/84 and H 47.8% with 13 technical failures. minicpm5-2b had no technical failures in its Test 5 cell, so no recovery applies to it.
@@ -70,7 +89,7 @@ minicpm5-2b has **no usable own validator**. None of the five Test 1 runs passed
 
 Experiments 3 and 4 are outside the plan. Tests 2, 3, 6 and 7 do not apply to minicpm5-2b, which is a WIDER model like Gemma4-12B.
 
-Each result folder has a `raw.zip` with repository-relative paths (result.json, stats.jsonl, answer round files, problem.txt, run.log) and a `raw.sha256` file. All archives are under 1 MB. In the archives, the local checkout path and user name were replaced by `<repo>` and `<user>`. Each folder has an `original.sha256` with the digests of the files before this replacement. S, U and H are as defined in the Gemma README: H is the harmonic mean of S and U, and each wording counts as one case. A different ontology and different feedback accompany each validator, so these results cannot isolate the effect of SHACL alone.
+Each result folder has a `raw.zip` with repository-relative paths (result.json, stats.jsonl, answer round files, problem.txt, run.log) and a `raw.sha256` file. All archives are under 2 MB. The archives of the repeats and the thinking-off ablation only had the user name replaced by `<user>` and have no `original.sha256`. In the archives, the local checkout path and user name were replaced by `<repo>` and `<user>`. Each folder has an `original.sha256` with the digests of the files before this replacement. S, U and H are as defined in the Gemma README: H is the harmonic mean of S and U, and each wording counts as one case. A different ontology and different feedback accompany each validator, so these results cannot isolate the effect of SHACL alone.
 
 ## Reproduce the tables offline
 
