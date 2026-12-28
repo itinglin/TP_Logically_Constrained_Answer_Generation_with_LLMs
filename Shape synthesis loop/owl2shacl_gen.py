@@ -200,7 +200,19 @@ def render(shapes, g, prefixes):
     return "\n".join(lines) + "\n\n" + "\n\n".join(blocks) + "\n" if blocks else ""
 
 
-def derive_shapes(ontology_text):
+# xsd:nonNegativeInteger as sh:datatype rejects the plain 5 that the examples and answers use (an xsd:integer)
+_WHOLE_NUMBERS = {"nonNegativeInteger": 0, "positiveInteger": 1}
+
+
+def accept_plain_integers(turtle):
+    """[gate] plain_integers: the same limits, but a plain integer is accepted as well."""
+    for name, least in _WHOLE_NUMBERS.items():
+        turtle = turtle.replace(f"sh:datatype xsd:{name} ;", f"sh:or ( [ sh:datatype xsd:integer ] [ sh:datatype xsd:{name} ] ) ; "
+                                                             f"sh:minInclusive {least} ;")
+    return turtle
+
+
+def derive_shapes(ontology_text, plain_integers=False):
     """Ontology Turtle -> Turtle of the derived shapes ("" if the axioms give none).
 
     Raises when the ontology is not valid Turtle.
@@ -213,7 +225,8 @@ def derive_shapes(ontology_text):
             prefixes.setdefault(name, ns)
             if prefixes[name] != ns:   # e.g. the ontology binds owl: to something else
                 prefixes[f"{name}_ont"] = ns
-    return render(shapes, g, prefixes)
+    turtle = render(shapes, g, prefixes)
+    return accept_plain_integers(turtle) if plain_integers else turtle
 
 
 # ---------------------------------------------------------------- merging
@@ -247,14 +260,14 @@ def merge(derived_shacl, llm_shacl):
     return llm_shacl.rstrip() + "\n\n" + HEADER + "\n" + "\n".join(lines) + "\n\n" + body + "\n"
 
 
-def derive_and_merge(ontology_text, llm_shacl, llm_path=None, derived_path=None, log=print):
+def derive_and_merge(ontology_text, llm_shacl, llm_path=None, derived_path=None, log=print, plain_integers=False):
     """shape_loop.py: keep the LLM's own SHACL (llm_path), derive and keep the derived shapes
     (derived_path), and return the merged SHACL. When nothing can be derived (e.g. the ontology is not
     valid Turtle: the gate reports that) the LLM's SHACL is returned as it is."""
     if llm_path:
         Path(llm_path).write_text(llm_shacl, encoding="utf-8")
     try:
-        derived = derive_shapes(ontology_text)
+        derived = derive_shapes(ontology_text, plain_integers)
     except Exception as e:
         log(f"owl2shacl: no shapes derived ({type(e).__name__}: {' '.join(str(e).split())[:200]})")
         return llm_shacl

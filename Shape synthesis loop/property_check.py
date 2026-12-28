@@ -1,0 +1,138 @@
+"""Questions about the "Properties" part of the rules ([gate] property_check, self gate only).
+
+The model's own examples rarely break the "Properties" part, so a missing sh:maxCount or sh:in goes unnoticed. This
+check changes one value in the model's own accepted VALID examples and looks at which changes its SHACL still accepts.
+It cannot know whether the rules forbid the change (a topic may have several parents), so it asks and does not
+reject. It reads the model's ontology and examples only: no gold knowledge.
+
+Changes, per property of the model's ontology:
+    two_values      a second value                     (not asked if a valid example already has two)
+    missing         the value removed                  (not asked if a valid example already leaves it out)
+    unknown_value   a value outside a fixed list       (range with owl:oneOf or named individuals)
+    negative        a negative number                  (numeric range)
+"""
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.collection import Collection
+from rdflib.namespace import OWL, RDF, RDFS, XSD
+
+MAX_ASKED = 2        # a question is sent at most this often
+MAX_TRIES = 6        # changed examples tested per question; the first accepted one is enough
+NUMERIC = {XSD.integer, XSD.nonNegativeInteger, XSD.positiveInteger, XSD.int, XSD.long, XSD.decimal, XSD.double, XSD.float}
+
+
+def _name(term):
+    text = str(term)
+    return text.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+
+def _show(value):
+    return f'"{value}"' if isinstance(value, Literal) and value.datatype in (None, XSD.string) else \
+        str(value) if isinstance(value, Literal) else f":{_name(value)}"
+
+
+def _copy(graph):
+    out = Graph()
+    for prefix, namespace in graph.namespaces():
+        out.bind(prefix, namespace)
+    for triple in graph:
+        out.add(triple)
+    return out
+
+
+def _fixed_values(ontology, ns, cls):
+    """The values of an enumerated class: owl:oneOf (also inside owl:equivalentClass) or its named individuals."""
+    values = set()
+    for node in [cls, *ontology.objects(cls, OWL.equivalentClass)]:
+        for lst in ontology.objects(node, OWL.oneOf):
+            values |= set(Collection(ontology, lst))
+    return sorted(values | {s for s in ontology.subjects(RDF.type, cls) if str(s).startswith(ns)}, key=str)
+
+
+def _with_clone(graph, node, ns):
+    """(graph, clone): a copy of node with the same outgoing triples and nothing pointing to it."""
+    out, clone = _copy(graph), URIRef(f"{ns}{_name(node)}_copy")
+    for p, o in graph.predicate_objects(node):
+        out.add((clone, p, o))
+    return out, clone
+
+
+def _second_value(graph, prop, value, values, ns):
+    """(graph, a value of the same kind that is different from value)"""
+    if isinstance(value, Literal):
+        if value.datatype == XSD.boolean:
+            return _copy(graph), Literal(not value.toPython())
+        if value.datatype in NUMERIC:
+            return _copy(graph), Literal(int(value) + 1, datatype=value.datatype)
+        return _copy(graph), Literal(f"{value} 2", datatype=value.datatype)
+    others = [v for v in values if v != value]
+    if others:
+        return _copy(graph), others[0]
+    return _with_clone(graph, value, ns)
+
+
+def _changes(graph, prop, kind, values, ns):
+    """Changed copies of one valid example: [(description, graph)]"""
+    for s, o in sorted(graph.subject_objects(prop), key=str):
+        for g, node in ((_copy(graph), s), _with_clone(graph, s, ns)):   # the clone: e.g. a shelf without books
+            if kind == "two_values":
+                g, second = _second_value(g, prop, o, values, ns)
+                g.add((node, prop, second))
+                text = f"two values of :{_name(prop)}: {_show(o)} and {_show(second)}"
+            else:
+                g.remove((node, prop, o))
+                if kind == "missing":
+                    text = f"no :{_name(prop)}"
+                else:
+                    new = Literal(-1) if kind == "negative" else URIRef(ns + "SomethingElse")
+                    if isinstance(o, Literal) and kind == "unknown_value":
+                        new = Literal("something else")
+                    g.add((node, prop, new))
+                    text = f"the value {_show(new)} for :{_name(prop)}"
+            yield node, text, g
+
+
+def _allowed_by_examples(graphs, prop, kind, cls):
+    """The model's own valid examples already show that two values, or no value, are fine."""
+    for g in graphs:
+        holders = set(g.subjects(prop, None))
+        if kind == "two_values" and any(len(set(g.objects(s, prop))) > 1 for s in holders):
+            return True
+        if kind == "missing" and cls is not None and set(g.subjects(RDF.type, cls)) - holders:
+            return True
+    return False
+
+
+def open_questions(ontology, ns, valid_graphs, accepts):
+    """Changes that the SHACL accepts. accepts(graph) -> True | False | None (could not be run).
+    Returns [{"key": "bookSize:two_values", "text", "turtle"}], one per property and kind of change."""
+    out = []
+    properties = {p for t in (OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property)
+                  for p in ontology.subjects(RDF.type, t) if not isinstance(p, BNode) and str(p).startswith(ns)}
+    for prop in sorted(properties, key=str):
+        cls, rng = ontology.value(prop, RDFS.domain), ontology.value(prop, RDFS.range)
+        values = _fixed_values(ontology, ns, rng) if rng is not None else []
+        kinds = ["two_values", "missing"] + (["unknown_value"] if values else []) + (["negative"] if rng in NUMERIC else [])
+        for kind in kinds:
+            if _allowed_by_examples(valid_graphs, prop, kind, cls):
+                continue
+            tried = 0
+            for node, text, graph in (c for g in valid_graphs for c in _changes(g, prop, kind, values, ns)):
+                if tried == MAX_TRIES:
+                    break
+                tried += 1
+                turtle = graph.serialize(format="turtle")   # before accepts(), which may add the ontology
+                if accepts(graph):
+                    owner = f"a :{_name(cls)}" if isinstance(cls, URIRef) else f":{_name(node)}"
+                    out.append({"key": f"{_name(prop)}:{kind}", "text": f"{owner} with {text}", "turtle": turtle})
+                    break
+    return out
+
+
+def feedback_lines(questions):
+    lines = ["Your SHACL agrees with all your own examples. Before it is accepted, check the changes below. Each one is one "
+             "of your valid examples with one value changed, and your SHACL accepts all of them. Read the rules text "
+             "again for each one, also the \"Properties\" part, and decide whether the rules allow it:",
+             "- If the rules do not allow it, add the constraint that rejects it.",
+             "- If the rules allow it, change nothing for it.", ""]
+    lines += [f"{n}. {q['text']}" for n, q in enumerate(questions, start=1)]
+    return lines + ["", "If the rules allow all of them, send the same files again."]

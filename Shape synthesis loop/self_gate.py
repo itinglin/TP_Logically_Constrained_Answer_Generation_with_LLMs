@@ -35,7 +35,9 @@ from rdflib.namespace import OWL, RDF, RDFS, SH
 from run_gate import ShaclValidator, runtime_error_text, shacl_terms_check, sparql_focus_problems, sparql_syntax_problems
 from prompts import CLAUSE_EXAMPLES, Examples, clause_example_problems
 from prompts import RULE_NUMBERS as CLAUSE_RULES   # the rules level 2 asks clause examples for (no Rule 9)
-from turtle_errors import explain
+from turtle_errors import describe, explain
+import gate_hints
+import property_check as properties_part
 
 RULE_NUMBERS = {"Easy": [1, 2, 3, 4], "Medium": [1, 2, 3, 4, 5, 6, 7], "Hard": [1, 2, 3, 4, 5, 6, 7, 9]}
 
@@ -133,6 +135,13 @@ def parse_tests(text, difficulty, rules=None):
     return tests, problems
 
 
+def merge_tests(old, new):
+    """The kept examples plus the new ones; a new example replaces the old one under the same heading."""
+    key = lambda t: (t["rule"], t["valid"], t["label"].lower())   # noqa: E731
+    replaced = {key(t) for t in new}
+    return [t for t in old if key(t) not in replaced] + list(new)
+
+
 def clause_problems(tests, rules_text, difficulty):
     """[gate] clause_examples: the clause and "value left out" examples that are missing, by the same rule as
     at verifier level 2 (prompts.clause_example_problems; read from the rules text, no gold knowledge)."""
@@ -224,7 +233,8 @@ def rules_of_result(shapes, report, result):
 
 def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inference="light", log=print,
               syntax_only=False, own_mutations=False, rules=None, dual=None, smoke_run=0, smoke_seed=0,
-              query_prefixes="strict", sparql_focus=False):
+              query_prefixes="strict", sparql_focus=False, syntax_hints=False, direction_check=False,
+              property_check=False, asked=None, missing_examples=()):
     """Run the self-test gate. Returns a report dict with "passed", "failed_stage", "verdicts"
     ({"R3": "OK" | "MISSING" | "TOO STRICT" | "OTHER RULE" | "ERROR"}), "details" and "feedback".
 
@@ -241,6 +251,16 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
     true): "file" also accepts query prefixes bound by the SHACL file's @prefix lines ("strict", the default,
     does not); sparql_focus rejects queries that never use $this or leak a variable into a subquery.
 
+    syntax_hints, direction_check ([gate], gate_hints.py): more help in the feedback of a round that fails:
+    corrected lines for common Turtle and SPARQL mistakes, and properties used against their own domain and
+    range. They never decide whether a round passes.
+
+    missing_examples ([gate] examples_separate): format problems of the TESTS section. Every other check runs
+    first; they are added to its feedback, or fail the round as "examples_missing" when all else passed.
+
+    property_check ([gate], property_check.py): changed valid examples that the SHACL still accepts become
+    questions. asked = {question key: how often it was sent}, kept by the caller over the rounds.
+
     dual (method 7, [gate] dual_encoding): {"call": fn(system, user) -> reply, "rules_text", "worlds", "seed"};
     after every other step passed, a second encoding of the rules votes against the SHACL (dual_encoding.py).
     """
@@ -252,6 +272,16 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         report["passed"] = stage is None
         report["problems"] = list(problems)
         report["feedback"] = None if stage is None else build_feedback(report)
+        if stage is not None and stage != "property_check":
+            hints = gate_hints.direction_hints(ontology_text, shacl_text) if direction_check else []
+            report["direction_hints"] = hints
+            extra = (["Likely mistakes in your queries, compared with rdfs:domain and rdfs:range in your ontology:"]
+                     + [f"- {h}" for h in hints]) if hints else []
+            if missing_examples and stage != "examples_missing":
+                extra += ([""] if extra else []) + ["The TESTS section is also incomplete:"] + [f"- {p}" for p in missing_examples]
+            if extra:   # before the last paragraph, which says how to reply
+                body, _, last = report["feedback"].rpartition("\n\n")
+                report["feedback"] = "\n\n".join([body, "\n".join(extra), last])
         log(f"    {'SYNTAX' if syntax_only else 'SELF'} GATE: {'PASS' if stage is None else 'FAIL at ' + stage}")
         return report
 
@@ -264,6 +294,8 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         ontology = Graph().parse(data=ontology_text, format="turtle")
     except Exception as e:
         info = explain(ontology_text, e)
+        if syntax_hints:
+            return finish("ontology_syntax", [describe("The ontology", info)] + gate_hints.turtle_hints(ontology_text))
         return finish("ontology_syntax", [f"The ontology is not valid Turtle (line {info['line']}): {info['reason']}. "
                                           + (info["hint"] or "")])
     ns = ontology_namespace(ontology)
@@ -281,6 +313,8 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         shapes = Graph().parse(data=shacl_text, format="turtle")
     except Exception as e:
         info = explain(shacl_text, e)
+        if syntax_hints:
+            return finish("shacl_syntax", [describe("The SHACL", info)] + gate_hints.turtle_hints(shacl_text))
         return finish("shacl_syntax", [f"The SHACL is not valid Turtle (line {info['line']}): {info['reason']}. "
                                        + (info["hint"] or "")])
     undeclared = undeclared_paths(shapes, ontology, ns)
@@ -294,7 +328,9 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
                                       + ", ".join(":" + u for u in unknown) + "."])
     bad_queries = sparql_syntax_problems(shapes, ns, "file" if query_prefixes == "file" else True)
     if bad_queries:
-        return finish("sparql_syntax", [f"Invalid SPARQL in {b['shape']}: {b['error']}" for b in bad_queries])
+        return finish("sparql_syntax", [
+            f"Invalid SPARQL in {b['shape']}: {b['error']}"
+            + "".join(f"\n  {h}" for h in (gate_hints.sparql_hints(b["query"]) if syntax_hints else [])) for b in bad_queries])
     if sparql_focus:
         unfocused = sparql_focus_problems(shapes, ns)
         if unfocused:
@@ -363,6 +399,8 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
             report["verdicts"][key] = detail["verdict"]
     if any(v != "OK" for v in report["verdicts"].values()):
         return finish("self_tests")
+    if missing_examples:   # everything that could be checked is fine
+        return finish("examples_missing", missing_examples)
 
     # 5. own mutations: generic changes of the accepted valid examples, read off the LLM's own ontology
     if own_mutations:
@@ -378,7 +416,22 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         if any(m["verdict"] != "OK" for m in report["mutations"]):
             return finish("own_mutations")
 
-    # 6. method 7: a second encoding of the rules (SPARQL from rules text + ontology) votes against the SHACL
+    # 6. the "Properties" part: changed valid examples that the SHACL still accepts become questions
+    if property_check:
+        valid_graphs = [Graph().parse(data=prefixes + "\n" + d["turtle"], format="turtle")
+                        for d in report["details"] if d["valid"] and d["verdict"] == "OK"]
+        asked = {} if asked is None else asked
+        found = properties_part.open_questions(ontology, ns, valid_graphs, lambda g: run_shapes(validator, shapes, g)[0])
+        report["property_questions"] = found
+        new = [q for q in found if asked.get(q["key"], 0) < properties_part.MAX_ASKED]
+        log(f"    property check: {len(found)} changed example(s) accepted, {len(new)} to ask about")
+        if new:
+            for q in new:
+                asked[q["key"]] = asked.get(q["key"], 0) + 1
+            report["_ask"] = new
+            return finish("property_check")
+
+    # 7. method 7: a second encoding of the rules (SPARQL from rules text + ontology) votes against the SHACL
     if dual:
         from dual_encoding import dual_check, report_fields
         parsed = [(t, Graph().parse(data=prefixes + "\n" + t["turtle"], format="turtle")) for t in tests
@@ -487,6 +540,14 @@ def mutation_lines(mutations, limit=6):
 
 def build_feedback(report):
     """Feedback for the LLM. It only repeats the LLM's own examples and the SHACL's own messages."""
+    if report["failed_stage"] == "property_check":
+        return "\n".join(properties_part.feedback_lines(report["_ask"])
+                         + ["", "Reply with all three sections (### ONTOLOGY, ### SHACL, ### TESTS)."])
+    if report["failed_stage"] == "examples_missing":
+        return "\n".join(["Your ontology and SHACL passed every check so far. Only some examples are missing:",
+                          *(f"- {p}" for p in report["problems"]), "",
+                          "Reply with one section, ### TESTS, that contains only the missing examples. Your ontology, SHACL and "
+                          "other examples are kept as they are."])
     lines = ["Your files did not pass the check."]
     if report["failed_stage"] not in ("self_tests", "own_mutations", "dual_encoding"):
         lines += [""] + [f"- {p}" for p in report["problems"]]

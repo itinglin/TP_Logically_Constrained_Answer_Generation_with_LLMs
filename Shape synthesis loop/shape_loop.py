@@ -65,6 +65,7 @@ from feedback import build_feedback, format_feedback  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
+import property_check  # noqa: E402
 import self_gate  # noqa: E402
 
 DEFAULT_CONFIG = BASE_DIR / "configs" / "shape_loop.toml"
@@ -109,6 +110,8 @@ def load_config(path):
     g.setdefault("seed_base", 1000)
     g.setdefault("clause_examples", False)   # level 2: one invalid example per bullet + "value left out" examples
     g.setdefault("own_mutations", False)   # self gate / level 2: also test mutations read off the LLM's own ontology
+    for k in LOOP1_IDEAS:
+        g.setdefault(k, False)
     g.setdefault("dual_encoding", False)   # method 7: a second encoding (SPARQL) votes against the SHACL
     g.setdefault("dual_worlds", 30)        # random worlds of the LLM's own ontology per dual-encoding round
     for k in ("level", "audit_level3"):
@@ -200,9 +203,12 @@ def append_log(log_file, record):
 
 
 # Gate stages in the order a reply passes them (self gate and gold gate); later = closer to passing.
-STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "meta_shacl",
-               "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests", "own_mutations",
-               "dual_encoding", "behaviour")
+STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sparql_syntax", "sparql_focus", "meta_shacl",
+               "shacl_runtime", "rule_coverage", "examples_format", "examples_syntax", "examples", "self_tests", "examples_missing",
+               "own_mutations", "property_check", "dual_encoding", "behaviour")
+
+# [gate] switches of the self gate, all off by default: the ideas of 28 December 2026 (README.md)
+LOOP1_IDEAS = ("property_check", "examples_separate", "direction_check", "syntax_hints", "plain_integers")
 
 
 def round_rank(report, round_no):
@@ -212,6 +218,15 @@ def round_rank(report, round_no):
     rules_ok = sum((v if isinstance(v, str) else v.get("verdict")) == "OK" for v in verdicts.values())
     stage_rank = len(STAGE_ORDER) if stage is None else (STAGE_ORDER.index(stage) if stage in STAGE_ORDER else -1)
     return (bool(report["passed"]), stage_rank, rules_ok, round_no)
+
+
+_FILES = re.compile(r"^#{1,3}\s*(ONTOLOGY|SHACL)\b", re.IGNORECASE | re.MULTILINE)
+
+
+def complete_reply(sections, tests):
+    """A reply with all three sections, for the gate and for the message history."""
+    return (f"### ONTOLOGY\n```turtle\n{sections['ontology']}\n```\n### SHACL\n```turtle\n{sections['shacl']}\n```\n"
+            f"### TESTS\n{tests_markdown(tests) or ''}")
 
 
 def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
@@ -251,6 +266,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     last_files, outcome, rounds_used, previous_sections, stuck = None, "not_verified", 0, None, False
     # The published result is the BEST round, not the last one: a later round can be worse than an earlier one.
     best_files, best_rank, round_files = None, None, None
+    asked, kept, open_questions = {}, None, {}   # property_check: questions sent; examples_separate: sections and tests to add to
     stuck_result = None   # gate result when the LLM got stuck; the raised temperature stays until it changes
 
     for round_no in range(1, run["max_rounds"] + 1):
@@ -275,6 +291,10 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
               f"(finish: {llm_stats['finish_reason']})")
 
         gold_mode = not (self_mode or syntax_mode)
+        merged = bool(kept) and "#### " in reply and not _FILES.search(re.sub(r"<think>.*?</think>", "", reply, flags=re.S | re.I))
+        if merged:   # the reply to "only the missing examples": put it into the files of the round before
+            new_tests, _ = self_gate.parse_tests(reply, difficulty, rules=own_rules)
+            reply = complete_reply(kept[0], self_gate.merge_tests(kept[1], new_tests))
         sections, problems = parse_reply(reply, run["naming"], concepts, g.get("level", 3) if gold_mode else 3, difficulty,
                                          need_mapping=gold_mode, generation=generation)
         if gold_mode and g.get("level", 3) == 2 and g.get("clause_examples") and not problems:
@@ -287,7 +307,7 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             if spec_info.get("spec") is not None:
                 (out_dir / f"round{round_no}_spec.json").write_text(json.dumps(
                     {"spec": spec_info["spec"], "rule_blocks": spec_info.get("blocks") or {}}, indent=2), encoding="utf-8")
-        tests = None
+        tests, missing_examples = None, []
         if self_mode or syntax_mode:
             sections["mapping"] = None   # call B writes the mapping in Loop 2, not call A
         if self_mode:
@@ -295,9 +315,14 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                 tests, problems = self_gate.parse_tests(reply, difficulty, rules=own_rules)
                 if g.get("clause_examples") and not problems:
                     problems = self_gate.clause_problems(tests, rules_text, difficulty)
+                elif g.get("clause_examples") and g.get("examples_separate"):   # ask for all of them at once
+                    problems = problems + self_gate.clause_problems(tests, rules_text, difficulty)
+                if g.get("examples_separate"):   # the gate runs its other checks first
+                    missing_examples, problems = problems, []
+        kept = None
         report = None
         same = not problems and previous_sections is not None and \
-            (sections["ontology"], sections["shacl"]) == previous_sections
+            (sections["ontology"], sections["shacl"]) == previous_sections and not merged
         record["identical_to_previous"] = same
         if not problems:
             previous_sections = (sections["ontology"], sections["shacl"])
@@ -310,11 +335,12 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             onto_path = out_dir / f"round{round_no}_ontology.ttl"
             shacl_path = out_dir / f"round{round_no}_shacl.ttl"
             onto_path.write_text(sections["ontology"], encoding="utf-8")
+            llm_sections = dict(sections)   # as the LLM wrote them, without the derived shapes
             if run.get("generation", "full") == "owl2shacl":   # method 4: + shapes derived from the OWL axioms
                 import owl2shacl_gen
                 sections["shacl"] = owl2shacl_gen.derive_and_merge(
                     sections["ontology"], sections["shacl"], out_dir / f"round{round_no}_llm_shacl.ttl",
-                    out_dir / f"round{round_no}_derived_shacl.ttl")
+                    out_dir / f"round{round_no}_derived_shacl.ttl", plain_integers=bool(g.get("plain_integers")))
             shacl_path.write_text(sections["shacl"], encoding="utf-8")
             if sections["mapping"] is not None:
                 (out_dir / f"round{round_no}_mapping.json").write_text(json.dumps(sections["mapping"], indent=2), encoding="utf-8")
@@ -341,6 +367,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                     return text
                 dual = {"call": dual_call, "rules_text": rules_text, "worlds": g.get("dual_worlds", 30),
                         "seed": g["seed_base"] + 100 * round_no}
+            if same and asked:   # unchanged files after a question: the LLM says that the rules allow it
+                asked = dict.fromkeys(asked, property_check.MAX_ASKED)
             try:
                 if self_mode or syntax_mode:
                     report = self_gate.self_gate(onto_path, sections["shacl"], tests, difficulty,
@@ -348,7 +376,12 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                                                  syntax_only=syntax_mode,
                                                  own_mutations=bool(g.get("own_mutations")), dual=dual, rules=own_rules,
                                                  smoke_run=int(g.get("smoke_run", 0)) if syntax_mode else 0,
-                                                 smoke_seed=g["seed_base"] + 100 * round_no, **technical)
+                                                 smoke_seed=g["seed_base"] + 100 * round_no, **technical,
+                                                 missing_examples=missing_examples, asked=asked,
+                                                 **{k: bool(g.get(k)) for k in ("property_check", "direction_check", "syntax_hints")})
+                    if report["failed_stage"] == "examples_missing":
+                        kept = (llm_sections, tests)
+                    open_questions[round_no] = [q["key"] for q in report.get("property_questions") or []]
                     (gate_dir / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
                 else:
                     variant = Variant.from_mapping(sections["mapping"]["namespace"], sections["mapping"]["terms"],
@@ -415,9 +448,12 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
             record["rank"] = list(rank)
             if best_rank is None or rank >= best_rank:
                 best_files, best_rank = round_files, rank
+                best_stage, best_round = report["failed_stage"], round_no
         final = passed or round_no == run["max_rounds"]
         if passed:
             outcome = "verified"
+        elif final and best_rank is not None and best_stage == "property_check":
+            outcome = "verified"   # everything else passed in that round; a question does not reject a run
         record.update(final=final, outcome=outcome if final else None)
         append_log(log_file, record)
         if fb:
@@ -459,6 +495,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
         status["spec_stats"] = spec_stats.get(status["from_round"]) if last_files else None
     if self_mode or syntax_mode:   # loop1_decision.py and Loop 2 re-check the bundle with the same settings
         status.update(technical, rule9_shape=own_rules is None)
+        status.update({k: bool(g.get(k)) for k in LOOP1_IDEAS})
+        if g.get("property_check"):   # changes that the published SHACL accepts and the LLM left as they are
+            status["open_property_questions"] = open_questions.get(status["from_round"], [])
     else:   # the verifier levels belong to the gold-gate path
         status["verifier_level"] = g.get("level", 3)
     # level 2: always scored afterwards by our battery; level 1: only with audit_level3 = true.
@@ -681,6 +720,7 @@ def run_experiment(cfg, tag="shapes", note="", config_name="", client=None):
         "gate_seeds": cfg["gate"]["seeds"], "verifier_level": cfg["gate"].get("level", 3), "prompt_version": run.get("prompt_version", "v1"),
         "own_mutations": bool(cfg["gate"].get("own_mutations")), "gate_inference": cfg["gate"]["inference"],
         "generation": run.get("generation", "full"), "dual_encoding": bool(cfg["gate"].get("dual_encoding")),
+        **{k: bool(cfg["gate"].get(k)) for k in LOOP1_IDEAS},
         "results": [],
     }
     exp_file = exp_dir / "experiment.json"

@@ -85,6 +85,22 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 | `[gate] own_mutations` | self gate and level 2: the accepted valid examples, changed in generic ways read off the LLM's own ontology, must be rejected (stage `own_mutations`) |
 | `[gate] dual_encoding`, `dual_worlds` | self gate and level 2 (method 7): a second encoding of the rules votes against the SHACL (stage `dual_encoding`, see below); `dual_worlds` random worlds per round (default 30) |
 
+## Better feedback in the self gate (`configs/plan_JS2_self_loop1_ideas.toml`)
+
+Five switches under `[gate]`, all off by default. They use only the rules text and the model's own files.
+
+- `property_check`: when every other check has passed, the gate changes one value in the model's own valid examples (a
+  second value, no value, a value outside a fixed list, a negative number). Changes that the SHACL still accepts go
+  back as questions, because the gate cannot know whether the rules allow them. Unchanged files count as "allowed",
+  and a question is sent at most twice. A run whose last open point is a question is still accepted;
+  `status.json` lists it under `open_property_questions` (`property_check.py`).
+- `examples_separate`: a missing example no longer stops the round. All other checks run first. If only examples are
+  missing (stage `examples_missing`), the model sends just those, and its other files are kept.
+- `direction_check`: adds a hint when a query uses a property against its own `rdfs:domain` and `rdfs:range`.
+- `syntax_hints`: adds the lines around a Turtle error and the corrected line for common Turtle and SPARQL mistakes
+  (`gate_hints.py`). Neither kind of hint decides whether a round passes.
+- `plain_integers`: a range of `xsd:nonNegativeInteger` or `xsd:positiveInteger` also accepts a plain `5`.
+
 ## Method 4: OWL axioms + owl2shacl (`[run] generation = "owl2shacl"`)
 
 The LLM states every constraint of the "Properties" part as OWL axioms in its ontology (cardinality
