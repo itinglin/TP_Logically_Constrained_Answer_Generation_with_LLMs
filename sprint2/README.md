@@ -3,6 +3,10 @@
 **Question:** can an LLM write its own ontology and SHACL (Loop 1) that then check and improve another
 LLM's answers (Loop 2), with the gold SHACL used only to score the final answers?
 
+## Gemma experiments
+
+[Gemma4-12B results, key insights and TOML files](gemma/README.md) cover the A–J sweep, the shared Qwen validator and the fixed Gemma validator. The [technical recovery](gemma/results/gemma4-12b/test5_recovery/REPORT.md) keeps the original scores separate from the reruns.
+
 ## Flow
 
 ```
