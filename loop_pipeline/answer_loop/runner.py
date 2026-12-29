@@ -341,6 +341,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
             "python": "python_check"}.get(check, "revision_shacl" if revisable else "generated_shacl")
     table = bool(cfg.get("prompt", {}).get("table"))
     digest = bool(cfg.get("prompt", {}).get("digest"))
+    strategy = bool(cfg.get("prompt", {}).get("strategy"))
     restarts = int(cfg["run"].get("restarts", 0))
     if restarts < 0:
         raise ValueError("restarts must be 0 or more")
@@ -383,9 +384,11 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3")
                           + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else "")
                           + (GOLD_PLACEMENTS_SUFFIX if gold_placements else "")
-                          + ("_table" if table else "") + ("_digest" if digest else ""),
+                          + ("_table" if table else "") + ("_digest" if digest else "")
+                          + ("_strategy" if strategy else ""),
         "prompt_table": table,
         "prompt_digest": digest,
+        "prompt_strategy": strategy,
         "unsolvable_confirmations": int(cfg["feedback"].get("unsolvable_confirmations", 2)),
         "restarts": restarts,
         "confirmation_style": ("assumptions" if cfg["feedback"].get("confirmation") == LOOP2_CONFIRMATION_ASSUMPTIONS
@@ -405,9 +408,14 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
             return revision.system_prompt_update(lambda new: make_prompt(
                 rules, new.ontology.read_text(encoding="utf-8"), new, case, True, True, max_requests, table))
     problem_text = case.text
-    if digest:
-        from loop_pipeline.answer_loop.digest import digest_text
-        problem_text = f"{case.text.rstrip()}\n\n{digest_text(case.facts)}\n"
+    if digest or strategy:
+        problem_text = f"{case.text.rstrip()}\n"
+        if digest:
+            from loop_pipeline.answer_loop.digest import digest_text
+            problem_text += f"\n{digest_text(case.facts)}\n"
+        if strategy:
+            from loop_pipeline.answer_loop.strategy import STRATEGY_TEXT
+            problem_text += f"\n{STRATEGY_TEXT}\n"
     prompt = make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests, table)
     answer_checker = ({"gold": checker.gold_placements if gold_placements else checker.gold,
                        "python": checker.python}.get(check) or revision or checker.generated)
@@ -563,7 +571,7 @@ def build_parser(check, revisable=False):
                              "checked like any answer")
     parser.add_argument("--unsolvable-confirmations", type=int, default=2, metavar="N",
                         help="UNSOLVABLE answers in a row that settle the problem (default 2: the answer and one "
-                             "confirmation). Any valid assignment in between wins, so a higher N cuts false UNSOLVABLE "
+                             "confirmation; 1: the first UNSOLVABLE answer stands, best with --restarts). Any valid assignment in between wins, so a higher N cuts false UNSOLVABLE "
                              "at the cost of more rounds on unsolvable problems (at most --max-rounds)")
     parser.add_argument("--restarts", type=int, default=0, metavar="N",
                         help="after an UNSOLVABLE answer is settled, start up to N new conversations from the "
@@ -573,6 +581,10 @@ def build_parser(check, revisable=False):
     parser.add_argument("--prompt-digest", action="store_true",
                         help="add the totals of the problem (books, capacities, Large / Rare, topics, series) after "
                              "the problem text; counted from the facts, no placement and no verdict")
+    parser.add_argument("--prompt-strategy", action="store_true",
+                        help="add a working method after the problem text (series as blocks, the most restricted "
+                             "books first, fix a shelf early only when a rule forces it); no placement and no verdict "
+                             "(answer_loop/strategy.py)")
     parser.add_argument("--prompt-table", action="store_true",
                         help="the answer prompt starts with a table of every book and shelf copied from the problem")
     parser.add_argument("--claim-check", choices=("off", "fallback", "facts"), default="off",
@@ -681,6 +693,8 @@ def prepare(args, parser, check, revisable=False):
         parser.error("--max-requests must be 0 or more.")
     if args.restarts < 0:
         parser.error("--restarts must be 0 or more.")
+    if args.unsolvable_confirmations < 1:
+        parser.error("--unsolvable-confirmations must be 1 or more.")
     if args.restarts and (revisable or args.answer_file):
         parser.error("--restarts needs new conversations: not with C+R or --answer-file.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
@@ -689,7 +703,7 @@ def prepare(args, parser, check, revisable=False):
             "claim_check": args.claim_check, "unsolvable_retry": args.unsolvable_retry,
             "prompt_table": args.prompt_table, "second_opinion": args.second_opinion,
             "unsolvable_confirmations": args.unsolvable_confirmations, "prompt_digest": args.prompt_digest,
-            "restarts": args.restarts}
+            "restarts": args.restarts, "prompt_strategy": args.prompt_strategy}
 
 
 def run(args, prepared, check, revisable=False):
@@ -717,7 +731,8 @@ def run(args, prepared, check, revisable=False):
                    second_opinion=prepared.get("second_opinion"),
                    unsolvable_confirmations=prepared.get("unsolvable_confirmations", 2),
                    prompt_digest=prepared.get("prompt_digest", False),
-                   restarts=prepared.get("restarts", 0))
+                   restarts=prepared.get("restarts", 0),
+                   prompt_strategy=prepared.get("prompt_strategy", False))
     print(f"Results: {output}")
     return output
 
@@ -735,7 +750,7 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
                max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None, claim_check="off",
                unsolvable_retry="off", prompt_table=False, second_opinion=None,
-               unsolvable_confirmations=2, prompt_digest=False, restarts=0):
+               unsolvable_confirmations=2, prompt_digest=False, restarts=0, prompt_strategy=False):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
@@ -760,7 +775,7 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             "feedback": {"mode": feedback_mode, "history": history, "footer": LOOP2_FOOTER,
                          "confirmation": (LOOP2_CONFIRMATION_ASSUMPTIONS if unsolvable_retry == "assumptions"
                                           else LOOP2_CONFIRMATION), **feedback_extra},
-            "prompt": {"table": prompt_table, "digest": prompt_digest},
+            "prompt": {"table": prompt_table, "digest": prompt_digest, "strategy": prompt_strategy},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
         result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,

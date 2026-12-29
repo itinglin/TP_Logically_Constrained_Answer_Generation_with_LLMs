@@ -413,8 +413,8 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     reviewer = cfg["feedback"].get("second_opinion")   # None (default) or {"model": ...}, see second_opinion.py
     reviews = 0
     needed = int(cfg["feedback"].get("unsolvable_confirmations", 2))   # UNSOLVABLE answers in a row that settle it
-    if needed < 2:
-        raise ValueError("unsolvable_confirmations must be 2 or more")
+    if needed < 1:
+        raise ValueError("unsolvable_confirmations must be 1 or more")
     best_attempt = cfg["feedback"].get("best_attempt")   # text asked once, before the first confirmation
     attempt_asked = False
     streak = 0   # UNSOLVABLE answers in a row before this round
@@ -549,6 +549,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             "stop_reason": ("unsolvable_verified" if verified else
                             "unsolvable_second_opinion" if reviewed_unsolvable else
                             "unsolvable_confirmed" if confirmed and previous_unsolvable else
+                            "unsolvable_accepted" if confirmed and needed == 1 and round_no < max_rounds else
                             "unsolvable_last_round" if confirmed else
                             "conforms" if result and result["conforms"] else
                             "max_rounds" if round_no == max_rounds else

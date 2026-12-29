@@ -814,3 +814,51 @@ def test_restarts_work_with_the_generated_shacl_too(tmp_path):
     model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(case)])
     result = run_case(case, bundle, rules, restart_cfg(tmp_path, 1), gold_in_loop=False, client=model)
     assert result["attempts"] == 2 and result["loop_outcome"] == "solved" and result["outcome"] == "solved"
+
+
+def test_strategy_is_added_after_the_problem_only_when_asked_and_gives_no_placement(tmp_path):
+    from loop_pipeline.answer_loop.strategy import STRATEGY_TEXT
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    assert not any(book in STRATEGY_TEXT for book in case.facts["books"]) and "on S" not in STRATEGY_TEXT
+    model = FakeLLM([answer_for(case)])
+    run_case(case, bundle, rules, config(tmp_path / "a"), gold_in_loop=True, client=model)
+    assert STRATEGY_TEXT not in model.calls[0]["messages"][1]["content"]
+    cfg = config(tmp_path / "b")
+    cfg["prompt"] = {"strategy": True, "digest": True}
+    model = FakeLLM([answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    user = model.calls[0]["messages"][1]["content"]
+    assert user.startswith(case.text.rstrip()) and user.rstrip().endswith(STRATEGY_TEXT)
+    assert user.index("Totals of this problem") < user.index(STRATEGY_TEXT)
+    assert result["prompt_strategy"] is True and result["prompt_version"].endswith("_digest_strategy")
+
+
+def test_one_confirmation_accepts_the_first_unsolvable_and_restarts_then_start_anew(tmp_path):
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    unsolvable = next(c for c in cases if not c.expected_solvable)
+    solvable = next(c for c in cases if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path / "a")
+    cfg["feedback"]["unsolvable_confirmations"] = 1
+    model = FakeLLM(["no\nUNSOLVABLE"])
+    result = run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 1 and len(model.calls) == 1 and result["outcome"] == "unsolvable_correct"
+    assert json.loads((tmp_path / "a" / "stats.jsonl").read_text().splitlines()[0])["stop_reason"] == "unsolvable_accepted"
+    cfg = restart_cfg(tmp_path / "b", 3)
+    cfg["feedback"]["unsolvable_confirmations"] = 1
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(solvable)])
+    result = run_case(solvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["outcome"] == "solved" and result["rounds_all_attempts"] == 3 and len(model.calls) == 3
+    assert result["unsolvable_confirmations"] == 1
+    cfg = config(tmp_path / "c")
+    cfg["feedback"]["unsolvable_confirmations"] = 0
+    with pytest.raises(ValueError, match="1 or more"):
+        run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=FakeLoopNever())
+
+
+class FakeLoopNever:
+    def __getattr__(self, name):
+        raise AssertionError("no call expected")
