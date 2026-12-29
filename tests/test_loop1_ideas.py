@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHAPES = ROOT / "Shape synthesis loop"
 sys.path.insert(0, str(SHAPES))
 
+import case_examples  # noqa: E402
 import gate_hints  # noqa: E402
 import owl2shacl_gen  # noqa: E402
 import property_check  # noqa: E402
@@ -272,7 +273,7 @@ def test_open_property_questions_do_not_reject_a_run_when_the_rounds_are_used_up
 
 def test_the_new_config_differs_from_the_old_one_only_in_the_six_switches():
     old, new = (shape_loop.load_config(SHAPES / "configs" / f"plan_{n}.toml")
-                for n in ("JS_self_owl2shacl_clauses", "JS2_self_loop1_ideas"))
+                for n in ("JS_self_owl2shacl_clauses", "JS3_self_case_examples"))
     switches = {k: new["gate"].pop(k) for k in shape_loop.LOOP1_IDEAS}
     assert all(switches.values()) and not any(old["gate"].pop(k) for k in shape_loop.LOOP1_IDEAS)
     old["output"].pop("loop1_self_dir"), new["output"].pop("loop1_self_dir")
@@ -291,3 +292,79 @@ def test_a_value_left_out_example_counts_when_it_is_the_only_or_the_first_one():
     assert problems((True, ""), (True, "value left out"), (False, "value left out")) == []
     assert problems((True, "value left out"), (True, ""), (False, "value left out"), (False, "")) == []
     assert len(problems((True, ""), (True, "value left out"), (False, ""))) == 1
+
+
+# ---- an example per case of a rule ([gate] case_examples)
+
+HARD = (SHAPES / "rules" / "rules_hard.txt").read_text(encoding="utf-8")
+SAME = ":B1 :bookTopic :Bio . :B2 :bookTopic :Bio ."
+CHILD = ":B1 :bookTopic :Bio . :B2 :bookTopic :Gen . :Gen :parent :Bio ."
+SIBLINGS = ":B1 :bookTopic :Mol . :B2 :bookTopic :Gen . :Gen :parent :Bio . :Mol :parent :Bio ."
+COUSINS = ":B1 :bookTopic :Opt . :B2 :bookTopic :Gen . :Gen :parent :Bio . :Opt :parent :Phy ."
+NO_PARENTS = ":B1 :bookTopic :Bio . :B2 :bookTopic :Phy ."
+
+
+def example(rule, valid, label, turtle):
+    return {"rule": rule, "valid": valid, "label": label, "turtle": turtle}
+
+
+def rule_3(near_miss=COUSINS, case_2=CHILD):
+    return [example(3, True, "case 1", SAME), example(3, True, "case 2", case_2), example(3, True, "case 3", SIBLINGS),
+            example(3, False, "near miss", near_miss)]
+
+
+def test_the_cases_are_read_from_the_rules_text():
+    cases = case_examples.rule_cases(HARD, [1, 2, 3, 4, 5, 6, 7])
+    assert set(cases) == {3, 5, 6}
+    assert [c["text"] for c in cases[3]] == ["they are the same topic", "one is the parent of the other", "they have the same parent"]
+    assert [c["text"] for c in cases[5]] == ["Normal books may be stored on normal or oversized shelves."]
+    assert case_examples.near_miss_rules(cases) == [3]
+
+
+def test_the_prompt_lists_each_case_with_its_heading_only_with_the_switch():
+    text = self_gate.instructions("Hard", "v2", rules=[1, 2, 3, 4, 5, 6, 7], clause_examples=True, case_rules_text=HARD)
+    assert "#### Rule 3 valid (case 2)" in text and "one is the parent of the other" in text
+    assert "#### Rule 3 invalid (near miss)" in text
+    assert "case 2" not in self_gate.instructions("Hard", "v2", rules=[1, 2, 3, 4, 5, 6, 7], clause_examples=True)
+
+
+def case_problems(tests):
+    return case_examples.problems(tests, HARD, [3], HEAD)
+
+
+def test_complete_case_examples_are_accepted():
+    assert case_problems(rule_3()) == []
+
+
+def test_a_missing_case_and_a_missing_near_miss_are_named():
+    problems = "\n".join(case_problems(rule_3()[:2]))
+    assert "case 3" in problems and "they have the same parent" in problems and "near miss" in problems
+    assert "case 1" not in problems
+
+
+def test_two_cases_with_the_same_example_are_sent_back():
+    assert "same example" in "\n".join(case_problems(rule_3(case_2=SAME)))
+
+
+def test_a_near_miss_must_use_the_properties_that_tell_the_cases_apart():
+    problems = "\n".join(case_problems(rule_3(near_miss=NO_PARENTS)))
+    assert "near miss" in problems and ":parent" in problems
+
+
+def test_an_example_that_is_not_turtle_is_left_to_the_gate():
+    assert case_problems(rule_3(near_miss="this is not turtle")) == []
+
+
+# ---- property questions: instances without a type, values without a list
+
+def test_an_untyped_instance_without_the_value_counts_as_allowed(tmp_path):
+    example = HEAD + ":B1 :storedOn :S1 ; :bookSize :Large . :B2 :storedOn :S1 . :S1 :capacity 2 ."
+    found = questions(LOOSE, tmp_path, example)
+    assert "bookSize:missing" not in found and "capacity:missing" in found
+
+
+def test_unknown_values_are_asked_about_when_the_ontology_has_no_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "ONTOLOGY", ONTOLOGY.replace(" ; owl:oneOf ( :Normal :Large )", "")
+                        .replace(":Normal a :Size . :Large a :Size .", ""))
+    found = questions(LOOSE, tmp_path)
+    assert "bookSize:unknown_value" in found and "storedOn:unknown_value" not in found

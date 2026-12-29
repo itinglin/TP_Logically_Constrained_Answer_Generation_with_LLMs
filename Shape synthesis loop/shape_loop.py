@@ -65,6 +65,7 @@ from feedback import build_feedback, format_feedback  # noqa: E402
 from prompts import build_prompt, parse_reply  # noqa: E402
 from render import Variant  # noqa: E402
 from run_gate import gate  # noqa: E402
+import case_examples  # noqa: E402
 import property_check  # noqa: E402
 import self_gate  # noqa: E402
 
@@ -208,7 +209,7 @@ STAGE_ORDER = ("ontology_syntax", "ontology", "shacl_syntax", "shacl_terms", "sp
                "own_mutations", "property_check", "dual_encoding", "behaviour")
 
 # [gate] switches of the self gate, all off by default: the ideas of 28 December 2026 (README.md)
-LOOP1_IDEAS = ("property_check", "examples_separate", "direction_check", "syntax_hints", "plain_integers")
+LOOP1_IDEAS = ("property_check", "examples_separate", "direction_check", "syntax_hints", "plain_integers", "case_examples")
 
 
 def round_rank(report, round_no):
@@ -244,7 +245,8 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
     if self_mode:   # no mapping from call A; the LLM also writes its own tests
         system, user = build_prompt(rules_text, concepts, run["naming"], False, difficulty, with_mapping=False,
                                     extra=self_gate.instructions(difficulty, run.get("prompt_version", "v1"),
-                                                                 rules=own_rules, clause_examples=bool(g.get("clause_examples"))),
+                                                                 rules=own_rules, clause_examples=bool(g.get("clause_examples")),
+                                                                 case_rules_text=rules_text if g.get("case_examples") else None),
                                     output=self_gate.output_format(difficulty, rules=own_rules,
                                                                    clause_examples=bool(g.get("clause_examples"))),
                                     rule9_shape=own_rules is None,
@@ -317,6 +319,9 @@ def run_shape_loop(cfg, client, model, difficulty, out_dir, log_file, run_info):
                     problems = self_gate.clause_problems(tests, rules_text, difficulty)
                 elif g.get("clause_examples") and g.get("examples_separate"):   # ask for all of them at once
                     problems = problems + self_gate.clause_problems(tests, rules_text, difficulty)
+                if g.get("case_examples") and (g.get("examples_separate") or not problems):
+                    problems = problems + case_examples.problems(tests, rules_text, self_gate.rule_numbers(difficulty, own_rules),
+                                                                 sections["ontology"])
                 if g.get("examples_separate"):   # the gate runs its other checks first
                     missing_examples, problems = problems, []
         kept = None

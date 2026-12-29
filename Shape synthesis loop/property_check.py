@@ -91,13 +91,18 @@ def _changes(graph, prop, kind, values, ns):
             yield node, text, g
 
 
-def _allowed_by_examples(graphs, prop, kind, cls):
+def _instances(graph, ontology, cls):
+    """Nodes of a class: typed in the example, or using a property whose rdfs:domain is the class."""
+    return set(graph.subjects(RDF.type, cls)) | {s for p in ontology.subjects(RDFS.domain, cls) for s in graph.subjects(p, None)}
+
+
+def _allowed_by_examples(graphs, ontology, prop, kind, cls):
     """The model's own valid examples already show that two values, or no value, are fine."""
     for g in graphs:
         holders = set(g.subjects(prop, None))
         if kind == "two_values" and any(len(set(g.objects(s, prop))) > 1 for s in holders):
             return True
-        if kind == "missing" and cls is not None and set(g.subjects(RDF.type, cls)) - holders:
+        if kind == "missing" and cls is not None and _instances(g, ontology, cls) - holders:
             return True
     return False
 
@@ -111,9 +116,13 @@ def open_questions(ontology, ns, valid_graphs, accepts):
     for prop in sorted(properties, key=str):
         cls, rng = ontology.value(prop, RDFS.domain), ontology.value(prop, RDFS.range)
         values = _fixed_values(ontology, ns, rng) if rng is not None else []
+        if not values:   # no list in the ontology: values that the examples use without describing them
+            objects = {o for g in valid_graphs for o in g.objects(None, prop) if isinstance(o, URIRef)}
+            if objects and not any((o, None, None) in g for g in valid_graphs for o in objects):
+                values = sorted(objects, key=str)
         kinds = ["two_values", "missing"] + (["unknown_value"] if values else []) + (["negative"] if rng in NUMERIC else [])
         for kind in kinds:
-            if _allowed_by_examples(valid_graphs, prop, kind, cls):
+            if _allowed_by_examples(valid_graphs, ontology, prop, kind, cls):
                 continue
             tried = 0
             for node, text, graph in (c for g in valid_graphs for c in _changes(g, prop, kind, values, ns)):

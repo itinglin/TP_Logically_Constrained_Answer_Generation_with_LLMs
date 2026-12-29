@@ -87,7 +87,7 @@ python shape_loop.py configs/shape_loop.toml --naming free --tag free_names
 
 ## Better feedback in the self gate (`configs/plan_JS2_self_loop1_ideas.toml`)
 
-Five switches under `[gate]`, all off by default. They use only the rules text and the model's own files.
+Six switches under `[gate]`, all off by default. They use only the rules text and the model's own files.
 
 - `property_check`: when every other check has passed, the gate changes one value in the model's own valid examples (a
   second value, no value, a value outside a fixed list, a negative number). Changes that the SHACL still accepts go
@@ -99,6 +99,9 @@ Five switches under `[gate]`, all off by default. They use only the rules text a
 - `direction_check`: adds a hint when a query uses a property against its own `rdfs:domain` and `rdfs:range`.
 - `syntax_hints`: adds the lines around a Turtle error and the corrected line for common Turtle and SPARQL mistakes
   (`gate_hints.py`). Neither kind of hint decides whether a round passes.
+- `case_examples` (`configs/plan_JS3_self_case_examples.toml`): some rules name several cases ("if A, B, or C", or what a
+  book "may" do). The prompt then asks for a valid example per case, and for an invalid "near miss" that uses the same
+  properties although no case holds. The cases are read from the rules text (`case_examples.py`).
 - `plain_integers`: a range of `xsd:nonNegativeInteger` or `xsd:positiveInteger` also accepts a plain `5`.
 
 ## Method 4: OWL axioms + owl2shacl (`[run] generation = "owl2shacl"`)

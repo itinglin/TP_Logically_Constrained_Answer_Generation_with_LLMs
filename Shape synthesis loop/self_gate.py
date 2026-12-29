@@ -36,6 +36,7 @@ from run_gate import ShaclValidator, runtime_error_text, shacl_terms_check, spar
 from prompts import CLAUSE_EXAMPLES, Examples, clause_example_problems
 from prompts import RULE_NUMBERS as CLAUSE_RULES   # the rules level 2 asks clause examples for (no Rule 9)
 from turtle_errors import describe, explain
+import case_examples
 import gate_hints
 import property_check as properties_part
 
@@ -64,14 +65,17 @@ def rule_numbers(difficulty, rules=None):
     return list(rules) if rules is not None else RULE_NUMBERS[difficulty]
 
 
-def instructions(difficulty, version="v1", rules=None, clause_examples=False):
+def instructions(difficulty, version="v1", rules=None, clause_examples=False, case_rules_text=None):
     """Text added to the call A prompt in self-test mode (version "v2": per-clause and property examples).
 
     clause_examples adds the same request as at verifier level 2 (prompts.CLAUSE_EXAMPLES): one invalid
-    example per bullet point and the "value left out" examples, which clause_problems then requires."""
-    rules = ", ".join(str(n) for n in rule_numbers(difficulty, rules))
+    example per bullet point and the "value left out" examples, which clause_problems then requires.
+    case_rules_text ([gate] case_examples): the rules text; also ask for an example per case (case_examples.py)."""
+    numbers = rule_numbers(difficulty, rules)
+    rules = ", ".join(str(n) for n in numbers)
     return (INSTRUCTIONS_V1.format(rules=rules) + (INSTRUCTIONS_V2 if version == "v2" else "")
-            + (CLAUSE_EXAMPLES if clause_examples else ""))
+            + (CLAUSE_EXAMPLES if clause_examples else "")
+            + (case_examples.instructions(case_rules_text, numbers) if case_rules_text else ""))
 
 
 INSTRUCTIONS_V1 = """
