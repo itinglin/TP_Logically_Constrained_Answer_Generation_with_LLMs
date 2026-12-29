@@ -277,3 +277,17 @@ def test_the_new_config_differs_from_the_old_one_only_in_the_six_switches():
     assert all(switches.values()) and not any(old["gate"].pop(k) for k in shape_loop.LOOP1_IDEAS)
     old["output"].pop("loop1_self_dir"), new["output"].pop("loop1_self_dir")
     assert old == new
+
+
+# ---- a "value left out" example counts wherever it stands
+
+def test_a_value_left_out_example_counts_when_it_is_the_only_or_the_first_one():
+    rules = "### 5. Sizes\n- Every large book must be on an oversized shelf.\n- A shelf without a size is not oversized.\n"
+
+    def problems(*labels):
+        tests = [{"rule": 5, "valid": valid, "label": label, "turtle": ":a :b :c ."} for valid, label in labels]
+        return self_gate.clause_problems(tests, rules, "Hard")
+
+    assert problems((True, ""), (True, "value left out"), (False, "value left out")) == []
+    assert problems((True, "value left out"), (True, ""), (False, "value left out"), (False, "")) == []
+    assert len(problems((True, ""), (True, "value left out"), (False, ""))) == 1

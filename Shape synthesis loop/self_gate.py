@@ -43,6 +43,7 @@ RULE_NUMBERS = {"Easy": [1, 2, 3, 4], "Medium": [1, 2, 3, 4, 5, 6, 7], "Hard": [
 
 _TEST_HEAD = re.compile(r"^#{2,5}\s*Rule\s*(\d+)\s*[-:]?\s*(valid|invalid)\b([^\n]*)$", re.IGNORECASE | re.MULTILINE)
 _FENCE = re.compile(r"```[A-Za-z]*\s*\n(.*?)```", re.DOTALL)
+_LEFT_OUT = re.compile(r"left out|default|missing value|value missing|no value", re.IGNORECASE)   # as in clause_example_problems
 _RULE_REF = re.compile(r"Rule\s*(\d+)", re.IGNORECASE)
 _PREFIX_LINE = re.compile(r"^\s*@prefix\s+[^\n]*\.\s*$", re.IGNORECASE | re.MULTILINE)
 
@@ -146,11 +147,13 @@ def clause_problems(tests, rules_text, difficulty):
     """[gate] clause_examples: the clause and "value left out" examples that are missing, by the same rule as
     at verifier level 2 (prompts.clause_example_problems; read from the rules text, no gold knowledge)."""
     examples = Examples()
-    for t in tests:
+    left_out = lambda t: bool(_LEFT_OUT.search(t.get("label", "")))   # noqa: E731
+    for t in sorted(tests, key=left_out):   # the first example of a rule loses its label: take a plain one if there is one
         key = (t["rule"], "valid" if t["valid"] else "invalid")
-        if key not in examples:
+        first = key not in examples
+        if first:
             examples[key] = t["turtle"]
-        else:
+        if not first or left_out(t):
             examples.extra.append((*key, t.get("label", ""), t["turtle"]))
     return clause_example_problems(examples, rules_text, CLAUSE_RULES[difficulty])
 
