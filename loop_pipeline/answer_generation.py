@@ -426,6 +426,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if budget_basis not in ("problem", "llm"):
         raise ValueError(f"time_budget_basis must be 'problem' or 'llm', not {budget_basis!r}")
 
+    proved = False   # the last UNSOLVABLE answer was proved by its own counts (claim check)
     for round_no in range(1, max_rounds + 1):
         llm_stats = dict.fromkeys(LLM_FIELDS)
         if round_no == 1 and run.get("answer_file"):
@@ -491,6 +492,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
             from loop_pipeline.answer_loop.unsolvable_claim import check_claim
             claim = check_claim(output, problem, facts=claim_check == "facts")
         verified = claim is not None and claim["status"] == "supported"
+        proved = verified
         # second opinion: a stronger model answers the same problem once, before the confirmation round
         opinion = None
         if (reviewer and unsolvable and not verified and not previous_unsolvable
@@ -628,6 +630,7 @@ def run_loop(cfg, problem_text, problem, rules, ontology, run_info, file_prefix=
     if run_outcome:
         print(f"Outcome: {run_outcome} (expected solvable: {expected_solvable})")
     return {"result": result, "output": output, "outcome": run_outcome, "rounds": round_no,
+            "proved_unsolvable": proved,
             "llm_seconds": round(llm_seconds, 2),
             "problem_seconds": round(time.perf_counter() - problem_start, 2)}
 

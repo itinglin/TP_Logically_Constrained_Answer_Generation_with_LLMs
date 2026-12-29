@@ -737,3 +737,80 @@ def test_gold_answer_placements_needs_the_gold_check(tmp_path):
         runner.main(check="python", argv=base)
     output = runner.main(check="gold", argv=base + ["--prompt-ontology", "gold"])
     assert "_gold_shacl_placements_" in output.name
+
+
+def restart_cfg(tmp_path, restarts, rounds=3):
+    cfg = config(tmp_path)
+    cfg["run"] = {"check": True, "max_rounds": rounds, "restarts": restarts}
+    return cfg
+
+
+def test_restart_starts_a_new_conversation_and_any_valid_answer_wins(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 2), gold_in_loop=True, client=model)
+    assert result["outcome"] == "solved" and result["restarts"] == 2
+    assert result["attempts"] == 2 and result["final_attempt"] == 2 and result["rounds_all_attempts"] == 3
+    assert result["attempt_outcomes"] == ["unsolvable_wrong", "solved"]
+    # the second attempt starts again from the problem: no earlier reply, no confirmation question
+    assert [m["role"] for m in model.calls[2]["messages"]] == ["system", "user"]
+    assert (tmp_path / "restart1_scripted_round1.txt").is_file()
+    assert (tmp_path / "stats_restart1.jsonl").is_file()
+    assert json.loads((tmp_path / "stats_restart1.jsonl").read_text().splitlines()[0])["restart_attempt"] == 1
+
+
+def test_restarts_that_all_say_unsolvable_leave_unsolvable_and_stop_at_the_limit(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE"] * 6)
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 2), gold_in_loop=True, client=model)
+    assert result["outcome"] == "unsolvable_correct" and result["attempts"] == 3
+    assert len(model.calls) == 6 and result["rounds_all_attempts"] == 6
+
+
+def test_a_failed_restart_does_not_replace_a_settled_unsolvable(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    wrong = "```turtle\n@prefix : <http://example.org/> .\n```"
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", wrong, wrong, wrong])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 1), gold_in_loop=True, client=model)
+    assert result["attempts"] == 2 and result["final_attempt"] == 1
+    assert result["outcome"] == "unsolvable_correct"
+
+
+def test_restarts_are_off_by_default_and_refused_with_a_saved_answer(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE"] * 2)
+    result = run_case(case, bundle, rules, config(tmp_path / "a"), gold_in_loop=True, client=model)
+    assert result["restarts"] == 0 and "attempts" not in result and len(model.calls) == 2
+    cfg = restart_cfg(tmp_path / "b", 1)
+    cfg["run"]["answer_file"] = tmp_path / "x.txt"
+    with pytest.raises(ValueError, match="restarts"):
+        run_case(case, bundle, rules, cfg, gold_in_loop=True, client=FakeLLM([]))
+
+
+def test_a_claim_proved_by_its_counts_needs_no_restart(tmp_path):
+    rules, case = claim_case(solvable=False)
+    series, first, second = series_topic_clash(case.facts)[0]
+    reason = f"Series {series} has {first} and {second}, whose topics are not compatible (Rule 3 and Rule 7).\n\nUNSOLVABLE"
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = restart_cfg(tmp_path, 3)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM([reason] * 4)
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["outcome"] == "unsolvable_correct" and result["attempts"] == 1 and len(model.calls) == 1
+
+
+def test_restarts_work_with_the_generated_shacl_too(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 1), gold_in_loop=False, client=model)
+    assert result["attempts"] == 2 and result["loop_outcome"] == "solved" and result["outcome"] == "solved"

@@ -341,6 +341,11 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
             "python": "python_check"}.get(check, "revision_shacl" if revisable else "generated_shacl")
     table = bool(cfg.get("prompt", {}).get("table"))
     digest = bool(cfg.get("prompt", {}).get("digest"))
+    restarts = int(cfg["run"].get("restarts", 0))
+    if restarts < 0:
+        raise ValueError("restarts must be 0 or more")
+    if restarts and (revisable or cfg["run"].get("answer_file")):
+        raise ValueError("restarts start new conversations: not with C+R or a saved answer")
     if revisable and cfg["feedback"].get("second_opinion"):
         raise ValueError("a second opinion is not available with C+R (the checker would see the reviewer's reply)")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
@@ -382,6 +387,7 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "prompt_table": table,
         "prompt_digest": digest,
         "unsolvable_confirmations": int(cfg["feedback"].get("unsolvable_confirmations", 2)),
+        "restarts": restarts,
         "confirmation_style": ("assumptions" if cfg["feedback"].get("confirmation") == LOOP2_CONFIRMATION_ASSUMPTIONS
                                else "best_attempt" if cfg["feedback"].get("best_attempt") else "default"),
         # placements_only: mapping-first answer (### MAPPING + :storedOn triples) or gold placements-only
@@ -402,13 +408,30 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
     if digest:
         from loop_pipeline.answer_loop.digest import digest_text
         problem_text = f"{case.text.rstrip()}\n\n{digest_text(case.facts)}\n"
-    loop = run_loop(
-        cfg, problem_text, case.facts, rules, ontology, run_info, client=client,
-        system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests, table),
-        check_answer=({"gold": checker.gold_placements if gold_placements else checker.gold,
-                       "python": checker.python}.get(check) or revision or checker.generated),
-        refresh_system_prompt=refresh,
-    )
+    prompt = make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests, table)
+    answer_checker = ({"gold": checker.gold_placements if gold_placements else checker.gold,
+                       "python": checker.python}.get(check) or revision or checker.generated)
+    attempts = []   # restarts: a settled UNSOLVABLE is followed by a new conversation (at most `restarts` times)
+    for attempt in range(restarts + 1):
+        attempt_cfg, attempt_info, prefix = cfg, run_info, ""
+        if attempt:
+            log_file = cfg["output"]["log_file"]
+            attempt_cfg = {**cfg, "output": {**cfg["output"], "log_file": log_file.with_name(f"stats_restart{attempt}.jsonl")}}
+            prefix = f"restart{attempt}_"
+        if restarts:
+            attempt_info = {**run_info, "restart_attempt": attempt}
+        loop = run_loop(
+            attempt_cfg, problem_text, case.facts, rules, ontology, attempt_info, file_prefix=prefix, client=client,
+            system_prompt=prompt, check_answer=answer_checker, refresh_system_prompt=refresh,
+        )
+        attempts.append(loop)
+        # a valid answer or a failed search ends it; so does an UNSOLVABLE proved by its own counts
+        if not loop["result"]["unsolvable"] or loop["proved_unsolvable"]:
+            break
+    final_attempt = len(attempts) - 1
+    if final_attempt and not attempts[-1]["result"]["unsolvable"] and not attempts[-1]["result"]["conforms"]:
+        final_attempt -= 1   # the new conversation found nothing valid: the settled UNSOLVABLE stands
+    loop = attempts[final_attempt]
 
     # C+R: the last reply may be a revision; the run is scored on the last answer.
     answer = loop["output"]
@@ -428,6 +451,9 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
     return {
         **run_info,
         "rounds": loop["rounds"],
+        **({"attempts": len(attempts), "final_attempt": final_attempt + 1,
+            "attempt_outcomes": [a["outcome"] for a in attempts],
+            "rounds_all_attempts": sum(a["rounds"] for a in attempts)} if restarts else {}),
         "answer": answer,
         "last_reply_was_revision": revision is not None and not contains_answer(loop["output"]),
         "revision": revision.summary() if revision is not None else None,
@@ -441,8 +467,8 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "loop_outcome": loop["outcome"],   # by the loop validator (the run's outcome when no gold score exists)
         "gold_pending": gold_result is None and not round_result["unsolvable"],
         "gold_deferred": defer_gold,
-        "llm_seconds": loop["llm_seconds"],
-        "problem_seconds": loop["problem_seconds"],
+        "llm_seconds": round(sum(a["llm_seconds"] for a in attempts), 2),
+        "problem_seconds": round(sum(a["problem_seconds"] for a in attempts), 2),
     }
 
 
@@ -539,6 +565,11 @@ def build_parser(check, revisable=False):
                         help="UNSOLVABLE answers in a row that settle the problem (default 2: the answer and one "
                              "confirmation). Any valid assignment in between wins, so a higher N cuts false UNSOLVABLE "
                              "at the cost of more rounds on unsolvable problems (at most --max-rounds)")
+    parser.add_argument("--restarts", type=int, default=0, metavar="N",
+                        help="after an UNSOLVABLE answer is settled, start up to N new conversations from the "
+                             "beginning (default 0 = off). The first valid assignment wins; if none is found the "
+                             "UNSOLVABLE answer stands. Costs up to N+1 times the rounds on unsolvable problems. "
+                             "Not with C+R or --answer-file")
     parser.add_argument("--prompt-digest", action="store_true",
                         help="add the totals of the problem (books, capacities, Large / Rare, topics, series) after "
                              "the problem text; counted from the facts, no placement and no verdict")
@@ -648,12 +679,17 @@ def prepare(args, parser, check, revisable=False):
         parser.error(str(exc))
     if args.max_requests < 0:
         parser.error("--max-requests must be 0 or more.")
+    if args.restarts < 0:
+        parser.error("--restarts must be 0 or more.")
+    if args.restarts and (revisable or args.answer_file):
+        parser.error("--restarts needs new conversations: not with C+R or --answer-file.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
             "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests,
             "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model,
             "claim_check": args.claim_check, "unsolvable_retry": args.unsolvable_retry,
             "prompt_table": args.prompt_table, "second_opinion": args.second_opinion,
-            "unsolvable_confirmations": args.unsolvable_confirmations, "prompt_digest": args.prompt_digest}
+            "unsolvable_confirmations": args.unsolvable_confirmations, "prompt_digest": args.prompt_digest,
+            "restarts": args.restarts}
 
 
 def run(args, prepared, check, revisable=False):
@@ -680,7 +716,8 @@ def run(args, prepared, check, revisable=False):
                    prompt_table=prepared.get("prompt_table", False),
                    second_opinion=prepared.get("second_opinion"),
                    unsolvable_confirmations=prepared.get("unsolvable_confirmations", 2),
-                   prompt_digest=prepared.get("prompt_digest", False))
+                   prompt_digest=prepared.get("prompt_digest", False),
+                   restarts=prepared.get("restarts", 0))
     print(f"Results: {output}")
     return output
 
@@ -698,7 +735,7 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
                max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None, claim_check="off",
                unsolvable_retry="off", prompt_table=False, second_opinion=None,
-               unsolvable_confirmations=2, prompt_digest=False):
+               unsolvable_confirmations=2, prompt_digest=False, restarts=0):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
@@ -719,7 +756,7 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             feedback_extra["best_attempt"] = LOOP2_BEST_ATTEMPT
         cfg = {
             "llm": llm,
-            "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},
+            "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file, "restarts": restarts},
             "feedback": {"mode": feedback_mode, "history": history, "footer": LOOP2_FOOTER,
                          "confirmation": (LOOP2_CONFIRMATION_ASSUMPTIONS if unsolvable_retry == "assumptions"
                                           else LOOP2_CONFIRMATION), **feedback_extra},
