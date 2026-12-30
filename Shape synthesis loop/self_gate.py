@@ -428,7 +428,7 @@ def self_gate(ontology_path, shacl_text, tests, difficulty, meta_shacl=True, inf
         valid_graphs = [Graph().parse(data=prefixes + "\n" + d["turtle"], format="turtle")
                         for d in report["details"] if d["valid"] and d["verdict"] == "OK"]
         asked = {} if asked is None else asked
-        found = properties_part.open_questions(ontology, ns, valid_graphs, lambda g: run_shapes(validator, shapes, g)[0])
+        found = properties_part.open_questions(ontology, ns, valid_graphs, lambda g: violated_constraints(validator, shapes, g))
         report["property_questions"] = found
         new = [q for q in found if asked.get(q["key"], 0) < properties_part.MAX_ASKED]
         log(f"    property check: {len(found)} changed example(s) accepted, {len(new)} to ask about")
@@ -511,8 +511,17 @@ def ontology_mutations(ontology, ns, valid_graphs):
     return out
 
 
-def run_shapes(validator, shapes, data):
-    """Validate one example. -> (conforms, [(message, {rule numbers})]) or (None, [error])."""
+def violated_constraints(validator, shapes, data):
+    """The constraints of the SHACL that data violates, as a set (empty: it conforms); None: it could not be run."""
+    conforms, report = _validate(validator, shapes, data)
+    if conforms is None:
+        return None
+    return {tuple(report.value(r, p) for p in (SH.sourceShape, SH.sourceConstraint, SH.sourceConstraintComponent))
+            for r in report.subjects(RDF.type, SH.ValidationResult)}
+
+
+def _validate(validator, shapes, data):
+    """(conforms, report graph) with the gate's light inference, or (None, error text)."""
     from pyshacl import validate
     data = validator._light_closure(data) if validator.inference == "light" else data
     if validator.inference == "light":
@@ -521,9 +530,17 @@ def run_shapes(validator, shapes, data):
     try:
         conforms, report, _ = validate(data, shacl_graph=shapes, inference=None, abort_on_first=False)
     except Exception as e:
-        return None, ["pySHACL could not run your shapes: " + " ".join(str(e).split())[:400]]
+        return None, "pySHACL could not run your shapes: " + " ".join(str(e).split())[:400]
     if not hasattr(report, "subjects"):
-        return None, ["pySHACL could not run your shapes: " + str(getattr(report, "message", report))[:400]]
+        return None, "pySHACL could not run your shapes: " + str(getattr(report, "message", report))[:400]
+    return conforms, report
+
+
+def run_shapes(validator, shapes, data):
+    """Validate one example. -> (conforms, [(message, {rule numbers})]) or (None, [error])."""
+    conforms, report = _validate(validator, shapes, data)
+    if conforms is None:
+        return None, [report]
     results = []
     for result in report.subjects(RDF.type, SH.ValidationResult):
         focus = report.value(result, SH.focusNode)

@@ -77,6 +77,8 @@ def _changes(graph, prop, kind, values, ns):
             if kind == "two_values":
                 g, second = _second_value(g, prop, o, values, ns)
                 g.add((node, prop, second))
+                control = _copy(g)   # the second value alone: what is wrong here is not wrong because of two values
+                control.remove((node, prop, o))
                 text = f"two values of :{_name(prop)}: {_show(o)} and {_show(second)}"
             else:
                 g.remove((node, prop, o))
@@ -88,7 +90,7 @@ def _changes(graph, prop, kind, values, ns):
                         new = Literal("something else")
                     g.add((node, prop, new))
                     text = f"the value {_show(new)} for :{_name(prop)}"
-            yield node, text, g
+            yield node, text, g, control if kind == "two_values" else None
 
 
 def _instances(graph, ontology, cls):
@@ -107,8 +109,18 @@ def _allowed_by_examples(graphs, ontology, prop, kind, cls):
     return False
 
 
-def open_questions(ontology, ns, valid_graphs, accepts):
-    """Changes that the SHACL accepts. accepts(graph) -> True | False | None (could not be run).
+def _accepted(violations, graph, control):
+    """True when no constraint rejects the change itself. A second value counts as rejected only by a constraint that
+    accepts the second value alone; e.g. "large books need an oversized shelf" says nothing about two sizes."""
+    found = violations(graph)
+    if not found or control is None:
+        return found is not None and not found
+    alone = violations(control)
+    return alone is not None and found <= alone
+
+
+def open_questions(ontology, ns, valid_graphs, violations):
+    """Changes that the SHACL accepts. violations(graph) -> set of violated constraints | None (could not be run).
     Returns [{"key": "bookSize:two_values", "text", "turtle"}], one per property and kind of change."""
     out = []
     properties = {p for t in (OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property)
@@ -125,12 +137,12 @@ def open_questions(ontology, ns, valid_graphs, accepts):
             if _allowed_by_examples(valid_graphs, ontology, prop, kind, cls):
                 continue
             tried = 0
-            for node, text, graph in (c for g in valid_graphs for c in _changes(g, prop, kind, values, ns)):
+            for node, text, graph, control in (c for g in valid_graphs for c in _changes(g, prop, kind, values, ns)):
                 if tried == MAX_TRIES:
                     break
                 tried += 1
-                turtle = graph.serialize(format="turtle")   # before accepts(), which may add the ontology
-                if accepts(graph):
+                turtle = graph.serialize(format="turtle")   # before violations(), which may add the ontology
+                if _accepted(violations, graph, control):
                     owner = f"a :{_name(cls)}" if isinstance(cls, URIRef) else f":{_name(node)}"
                     out.append({"key": f"{_name(prop)}:{kind}", "text": f"{owner} with {text}", "turtle": turtle})
                     break

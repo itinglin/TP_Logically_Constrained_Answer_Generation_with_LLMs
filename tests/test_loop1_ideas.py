@@ -56,7 +56,7 @@ def questions(shacl, tmp_path, example=EXAMPLE):
     validator = self_gate.ShaclValidator(shacl, str(path), "light")
     found = property_check.open_questions(Graph().parse(data=ONTOLOGY, format="turtle"), "http://example.org/lib#",
                                           [Graph().parse(data=example, format="turtle")],
-                                          lambda g: self_gate.run_shapes(validator, shapes, g)[0])
+                                          lambda g: self_gate.violated_constraints(validator, shapes, g))
     return {q["key"] for q in found}
 
 
@@ -368,3 +368,20 @@ def test_unknown_values_are_asked_about_when_the_ontology_has_no_list(tmp_path, 
                         .replace(":Normal a :Size . :Large a :Size .", ""))
     found = questions(LOOSE, tmp_path)
     assert "bookSize:unknown_value" in found and "storedOn:unknown_value" not in found
+
+
+LARGE_NEEDS_OVERSIZED = HEAD + """
+:X a sh:NodeShape ; sh:targetClass :Book ; sh:sparql [ sh:select "SELECT $this WHERE { $this <http://example.org/lib#bookSize> <http://example.org/lib#Large> }" ] .
+"""
+NORMAL_BOOK = HEAD + ":B1 a :Book ; :storedOn :S1 ; :bookSize :Normal . :S1 a :Shelf ; :capacity 2 ."
+
+
+def test_a_second_value_rejected_for_another_reason_is_still_asked_about(tmp_path):
+    assert "bookSize:two_values" in questions(LARGE_NEEDS_OVERSIZED, tmp_path, NORMAL_BOOK)
+
+
+def test_a_limit_to_one_value_is_recognised_next_to_another_reason(tmp_path):
+    limit = " :X sh:property [ sh:path :bookSize ; sh:maxCount 1 ] ."
+    assert "bookSize:two_values" not in questions(LARGE_NEEDS_OVERSIZED + limit, tmp_path, NORMAL_BOOK)
+    query = """ :Z a sh:NodeShape ; sh:targetClass :Book ; sh:sparql [ sh:select "SELECT $this WHERE { $this <http://example.org/lib#bookSize> ?a, ?b FILTER (?a != ?b) }" ] ."""
+    assert "bookSize:two_values" not in questions(LARGE_NEEDS_OVERSIZED + query, tmp_path, NORMAL_BOOK)
