@@ -11,6 +11,7 @@ from Problem_instance_generator.solver import solve
 from loop_pipeline.answer_loop.checking import AnswerChecker
 from loop_pipeline.answer_loop.problems import PIPELINE, VARIANTS, ProblemCase
 from loop_pipeline.answer_loop.runner import LOOP1, run_case
+from loop_pipeline.answer_loop.unsolvable_claim import series_topic_clash
 from loop_pipeline.answer_loop.vocabulary import Vocabulary, ShapeBundle
 from loop_pipeline.instances import solution_to_turtle
 from loop_pipeline.loop_checker import EX
@@ -233,6 +234,181 @@ def test_unsolvable_is_confirmed_and_graded_against_solver(tmp_path, solvable):
     assert result["rounds"] == 2
     assert model.calls[1]["messages"][-1]["content"] == CONFIRMATION
     assert result["outcome"] == ("unsolvable_wrong" if solvable else "unsolvable_correct")
+
+
+def claim_case(*, solvable):
+    """A Hard problem whose series have incompatible topics (unsolvable) or a solvable one."""
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    return rules, next(case for case in cases if case.expected_solvable is solvable
+                       and bool(series_topic_clash(case.facts)) is (not solvable))
+
+
+def test_claim_check_ends_the_run_when_the_reason_is_true(tmp_path):
+    rules, case = claim_case(solvable=False)
+    series, first, second = series_topic_clash(case.facts)[0]
+    reason = f"Series {series} has {first} and {second}, whose topics are not compatible (Rule 3 and Rule 7).\n\nUNSOLVABLE"
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM([reason, reason])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 1 and len(model.calls) == 1
+    assert result["outcome"] == "unsolvable_correct"
+
+
+def test_claim_check_off_still_asks_for_a_confirmation(tmp_path):
+    rules, case = claim_case(solvable=False)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["Rule 3 and Rule 7 make it impossible.\nUNSOLVABLE"] * 2)
+    result = run_case(case, bundle, rules, config(tmp_path), gold_in_loop=True, client=model)
+    assert result["rounds"] == 2 and model.calls[1]["messages"][-1]["content"] == CONFIRMATION
+
+
+def test_claim_check_names_the_numbers_when_the_reason_is_not_shown(tmp_path):
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM(["Rule 4: there are too many books for the shelves.\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    feedback = model.calls[1]["messages"][-1]["content"]
+    assert "do not show the conflict" in feedback and feedback.endswith(CONFIRMATION)
+    assert result["rounds"] == 2 and result["outcome"] == "solved"
+
+
+def test_facts_option_lists_a_wrong_fact_before_the_confirmation(tmp_path):
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    book = next(b for b, v in case.facts["books"].items() if not v.get("rare"))
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path)
+    cfg["feedback"]["claim_check"] = "facts"
+    model = FakeLLM([f"{book} is Rare, so the problem cannot be solved.\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    feedback = model.calls[1]["messages"][-1]["content"]
+    assert f"{book} is not Rare" in feedback and feedback.endswith(CONFIRMATION)
+    assert result["outcome"] == "solved"
+
+
+def test_prompt_table_and_assumption_retry_are_opt_in(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    plain = runner.make_prompt(rules, "ontology", bundle, case)
+    table = runner.make_prompt(rules, "ontology", bundle, case, table=True)
+    assert runner.TABLE_STEP not in plain and runner.TABLE_STEP in table
+    assert table.replace(runner.TABLE_STEP, "") == plain
+    cfg = config(tmp_path)
+    cfg["feedback"]["confirmation"] = runner.LOOP2_CONFIRMATION_ASSUMPTIONS
+    cfg["prompt"] = {"table": True}
+    model = FakeLLM(["no solution\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert model.calls[1]["messages"][-1]["content"] == runner.LOOP2_CONFIRMATION_ASSUMPTIONS
+    assert runner.TABLE_STEP in model.calls[0]["messages"][0]["content"]
+    assert result["prompt_version"].endswith("_table") and result["outcome"] == "solved"
+
+
+def second_opinion_cfg(tmp_path):
+    cfg = config(tmp_path)
+    cfg["feedback"]["second_opinion"] = {"model": "reviewer"}
+    return cfg
+
+
+def test_second_opinion_that_finds_a_solution_goes_back_as_a_notice_only(tmp_path):
+    from loop_pipeline.answer_loop.second_opinion import SOLVABLE_NOTICE
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no solution\nUNSOLVABLE", answer_for(case), answer_for(case)])
+    result = run_case(case, bundle, rules, second_opinion_cfg(tmp_path), gold_in_loop=True, client=model)
+    assert model.calls[1]["model"] == "reviewer"
+    assert model.calls[2]["messages"][-1]["content"] == SOLVABLE_NOTICE
+    assert "B1" not in SOLVABLE_NOTICE and ":storedOn" not in SOLVABLE_NOTICE   # no assignment is leaked
+    assert result["rounds"] == 2 and result["outcome"] == "solved"
+
+
+def test_second_opinion_that_agrees_confirms_at_once(tmp_path):
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if not case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no solution\nUNSOLVABLE", "also none\nUNSOLVABLE"])
+    result = run_case(case, bundle, rules, second_opinion_cfg(tmp_path), gold_in_loop=True, client=model)
+    assert result["rounds"] == 1 and len(model.calls) == 2
+    assert result["outcome"] == "unsolvable_correct"
+
+
+def test_second_opinion_that_is_inconclusive_keeps_the_confirmation(tmp_path):
+    rules = rules_for("Hard")
+    case = next(case for case in ProblemCase.load("Hard", None, ("pv1",), rules) if case.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no solution\nUNSOLVABLE", "I could not decide.", answer_for(case)])
+    result = run_case(case, bundle, rules, second_opinion_cfg(tmp_path), gold_in_loop=True, client=model)
+    assert model.calls[2]["messages"][-1]["content"] == CONFIRMATION
+    assert result["outcome"] == "solved"
+
+
+def test_more_confirmations_need_more_unsolvable_answers_and_any_valid_answer_wins(tmp_path):
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    unsolvable = next(c for c in cases if not c.expected_solvable)
+    solvable = next(c for c in cases if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path / "a")
+    cfg["feedback"]["unsolvable_confirmations"] = 3
+    model = FakeLLM(["no\nUNSOLVABLE"] * 3)
+    result = run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 3 and result["outcome"] == "unsolvable_correct"
+    assert model.calls[2]["messages"][-1]["content"] == CONFIRMATION
+    cfg = config(tmp_path / "b")
+    cfg["feedback"]["unsolvable_confirmations"] = 3
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(solvable)])
+    result = run_case(solvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 3 and result["outcome"] == "solved"
+    assert result["unsolvable_confirmations"] == 3
+
+
+def test_best_attempt_asks_once_for_an_assignment_to_check(tmp_path):
+    from loop_pipeline.answer_loop import runner
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    solvable = next(c for c in cases if c.expected_solvable)
+    unsolvable = next(c for c in cases if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path / "a")
+    cfg["feedback"]["best_attempt"] = runner.LOOP2_BEST_ATTEMPT
+    model = FakeLLM(["no\nUNSOLVABLE", answer_for(solvable)])
+    result = run_case(solvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert model.calls[1]["messages"][-1]["content"] == runner.LOOP2_BEST_ATTEMPT
+    assert result["outcome"] == "solved" and result["confirmation_style"] == "best_attempt"
+    cfg = config(tmp_path / "b")
+    cfg["feedback"]["best_attempt"] = runner.LOOP2_BEST_ATTEMPT
+    model = FakeLLM(["no\nUNSOLVABLE", "still none\nUNSOLVABLE"])
+    result = run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 2 and result["outcome"] == "unsolvable_correct"
+
+
+def test_digest_is_added_after_the_problem_and_only_when_asked(tmp_path):
+    from loop_pipeline.answer_loop.digest import digest_text
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    text = digest_text(case.facts)
+    assert "not a solution" in text and f"{len(case.facts['books'])} books" in text
+    assert "solvable" not in text.lower().replace("unsolvable", "")
+    cfg = config(tmp_path / "a")
+    model = FakeLLM([answer_for(case)])
+    run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert "Totals of this problem" not in model.calls[0]["messages"][1]["content"]
+    cfg = config(tmp_path / "b")
+    cfg["prompt"] = {"digest": True}
+    model = FakeLLM([answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert model.calls[0]["messages"][1]["content"].startswith(case.text.rstrip())
+    assert text in model.calls[0]["messages"][1]["content"]
+    assert result["prompt_version"].endswith("_digest") and result["outcome"] == "solved"
 
 
 # ------------------------------------------------------------ main pipeline: call B writes the mapping
@@ -561,3 +737,128 @@ def test_gold_answer_placements_needs_the_gold_check(tmp_path):
         runner.main(check="python", argv=base)
     output = runner.main(check="gold", argv=base + ["--prompt-ontology", "gold"])
     assert "_gold_shacl_placements_" in output.name
+
+
+def restart_cfg(tmp_path, restarts, rounds=3):
+    cfg = config(tmp_path)
+    cfg["run"] = {"check": True, "max_rounds": rounds, "restarts": restarts}
+    return cfg
+
+
+def test_restart_starts_a_new_conversation_and_any_valid_answer_wins(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 2), gold_in_loop=True, client=model)
+    assert result["outcome"] == "solved" and result["restarts"] == 2
+    assert result["attempts"] == 2 and result["final_attempt"] == 2 and result["rounds_all_attempts"] == 3
+    assert result["attempt_outcomes"] == ["unsolvable_wrong", "solved"]
+    # the second attempt starts again from the problem: no earlier reply, no confirmation question
+    assert [m["role"] for m in model.calls[2]["messages"]] == ["system", "user"]
+    assert (tmp_path / "restart1_scripted_round1.txt").is_file()
+    assert (tmp_path / "stats_restart1.jsonl").is_file()
+    assert json.loads((tmp_path / "stats_restart1.jsonl").read_text().splitlines()[0])["restart_attempt"] == 1
+
+
+def test_restarts_that_all_say_unsolvable_leave_unsolvable_and_stop_at_the_limit(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE"] * 6)
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 2), gold_in_loop=True, client=model)
+    assert result["outcome"] == "unsolvable_correct" and result["attempts"] == 3
+    assert len(model.calls) == 6 and result["rounds_all_attempts"] == 6
+
+
+def test_a_failed_restart_does_not_replace_a_settled_unsolvable(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    wrong = "```turtle\n@prefix : <http://example.org/> .\n```"
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", wrong, wrong, wrong])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 1), gold_in_loop=True, client=model)
+    assert result["attempts"] == 2 and result["final_attempt"] == 1
+    assert result["outcome"] == "unsolvable_correct"
+
+
+def test_restarts_are_off_by_default_and_refused_with_a_saved_answer(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if not c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE"] * 2)
+    result = run_case(case, bundle, rules, config(tmp_path / "a"), gold_in_loop=True, client=model)
+    assert result["restarts"] == 0 and "attempts" not in result and len(model.calls) == 2
+    cfg = restart_cfg(tmp_path / "b", 1)
+    cfg["run"]["answer_file"] = tmp_path / "x.txt"
+    with pytest.raises(ValueError, match="restarts"):
+        run_case(case, bundle, rules, cfg, gold_in_loop=True, client=FakeLLM([]))
+
+
+def test_a_claim_proved_by_its_counts_needs_no_restart(tmp_path):
+    rules, case = claim_case(solvable=False)
+    series, first, second = series_topic_clash(case.facts)[0]
+    reason = f"Series {series} has {first} and {second}, whose topics are not compatible (Rule 3 and Rule 7).\n\nUNSOLVABLE"
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = restart_cfg(tmp_path, 3)
+    cfg["feedback"]["claim_check"] = "fallback"
+    model = FakeLLM([reason] * 4)
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["outcome"] == "unsolvable_correct" and result["attempts"] == 1 and len(model.calls) == 1
+
+
+def test_restarts_work_with_the_generated_shacl_too(tmp_path):
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(case)])
+    result = run_case(case, bundle, rules, restart_cfg(tmp_path, 1), gold_in_loop=False, client=model)
+    assert result["attempts"] == 2 and result["loop_outcome"] == "solved" and result["outcome"] == "solved"
+
+
+def test_strategy_is_added_after_the_problem_only_when_asked_and_gives_no_placement(tmp_path):
+    from loop_pipeline.answer_loop.strategy import STRATEGY_TEXT
+    rules = rules_for("Hard")
+    case = next(c for c in ProblemCase.load("Hard", None, ("pv1",), rules) if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    assert not any(book in STRATEGY_TEXT for book in case.facts["books"]) and "on S" not in STRATEGY_TEXT
+    model = FakeLLM([answer_for(case)])
+    run_case(case, bundle, rules, config(tmp_path / "a"), gold_in_loop=True, client=model)
+    assert STRATEGY_TEXT not in model.calls[0]["messages"][1]["content"]
+    cfg = config(tmp_path / "b")
+    cfg["prompt"] = {"strategy": True, "digest": True}
+    model = FakeLLM([answer_for(case)])
+    result = run_case(case, bundle, rules, cfg, gold_in_loop=True, client=model)
+    user = model.calls[0]["messages"][1]["content"]
+    assert user.startswith(case.text.rstrip()) and user.rstrip().endswith(STRATEGY_TEXT)
+    assert user.index("Totals of this problem") < user.index(STRATEGY_TEXT)
+    assert result["prompt_strategy"] is True and result["prompt_version"].endswith("_digest_strategy")
+
+
+def test_one_confirmation_accepts_the_first_unsolvable_and_restarts_then_start_anew(tmp_path):
+    rules = rules_for("Hard")
+    cases = ProblemCase.load("Hard", None, ("pv1",), rules)
+    unsolvable = next(c for c in cases if not c.expected_solvable)
+    solvable = next(c for c in cases if c.expected_solvable)
+    bundle = ShapeBundle.load(LOOP1 / "maki-chat" / "Hard", "Hard")
+    cfg = config(tmp_path / "a")
+    cfg["feedback"]["unsolvable_confirmations"] = 1
+    model = FakeLLM(["no\nUNSOLVABLE"])
+    result = run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["rounds"] == 1 and len(model.calls) == 1 and result["outcome"] == "unsolvable_correct"
+    assert json.loads((tmp_path / "a" / "stats.jsonl").read_text().splitlines()[0])["stop_reason"] == "unsolvable_accepted"
+    cfg = restart_cfg(tmp_path / "b", 3)
+    cfg["feedback"]["unsolvable_confirmations"] = 1
+    model = FakeLLM(["no\nUNSOLVABLE", "no\nUNSOLVABLE", answer_for(solvable)])
+    result = run_case(solvable, bundle, rules, cfg, gold_in_loop=True, client=model)
+    assert result["outcome"] == "solved" and result["rounds_all_attempts"] == 3 and len(model.calls) == 3
+    assert result["unsolvable_confirmations"] == 1
+    cfg = config(tmp_path / "c")
+    cfg["feedback"]["unsolvable_confirmations"] = 0
+    with pytest.raises(ValueError, match="1 or more"):
+        run_case(unsolvable, bundle, rules, cfg, gold_in_loop=True, client=FakeLoopNever())
+
+
+class FakeLoopNever:
+    def __getattr__(self, name):
+        raise AssertionError("no call expected")

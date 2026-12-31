@@ -74,6 +74,14 @@ STEPS_V3 = """Work step by step before you answer:
 5. Only if no assignment can satisfy all rules, the problem is unsolvable. A failed attempt is not enough:
    you must be able to show why no assignment can work.
 """
+# Optional (--prompt-table): the problem is copied into a table before anything is assigned. Replies that
+# declared a solvable problem UNSOLVABLE often misread one value (a book that is only Rare taken as Large).
+TABLE_STEP = """Before you assign anything, copy the problem into a table, exactly as given: one row per book
+(ID, topic, size, rare, series) and one row per shelf (ID, capacity, size, collection). A value that is not given
+has its default (size Normal, not rare, no series, collection General). Use only the values of this table in
+every step below.
+
+"""
 UNSOLVABLE_V2 = ("- If there is no solution (Rule 8): explain why, then end with a last line that contains only "
                  "the word UNSOLVABLE.")
 UNSOLVABLE_V3 = ("- If there is no solution (Rule 8): give the reason with the numbers of the problem: name the rule "
@@ -98,6 +106,24 @@ LOOP2_CONFIRMATION = ("Check your reason for UNSOLVABLE step by step against the
                       "is wrong, or if you find an assignment that satisfies all rules, end your reply with the "
                       "complete graph in a ```turtle block. If the reason holds, repeat it briefly and end your "
                       "reply with a last line containing only UNSOLVABLE.")
+# Optional (--unsolvable-retry assumptions): the second look at an UNSOLVABLE answer asks for the choices the
+# model made itself and for a different try, instead of only repeating the check. In the replies that declared a
+# solvable problem UNSOLVABLE, most "must be on S" statements were choices, not consequences of the rules.
+LOOP2_CONFIRMATION_ASSUMPTIONS = (
+    "Before you keep UNSOLVABLE, list the choices you made yourself in your reasoning: every placement that you "
+    "fixed because you tried it, not because a rule forces it. Then change at least one of these choices (put "
+    "those books on other shelves) and try again to build a complete assignment. If you find an assignment that "
+    "satisfies all rules, end your reply with the complete graph in a ```turtle block. If every choice you tried "
+    "leads to a rule that cannot be met, repeat your reason briefly and end your reply with a last line "
+    "containing only UNSOLVABLE.")
+# Optional (--unsolvable-retry best-attempt): the loop works well on answers it can check and not at all on an
+# UNSOLVABLE claim. The first claim is therefore answered with a request for the closest complete assignment, which
+# the checker judges and reports on like any answer; a later UNSOLVABLE is confirmed in the usual way.
+LOOP2_BEST_ATTEMPT = (
+    "Do not give up yet. Even if you think the problem is impossible, end your reply with the complete assignment "
+    "that comes closest to satisfying all rules, in the answer format (the ```turtle block). We will check it and "
+    "tell you which rules it breaks, so that you can repair it. Answer UNSOLVABLE again only if your repairs fail "
+    "and you can show why no assignment can work.")
 PROMPT_VERSIONS = {"A": "sprint2_answer_v3_no_shacl", "C": "sprint2_answer_v3", "C+R": "sprint2_answer_v3_revision"}
 
 # Mapping-first (2026-12-13, free naming with a mapping in the loop): the answer gives only its placements.
@@ -164,13 +190,14 @@ def is_gold_placements(bundle, case):
     return bundle.placements_only and bundle.mapping_source == "none" and case.variant != "pv2c"
 
 
-def loop2_format(answer_format, anonymous):
+def loop2_format(answer_format, anonymous, table=False):
     """Apply the v3 changes (fact check step, ID names, reason for UNSOLVABLE) to an answer format text."""
     for old in (STEPS_V2, UNSOLVABLE_V2, NO_ONTOLOGY):
         if old not in answer_format:
             raise ValueError(f"answer format changed, cannot apply the Loop 2 v3 text: {old[:40]!r}")
     names = SHELF_NAMES if anonymous else ID_NAMES
-    return (answer_format.replace(STEPS_V2, STEPS_V3).replace(UNSOLVABLE_V2, UNSOLVABLE_V3)
+    steps = TABLE_STEP + STEPS_V3 if table else STEPS_V3
+    return (answer_format.replace(STEPS_V2, steps).replace(UNSOLVABLE_V2, UNSOLVABLE_V3)
             .replace(NO_ONTOLOGY, names + NO_ONTOLOGY, 1))
 
 
@@ -179,7 +206,8 @@ Give each anonymous book its own unique local ID, even when several have identic
 For example, use :B1, :B2, and so on. Only the counts and attributes determine which books are expected."""
 
 
-def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False, max_requests=MAX_REQUESTS):
+def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False, max_requests=MAX_REQUESTS,
+                table=False):
     """Build the answer prompt shared by V1 and V2.
 
     Both versions show the Loop 1 ontology and the Loop 1 SHACL, so the prompt is
@@ -188,6 +216,7 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False,
     show_shacl=False is variant A: the model sees the ontology and the problem but not the SHACL.
     The SHACL is still used in the loop to check every answer.
     revisable=True is variant C+R: the prompt of C plus the instructions for a revision request.
+    table=True: the answer starts with a table of the problem (TABLE_STEP).
     """
     extra = revision_instructions(max_requests) if revisable else ""
     shacl_label = ("\n\nSHACL shapes for this ontology:\n\n" if is_gold_bundle(bundle)
@@ -203,14 +232,14 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False,
             answer_format = answer_format.replace(
                 "Include every book and every shelf of the problem with exactly the IDs and values given:",
                 ANONYMOUS_IDS.replace("\n", " ") + " Include:")
-        answer_format = loop2_format(answer_format, case.variant == "pv2c")
+        answer_format = loop2_format(answer_format, case.variant == "pv2c", table)
         prompt = build_system_prompt(rules, ontology, output_format=answer_format)
         if show_shacl:
             prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     if bundle.mapping_source == "call_b":
         # The model maps the standard names itself and reports the mapping in its answer.
-        answer_format = loop2_format(answer_format, case.variant == "pv2c")
+        answer_format = loop2_format(answer_format, case.variant == "pv2c", table)
         if is_mapping_first(bundle, case):
             answer_format = placements_only(answer_format)
         answer_format += "\n" + mapping_instructions(load_concepts(bundle.status["difficulty"]))
@@ -219,7 +248,7 @@ def make_prompt(rules, ontology, bundle, case, show_shacl=True, revisable=False,
             prompt += shacl_label + bundle.shacl.read_text(encoding="utf-8")
         return prompt + extra
     rules = vocabulary.model_terms(rules)
-    answer_format = vocabulary.model_terms(loop2_format(answer_format, case.variant == "pv2c"))
+    answer_format = vocabulary.model_terms(loop2_format(answer_format, case.variant == "pv2c", table))
     if is_gold_placements(bundle, case):
         answer_format = placements_only(answer_format, GOLD_PLACEMENTS_ONLY)
     prompt = build_system_prompt(rules, ontology, output_format=answer_format)
@@ -310,6 +339,16 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         cfg = {**cfg, "feedback": {**cfg["feedback"], "footer": GOLD_PLACEMENTS_FOOTER}}
     mode = {"gold": "gold_shacl_placements" if is_gold_placements(bundle, case) else "gold_shacl",
             "python": "python_check"}.get(check, "revision_shacl" if revisable else "generated_shacl")
+    table = bool(cfg.get("prompt", {}).get("table"))
+    digest = bool(cfg.get("prompt", {}).get("digest"))
+    strategy = bool(cfg.get("prompt", {}).get("strategy"))
+    restarts = int(cfg["run"].get("restarts", 0))
+    if restarts < 0:
+        raise ValueError("restarts must be 0 or more")
+    if restarts and (revisable or cfg["run"].get("answer_file")):
+        raise ValueError("restarts start new conversations: not with C+R or a saved answer")
+    if revisable and cfg["feedback"].get("second_opinion"):
+        raise ValueError("a second opinion is not available with C+R (the checker would see the reviewer's reply)")
     revision = (RevisionChecker(bundle, case, rules, cfg["output"]["dir"] / "revisions", client=client,
                                 score_vocabulary=score_vocabulary, defer_gold=defer_gold,
                                 max_requests=max_requests) if revisable else None)
@@ -344,7 +383,16 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         # the prompt; v2: Loop 1 SHACL shown in V1 and V2
         "prompt_version": PROMPT_VERSIONS.get(variant, "sprint2_answer_v3")
                           + (MAPPING_FIRST_SUFFIX if is_mapping_first(bundle, case) else "")
-                          + (GOLD_PLACEMENTS_SUFFIX if gold_placements else ""),
+                          + (GOLD_PLACEMENTS_SUFFIX if gold_placements else "")
+                          + ("_table" if table else "") + ("_digest" if digest else "")
+                          + ("_strategy" if strategy else ""),
+        "prompt_table": table,
+        "prompt_digest": digest,
+        "prompt_strategy": strategy,
+        "unsolvable_confirmations": int(cfg["feedback"].get("unsolvable_confirmations", 2)),
+        "restarts": restarts,
+        "confirmation_style": ("assumptions" if cfg["feedback"].get("confirmation") == LOOP2_CONFIRMATION_ASSUMPTIONS
+                               else "best_attempt" if cfg["feedback"].get("best_attempt") else "default"),
         # placements_only: mapping-first answer (### MAPPING + :storedOn triples) or gold placements-only
         # (:storedOn triples in the gold names); full_graph: the answer restates the facts of the problem
         # (own vocabulary, fixed naming, the Sprint 1 gold loop, PV2c)
@@ -358,14 +406,40 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         # After an accepted revision the answering model gets the revised ontology and SHACL.
         def refresh():
             return revision.system_prompt_update(lambda new: make_prompt(
-                rules, new.ontology.read_text(encoding="utf-8"), new, case, True, True, max_requests))
-    loop = run_loop(
-        cfg, case.text, case.facts, rules, ontology, run_info, client=client,
-        system_prompt=make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests),
-        check_answer=({"gold": checker.gold_placements if gold_placements else checker.gold,
-                       "python": checker.python}.get(check) or revision or checker.generated),
-        refresh_system_prompt=refresh,
-    )
+                rules, new.ontology.read_text(encoding="utf-8"), new, case, True, True, max_requests, table))
+    problem_text = case.text
+    if digest or strategy:
+        problem_text = f"{case.text.rstrip()}\n"
+        if digest:
+            from loop_pipeline.answer_loop.digest import digest_text
+            problem_text += f"\n{digest_text(case.facts)}\n"
+        if strategy:
+            from loop_pipeline.answer_loop.strategy import STRATEGY_TEXT
+            problem_text += f"\n{STRATEGY_TEXT}\n"
+    prompt = make_prompt(rules, ontology, bundle, case, show_shacl, revisable, max_requests, table)
+    answer_checker = ({"gold": checker.gold_placements if gold_placements else checker.gold,
+                       "python": checker.python}.get(check) or revision or checker.generated)
+    attempts = []   # restarts: a settled UNSOLVABLE is followed by a new conversation (at most `restarts` times)
+    for attempt in range(restarts + 1):
+        attempt_cfg, attempt_info, prefix = cfg, run_info, ""
+        if attempt:
+            log_file = cfg["output"]["log_file"]
+            attempt_cfg = {**cfg, "output": {**cfg["output"], "log_file": log_file.with_name(f"stats_restart{attempt}.jsonl")}}
+            prefix = f"restart{attempt}_"
+        if restarts:
+            attempt_info = {**run_info, "restart_attempt": attempt}
+        loop = run_loop(
+            attempt_cfg, problem_text, case.facts, rules, ontology, attempt_info, file_prefix=prefix, client=client,
+            system_prompt=prompt, check_answer=answer_checker, refresh_system_prompt=refresh,
+        )
+        attempts.append(loop)
+        # a valid answer or a failed search ends it; so does an UNSOLVABLE proved by its own counts
+        if not loop["result"]["unsolvable"] or loop["proved_unsolvable"]:
+            break
+    final_attempt = len(attempts) - 1
+    if final_attempt and not attempts[-1]["result"]["unsolvable"] and not attempts[-1]["result"]["conforms"]:
+        final_attempt -= 1   # the new conversation found nothing valid: the settled UNSOLVABLE stands
+    loop = attempts[final_attempt]
 
     # C+R: the last reply may be a revision; the run is scored on the last answer.
     answer = loop["output"]
@@ -385,6 +459,9 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
     return {
         **run_info,
         "rounds": loop["rounds"],
+        **({"attempts": len(attempts), "final_attempt": final_attempt + 1,
+            "attempt_outcomes": [a["outcome"] for a in attempts],
+            "rounds_all_attempts": sum(a["rounds"] for a in attempts)} if restarts else {}),
         "answer": answer,
         "last_reply_was_revision": revision is not None and not contains_answer(loop["output"]),
         "revision": revision.summary() if revision is not None else None,
@@ -398,8 +475,8 @@ def run_case(case, bundle, rules, cfg, *, gold_in_loop=False, check=None, client
         "loop_outcome": loop["outcome"],   # by the loop validator (the run's outcome when no gold score exists)
         "gold_pending": gold_result is None and not round_result["unsolvable"],
         "gold_deferred": defer_gold,
-        "llm_seconds": loop["llm_seconds"],
-        "problem_seconds": loop["problem_seconds"],
+        "llm_seconds": round(sum(a["llm_seconds"] for a in attempts), 2),
+        "problem_seconds": round(sum(a["problem_seconds"] for a in attempts), 2),
     }
 
 
@@ -484,6 +561,39 @@ def build_parser(check, revisable=False):
     parser.add_argument("--verbalizer-model",
                         help="a second LLM (e.g. qwen3.8-27b-thinking) rewrites the feedback of every failed round "
                              "in plain English before it goes back (Ozlem's method; use with --feedback-mode raw)")
+    parser.add_argument("--second-opinion", metavar="MODEL",
+                        help="when the answering model says UNSOLVABLE, this model (e.g. qwen3.8-27b-thinking) "
+                             "answers the same problem once; the loop's checker judges its reply "
+                             "(answer_loop/second_opinion.py). Not with C+R")
+    parser.add_argument("--unsolvable-retry", choices=("off", "assumptions", "best-attempt"), default="off",
+                        help="off (default): the second look at an UNSOLVABLE answer repeats the check; assumptions: "
+                             "it asks for the choices the model made itself and for a different try; best-attempt: "
+                             "the first UNSOLVABLE gets the request for the closest complete assignment, which is "
+                             "checked like any answer")
+    parser.add_argument("--unsolvable-confirmations", type=int, default=2, metavar="N",
+                        help="UNSOLVABLE answers in a row that settle the problem (default 2: the answer and one "
+                             "confirmation; 1: the first UNSOLVABLE answer stands, best with --restarts). Any valid assignment in between wins, so a higher N cuts false UNSOLVABLE "
+                             "at the cost of more rounds on unsolvable problems (at most --max-rounds)")
+    parser.add_argument("--restarts", type=int, default=0, metavar="N",
+                        help="after an UNSOLVABLE answer is settled, start up to N new conversations from the "
+                             "beginning (default 0 = off). The first valid assignment wins; if none is found the "
+                             "UNSOLVABLE answer stands. Costs up to N+1 times the rounds on unsolvable problems. "
+                             "Not with C+R or --answer-file")
+    parser.add_argument("--prompt-digest", action="store_true",
+                        help="add the totals of the problem (books, capacities, Large / Rare, topics, series) after "
+                             "the problem text; counted from the facts, no placement and no verdict")
+    parser.add_argument("--prompt-strategy", action="store_true",
+                        help="add a working method after the problem text (series as blocks, the most restricted "
+                             "books first, fix a shelf early only when a rule forces it); no placement and no verdict "
+                             "(answer_loop/strategy.py)")
+    parser.add_argument("--prompt-table", action="store_true",
+                        help="the answer prompt starts with a table of every book and shelf copied from the problem")
+    parser.add_argument("--claim-check", choices=("off", "fallback", "facts"), default="off",
+                        help="off (default): an UNSOLVABLE answer needs the confirmation round; fallback: a reason "
+                             "whose counts prove the problem unsolvable ends the run at once, and a reason whose "
+                             "counts do not hold gets those numbers back before the confirmation; facts: "
+                             "fallback, and statements about single books and shelves that differ from the problem "
+                             "are listed too (answer_loop/unsolvable_claim.py)")
     parser.add_argument("--answer-file", type=Path, help="Use a saved response for round 1 of one case")
     parser.add_argument("--output-dir", type=Path, default=PIPELINE / "results", help="Parent of the new run directory")
     return parser
@@ -582,9 +692,19 @@ def prepare(args, parser, check, revisable=False):
         parser.error(str(exc))
     if args.max_requests < 0:
         parser.error("--max-requests must be 0 or more.")
+    if args.restarts < 0:
+        parser.error("--restarts must be 0 or more.")
+    if args.unsolvable_confirmations < 1:
+        parser.error("--unsolvable-confirmations must be 1 or more.")
+    if args.restarts and (revisable or args.answer_file):
+        parser.error("--restarts needs new conversations: not with C+R or --answer-file.")
     return {"bundles": bundles, "cases": cases, "rules": rules, "llm": llm, "rounds": rounds,
             "score_vocabulary": score_vocabulary, "history": args.history, "max_requests": args.max_requests,
-            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model}
+            "feedback_mode": args.feedback_mode, "verbalizer_model": args.verbalizer_model,
+            "claim_check": args.claim_check, "unsolvable_retry": args.unsolvable_retry,
+            "prompt_table": args.prompt_table, "second_opinion": args.second_opinion,
+            "unsolvable_confirmations": args.unsolvable_confirmations, "prompt_digest": args.prompt_digest,
+            "restarts": args.restarts, "prompt_strategy": args.prompt_strategy}
 
 
 def run(args, prepared, check, revisable=False):
@@ -605,7 +725,15 @@ def run(args, prepared, check, revisable=False):
                    revisable=revisable, score_vocabulary=prepared["score_vocabulary"], defer_gold=args.defer_gold,
                    history=prepared["history"], max_requests=prepared["max_requests"],
                    feedback_mode=prepared.get("feedback_mode", "detailed"),
-                   verbalizer_model=prepared.get("verbalizer_model"))
+                   verbalizer_model=prepared.get("verbalizer_model"),
+                   claim_check=prepared.get("claim_check", "off"),
+                   unsolvable_retry=prepared.get("unsolvable_retry", "off"),
+                   prompt_table=prepared.get("prompt_table", False),
+                   second_opinion=prepared.get("second_opinion"),
+                   unsolvable_confirmations=prepared.get("unsolvable_confirmations", 2),
+                   prompt_digest=prepared.get("prompt_digest", False),
+                   restarts=prepared.get("restarts", 0),
+                   prompt_strategy=prepared.get("prompt_strategy", False))
     print(f"Results: {output}")
     return output
 
@@ -621,7 +749,9 @@ def main(*, gold_in_loop=False, check=None, revisable=False, argv=None):
 
 def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_loop=False, show_shacl=True,
                revisable=False, score_vocabulary=None, defer_gold=False, check=None, history="last",
-               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None):
+               max_requests=MAX_REQUESTS, feedback_mode="detailed", verbalizer_model=None, claim_check="off",
+               unsolvable_retry="off", prompt_table=False, second_opinion=None,
+               unsolvable_confirmations=2, prompt_digest=False, restarts=0, prompt_strategy=False):
     """Run every case with one Loop 1 result and write one folder per case."""
     check = resolve_check(check, gold_in_loop)
     for case in cases:
@@ -632,11 +762,21 @@ def run_bundle(bundle, cases, rules, llm, rounds, answer_file, output, gold_in_l
             feedback_extra = {"verbalizer": {"model": verbalizer_model}}
         else:
             feedback_extra = {}
+        if claim_check != "off":
+            feedback_extra["claim_check"] = claim_check
+        if second_opinion:
+            feedback_extra["second_opinion"] = {"model": second_opinion}
+        if unsolvable_confirmations != 2:
+            feedback_extra["unsolvable_confirmations"] = unsolvable_confirmations
+        if unsolvable_retry == "best-attempt":
+            feedback_extra["best_attempt"] = LOOP2_BEST_ATTEMPT
         cfg = {
             "llm": llm,
-            "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file},
+            "run": {"max_rounds": rounds, "check": True, "answer_file": answer_file, "restarts": restarts},
             "feedback": {"mode": feedback_mode, "history": history, "footer": LOOP2_FOOTER,
-                         "confirmation": LOOP2_CONFIRMATION, **feedback_extra},
+                         "confirmation": (LOOP2_CONFIRMATION_ASSUMPTIONS if unsolvable_retry == "assumptions"
+                                          else LOOP2_CONFIRMATION), **feedback_extra},
+            "prompt": {"table": prompt_table, "digest": prompt_digest, "strategy": prompt_strategy},
             "output": {"dir": case_dir, "log_file": case_dir / "stats.jsonl"},
         }
         result = run_case(case, bundle, rules, cfg, check=check, show_shacl=show_shacl,
