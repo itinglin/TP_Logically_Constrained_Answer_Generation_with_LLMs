@@ -50,6 +50,22 @@ def _fixed_values(ontology, ns, cls):
     return sorted(values | {s for s in ontology.subjects(RDF.type, cls) if str(s).startswith(ns)}, key=str)
 
 
+def _is_standard(term):
+    """A term of RDF, RDFS, OWL or XSD: a range of owl:Class would make every class of the ontology a listed value."""
+    return str(term).startswith((str(RDF), str(RDFS), str(OWL), str(XSD)))
+
+
+def _with_listed_value(graphs, ontology, prop, cls, value):
+    """The valid examples with the property filled in, for a property that none of them uses."""
+    out = []
+    for g in graphs:
+        for node in sorted(_instances(g, ontology, cls), key=str):
+            new = _copy(g)
+            new.add((node, prop, value))
+            out.append(new)
+    return out
+
+
 def _unused_shared_values(ontology, valid_graphs, prop, rng, values):
     """Listed values that no valid example uses for prop. Only when prop shares the list with another property, and the
     values are plain values: a topic has properties itself, so any topic can be a parent."""
@@ -142,7 +158,7 @@ def open_questions(ontology, ns, valid_graphs, violations):
                   for p in ontology.subjects(RDF.type, t) if not isinstance(p, BNode) and str(p).startswith(ns)}
     for prop in sorted(properties, key=str):
         cls, rng = ontology.value(prop, RDFS.domain), ontology.value(prop, RDFS.range)
-        values = _fixed_values(ontology, ns, rng) if rng is not None else []
+        values = _fixed_values(ontology, ns, rng) if rng is not None and not _is_standard(rng) else []
         if not values:   # no list in the ontology: values that the examples use without describing them
             objects = {o for g in valid_graphs for o in g.objects(None, prop) if isinstance(o, URIRef)}
             if objects and not any((o, None, None) in g for g in valid_graphs for o in objects):
@@ -150,11 +166,14 @@ def open_questions(ontology, ns, valid_graphs, violations):
         kinds = ["two_values", "missing"] + (["unknown_value"] if values else []) \
             + [f"value_{_name(v)}" for v in _unused_shared_values(ontology, valid_graphs, prop, rng, values)] \
             + (["negative"] if rng in NUMERIC else [])
+        examples = valid_graphs
+        if values and cls is not None and not any((None, prop, None) in g for g in valid_graphs):
+            examples = _with_listed_value(valid_graphs, ontology, prop, cls, values[0])
         for kind in kinds:
             if _allowed_by_examples(valid_graphs, ontology, prop, kind, cls):
                 continue
             tried = 0
-            for node, text, graph, control in (c for g in valid_graphs for c in _changes(g, prop, kind, values, ns)):
+            for node, text, graph, control in (c for g in examples for c in _changes(g, prop, kind, values, ns)):
                 if tried == MAX_TRIES:
                     break
                 tried += 1

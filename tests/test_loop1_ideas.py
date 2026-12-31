@@ -427,3 +427,15 @@ def test_no_question_about_shared_things_that_have_properties_themselves(tmp_pat
 def test_a_shared_value_is_asked_about_even_if_no_valid_example_uses_it(tmp_path):
     example = NORMAL_BOOK + " :S1 :shelfSize :Normal ."
     assert {"bookSize:value_Oversized", "shelfSize:value_Large"} <= questions(IN_LIST, tmp_path, example, SHARED_SIZE)
+
+
+def test_a_listed_property_that_no_valid_example_uses_is_checked_too(tmp_path):
+    example = HEAD + ":B1 a :Book ; :storedOn :S1 . :S1 a :Shelf ; :capacity 2 ."
+    found = questions(IN_LIST, tmp_path, example, SHARED_SIZE)
+    assert {"bookSize:value_Oversized", "shelfSize:value_Large", "bookSize:two_values"} <= found
+    assert "bookSize:unknown_value" not in found and "bookSize:unknown_value" in questions(LOOSE, tmp_path, example)
+
+
+def test_a_range_outside_the_model_s_own_terms_gives_no_list_of_values(tmp_path):
+    ontology = ONTOLOGY.replace("rdfs:range :Size", "rdfs:range owl:Class") + " :kind a owl:ObjectProperty ; rdfs:range owl:Class ."
+    assert not {q for q in questions(LOOSE, tmp_path, NORMAL_BOOK, ontology) if ":value_" in q}
