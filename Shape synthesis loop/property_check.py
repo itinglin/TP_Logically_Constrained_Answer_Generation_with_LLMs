@@ -9,6 +9,8 @@ Changes, per property of the model's ontology:
     two_values      a second value                     (not asked if a valid example already has two)
     missing         the value removed                  (not asked if a valid example already leaves it out)
     unknown_value   a value outside a fixed list       (range with owl:oneOf or named individuals)
+    value_X         the listed value X that no valid example uses for this property, e.g. a book with the shelf size
+                    :Oversized               (two properties share one list of values)
     negative        a negative number                  (numeric range)
 """
 from rdflib import BNode, Graph, Literal, URIRef
@@ -46,6 +48,17 @@ def _fixed_values(ontology, ns, cls):
         for lst in ontology.objects(node, OWL.oneOf):
             values |= set(Collection(ontology, lst))
     return sorted(values | {s for s in ontology.subjects(RDF.type, cls) if str(s).startswith(ns)}, key=str)
+
+
+def _unused_shared_values(ontology, valid_graphs, prop, rng, values):
+    """Listed values that no valid example uses for prop. Only when prop shares the list with another property, and the
+    values are plain values: a topic has properties itself, so any topic can be a parent."""
+    if rng is None or not values or (None, RDFS.domain, rng) in ontology:
+        return []
+    if not any(p != prop for p in ontology.subjects(RDFS.range, rng)):
+        return []
+    used = {o for g in valid_graphs for o in g.objects(None, prop)}
+    return [v for v in values if v not in used]
 
 
 def _with_clone(graph, node, ns):
@@ -86,6 +99,8 @@ def _changes(graph, prop, kind, values, ns):
                     text = f"no :{_name(prop)}"
                 else:
                     new = Literal(-1) if kind == "negative" else URIRef(ns + "SomethingElse")
+                    if kind.startswith("value_"):
+                        new = next(v for v in values if _name(v) == kind[len("value_"):])
                     if isinstance(o, Literal) and kind == "unknown_value":
                         new = Literal("something else")
                     g.add((node, prop, new))
@@ -132,7 +147,9 @@ def open_questions(ontology, ns, valid_graphs, violations):
             objects = {o for g in valid_graphs for o in g.objects(None, prop) if isinstance(o, URIRef)}
             if objects and not any((o, None, None) in g for g in valid_graphs for o in objects):
                 values = sorted(objects, key=str)
-        kinds = ["two_values", "missing"] + (["unknown_value"] if values else []) + (["negative"] if rng in NUMERIC else [])
+        kinds = ["two_values", "missing"] + (["unknown_value"] if values else []) \
+            + [f"value_{_name(v)}" for v in _unused_shared_values(ontology, valid_graphs, prop, rng, values)] \
+            + (["negative"] if rng in NUMERIC else [])
         for kind in kinds:
             if _allowed_by_examples(valid_graphs, ontology, prop, kind, cls):
                 continue

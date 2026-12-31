@@ -49,12 +49,12 @@ STRICT = HEAD + """
 """
 
 
-def questions(shacl, tmp_path, example=EXAMPLE):
+def questions(shacl, tmp_path, example=EXAMPLE, ontology=ONTOLOGY):
     path = tmp_path / "o.ttl"
-    path.write_text(ONTOLOGY, encoding="utf-8")
+    path.write_text(ontology, encoding="utf-8")
     shapes = Graph().parse(data=shacl, format="turtle")
     validator = self_gate.ShaclValidator(shacl, str(path), "light")
-    found = property_check.open_questions(Graph().parse(data=ONTOLOGY, format="turtle"), "http://example.org/lib#",
+    found = property_check.open_questions(Graph().parse(data=ontology, format="turtle"), "http://example.org/lib#",
                                           [Graph().parse(data=example, format="turtle")],
                                           lambda g: self_gate.violated_constraints(validator, shapes, g))
     return {q["key"] for q in found}
@@ -385,3 +385,45 @@ def test_a_limit_to_one_value_is_recognised_next_to_another_reason(tmp_path):
     assert "bookSize:two_values" not in questions(LARGE_NEEDS_OVERSIZED + limit, tmp_path, NORMAL_BOOK)
     query = """ :Z a sh:NodeShape ; sh:targetClass :Book ; sh:sparql [ sh:select "SELECT $this WHERE { $this <http://example.org/lib#bookSize> ?a, ?b FILTER (?a != ?b) }" ] ."""
     assert "bookSize:two_values" not in questions(LARGE_NEEDS_OVERSIZED + query, tmp_path, NORMAL_BOOK)
+
+
+SHARED_SIZE = ONTOLOGY.replace("( :Normal :Large )", "( :Normal :Large :Oversized )") + """
+:Oversized a :Size .
+:shelfSize a owl:ObjectProperty ; rdfs:domain :Shelf ; rdfs:range :Size .
+"""
+TWO_SIZES = HEAD + """:B1 a :Book ; :storedOn :S1 ; :bookSize :Large . :S1 a :Shelf ; :capacity 2 ; :shelfSize :Oversized .
+:B2 a :Book ; :storedOn :S2 ; :bookSize :Normal . :S2 a :Shelf ; :capacity 2 ; :shelfSize :Normal ."""
+IN_LIST = HEAD + """
+:P a sh:NodeShape ; sh:targetClass :Book ; sh:property [ sh:path :bookSize ; sh:in ( :Normal :Large :Oversized ) ] .
+:Q a sh:NodeShape ; sh:targetClass :Shelf ; sh:property [ sh:path :shelfSize ; sh:in ( :Normal :Large :Oversized ) ] .
+"""
+
+
+def test_a_value_that_only_another_property_uses_is_asked_about(tmp_path):
+    found = questions(IN_LIST, tmp_path, TWO_SIZES, SHARED_SIZE)
+    assert "bookSize:value_Oversized" in found and "shelfSize:value_Large" in found
+    assert not {"bookSize:value_Large", "bookSize:value_Normal", "shelfSize:value_Normal"} & found
+
+
+def test_no_question_when_each_property_has_its_own_list_of_values(tmp_path):
+    exact = IN_LIST.replace(":bookSize ; sh:in ( :Normal :Large :Oversized )", ":bookSize ; sh:in ( :Normal :Large )") \
+                   .replace(":shelfSize ; sh:in ( :Normal :Large :Oversized )", ":shelfSize ; sh:in ( :Normal :Oversized )")
+    assert not {q for q in questions(exact, tmp_path, TWO_SIZES, SHARED_SIZE) if ":value_" in q}
+
+
+def test_no_question_about_an_unused_value_that_belongs_to_one_property_only(tmp_path):
+    assert not {q for q in questions(LOOSE, tmp_path, NORMAL_BOOK) if ":value_" in q}
+
+
+def test_no_question_about_shared_things_that_have_properties_themselves(tmp_path):
+    topics = ONTOLOGY + """
+:Topic a owl:Class . :T1 a :Topic . :T2 a :Topic .
+:bookTopic a owl:ObjectProperty ; rdfs:domain :Book ; rdfs:range :Topic .
+:parent a owl:ObjectProperty ; rdfs:domain :Topic ; rdfs:range :Topic ."""
+    example = NORMAL_BOOK + " :B1 :bookTopic :T1 . :T1 :parent :T2 ."
+    assert not {q for q in questions(LOOSE, tmp_path, example, topics) if ":value_" in q}
+
+
+def test_a_shared_value_is_asked_about_even_if_no_valid_example_uses_it(tmp_path):
+    example = NORMAL_BOOK + " :S1 :shelfSize :Normal ."
+    assert {"bookSize:value_Oversized", "shelfSize:value_Large"} <= questions(IN_LIST, tmp_path, example, SHARED_SIZE)
